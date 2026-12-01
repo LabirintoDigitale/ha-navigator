@@ -9,7 +9,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
 
 import yarl
 
@@ -172,14 +175,19 @@ class NaviHAPlayer(MediaPlayerEntity):
         try:
             resp = await self.hass.services.async_call(
                 "music_assistant", "get_queue", {"entity_id": self.entity_id}, blocking=True, return_response=True)
-        except Exception:  # noqa: BLE001 - lettore non di Music Assistant o Music Assistant assente
+        except Exception as err:  # noqa: BLE001 - lettore non di Music Assistant o Music Assistant assente
+            _LOGGER.warning("Navigator file-check: get_queue non riuscito: %s", err)
             return None
         q = (resp or {}).get(self.entity_id) or next(iter((resp or {}).values()), {}) or {}
-        sd = ((q.get("current_item") or {}).get("stream_details") or {})
+        ci = q.get("current_item") or {}
+        sd = ci.get("stream_details") or {}
         item_id = str(sd.get("item_id") or "")
+        real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id) if item_id else None
+        _LOGGER.warning(
+            "Navigator file-check: provider=%r item_id=%r risolto=%r | chiavi current_item=%s chiavi stream_details=%s",
+            sd.get("provider"), item_id, real, list(ci.keys()), list(sd.keys()))
         if not item_id or "filesystem" not in str(sd.get("provider", "")):
             return None
-        real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
         return self._p.file_path(real) if real else None
 
     async def async_media_play(self) -> None:
