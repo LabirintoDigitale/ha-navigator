@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.69";
+const PANEL_VERSION = "1.14.70";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -679,7 +679,7 @@ const VEHICLE_SVG = { auto: CAR_SVG, moto: motoSvg(), bici: biciSvg(), piedi: PI
 // impostazioni salvate su questo dispositivo
 const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
-  fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, tunnelFx: true, zoom3dOff: 0,
+  fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati",
   poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -2358,7 +2358,9 @@ class NavigatorPanel extends HTMLElement {
       this._mapClick(this._rotated() && e.originalEvent ? this._unrotLatLng(e.originalEvent) : e.latlng);
     });
     this._bindLongPress(this.$("map"), (ev) => (this._rotated() ? this._unrotLatLng(ev) : this._map.mouseEventToLatLng(ev)));
-    this._map.on("dragstart zoomstart", () => { this._userMoved(); if (!this._nav) this._idlePanUntil = Date.now() + 12000; });
+    // solo il trascinamento a mano toglie l'inseguimento: lo zoom automatico della guida (che fa scattare "zoomstart")
+    // non deve spegnerlo, altrimenti in navigazione la mappa gira ma non segue più il mezzo
+    this._map.on("dragstart", () => { this._userMoved(); if (!this._nav) this._idlePanUntil = Date.now() + 12000; });
     this._bindGuidaGestures();
     // logo in alto a sinistra: nell'app NaviHA chiede se uscire e chiude l'app; in Home Assistant (browser) non fa nulla
     const brand = $("brand");
@@ -3887,7 +3889,7 @@ class NavigatorPanel extends HTMLElement {
     if (!el) return;
     const t = this._nav?.tun;
     if (this._dbgTun) return; // prova in corso (debug): la guida non la tocca
-    const show = !!t && this._isGuida() && this._settings.tunnelFx !== false && (this._nav.snap?.along ?? 0) >= t.start - 10;
+    const show = !!t && this._isGuida() && (this._nav.snap?.along ?? 0) >= t.start - 10;
     if (!show) {
       el.classList.remove("on");
       if (!el.hidden) setTimeout(() => { if (!el.classList.contains("on")) { el.hidden = true; this.$("mapwrap")?.classList.remove("tunon"); } }, 350);
@@ -8043,7 +8045,6 @@ class NavigatorPanel extends HTMLElement {
         <label class="line"><span>Modalità notte</span><select data-s="nightMode">${NIGHT_MODES.map(([v, n]) => `<option value="${v}" ${(s.nightMode || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("autoDest", "Proponi la destinazione quando parti senza percorso", "Dopo 400 m senza un percorso impostato: i preferiti e le mete dei viaggi in archivio verso cui stai andando")}
         ${sw("wxAlert", "Avvisi meteo in guida", "Pioggia, neve, gelo, vento o nebbia a meno di 10 km davanti (meteo lungo il percorso, Open-Meteo)")}
-        ${sw("tunnelFx", "Animazione in galleria", "In guida, dentro le gallerie riconosciute (con la vista 3D attiva), al posto della mappa un tunnel stilizzato che scorre")}
       </div>
       <div class="grp"><h3>Vista 3D</h3>
         <div class="note">Tasto <b>3D</b> sulla mappa e nella barra della guida: mappa inclinata con il rilievo del terreno. Usa la grafica del
