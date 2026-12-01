@@ -175,6 +175,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         # telefono lo scarica in anticipo e una galleria non lo interrompe. Ma Music Assistant popola la coda SUBITO DOPO
         # questa chiamata: si risolve in un piccolo task (ritenta per ~2 s) e si manda UN SOLO comando play (il file se è
         # di libreria, altrimenti lo stream). La radio parte subito; un file di libreria dopo un attimo.
+        _LOGGER.warning("Navigator lettore: play_media %r (%s)", self._meta.get("title"), url[:80])
         self._want = path
         self._sent = False
         self._starting = 0.0
@@ -200,8 +201,13 @@ class NaviHAPlayer(MediaPlayerEntity):
                 if kind == "other":  # radio, provider non-file o file non trovato qui: stream di Music Assistant
                     break
                 await asyncio.sleep(0.3)  # coda non ancora pronta (o ancora sul brano precedente): si riprova
+            else:
+                _LOGGER.warning("Navigator lettore: coda di Music Assistant mai pronta su %r, uso lo stream",
+                                self._meta.get("title"))
         except asyncio.CancelledError:
             return
+        _LOGGER.warning("Navigator lettore: all'app %r → %s", self._meta.get("title"),
+                        "file" if url.startswith("/api/navigator/file/") else "stream")
         self._sent = True
         self._starting = time.time()
         self._p.send(self._pid, {"cmd": "play", "url": url, **{k: v for k, v in self._meta.items() if v}})
@@ -284,6 +290,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         return ("empty", None)
 
     async def async_media_play(self) -> None:
+        _LOGGER.warning("Navigator lettore: play (brano arrivato all'app: %s)", self._sent)
         # l'ultimo brano chiesto non è mai arrivato all'app (ancora in preparazione o interrotto): si manda quello,
         # non si riprende il brano vecchio che l'app ha ancora caricato
         if self._want and not self._sent:
@@ -296,6 +303,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._p.send(self._pid, {"cmd": "pause"})
 
     async def async_media_stop(self) -> None:
+        _LOGGER.warning("Navigator lettore: stop")
         if self._play_task and not self._play_task.done():
             self._play_task.cancel()
         self._starting = 0.0

@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.82";
+const PANEL_VERSION = "1.14.83";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10829,7 +10829,13 @@ class NavigatorPanel extends HTMLElement {
         return;
       }
       // ▶ col lettore fermo (niente da riprendere): riparte l'ultima playlist o radio scelta dall'elenco
-      if (/\.media_play$/.test(b.service) && ent && ["idle", "off", "standby", "on"].includes(stNow)) {
+      // ma se il lettore ha ancora un brano in coda (es. dopo "successivo" il brano nuovo non è partito) si suona
+      // QUEL brano: Music Assistant riprende la sua coda dal punto in cui è, invece di rifare la playlist dal primo
+      const at = (ent && this._hass.states?.[ent]?.attributes) || {};
+      const inCoda = !el._cyc && (at.media_title || at.media_content_id);
+      if (inCoda && /\.media_play$/.test(b.service) && ["idle", "off", "standby", "on"].includes(stNow)) {
+        this._alog(`${a.id}: lettore fermo con "${at.media_title || at.media_content_id}" in coda → riprende quello`);
+      } else if (/\.media_play$/.test(b.service) && ent && ["idle", "off", "standby", "on"].includes(stNow)) {
         let last = el._last;
         if (!last) {
           try {
