@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.73";
+const PANEL_VERSION = "1.14.74";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10826,7 +10826,11 @@ class NavigatorPanel extends HTMLElement {
     const box = document.createElement("div");
     box.id = "aqueue"; box.className = "aqueue";
     const lb = listBtn || (a.window.buttons || []).find((x) => x.list);
-    const shuf = !!this._hass.states[ent]?.attributes?.shuffle;
+    // il casuale lo decidiamo noi (ordine mescolato senza ripetizioni), non quello di Music Assistant (che rimescolava
+    // e saltava a un brano a caso): la preferenza è la nostra, ricordata
+    let shufPref = "0";
+    try { shufPref = localStorage.getItem(`${STORE_KEY}-shuf-${a.id}`) || "0"; } catch (e) { shufPref = "0"; }
+    const shuf = shufPref === "1";
     // in cima il nome della playlist (o "Radio") invece di quello dell'add-on
     let last0 = null;
     try { last0 = JSON.parse(localStorage.getItem(`${STORE_KEY}-alast-${a.id}`) || "null"); } catch (e) { last0 = null; }
@@ -10841,14 +10845,19 @@ class NavigatorPanel extends HTMLElement {
     const shb = box.querySelector("[data-sh]");
     shb.onclick = async () => {
       const on = !shb.classList.contains("on");
-      try {
-        await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: on });
-        try { localStorage.setItem(`${STORE_KEY}-shuf-${a.id}`, on ? "1" : "0"); } catch (e) { /* niente */ }
-        shb.classList.toggle("on", on);
-        shb.innerHTML = ADDON_ICONS(on ? "shuffle" : "repeat");
-        shb.title = on ? "Casuale (tocca per l'ordine della playlist)" : "In ordine (tocca per casuale)";
-        this._msg(on ? "🔀 Casuale" : "➡ In ordine");
-      } catch (err) { this._msg("Questo lettore non sa suonare a caso"); }
+      try { localStorage.setItem(`${STORE_KEY}-shuf-${a.id}`, on ? "1" : "0"); } catch (e) { /* niente */ }
+      // il casuale di Music Assistant resta spento: l'ordine (senza ripetizioni) lo decidiamo noi
+      this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* niente */ });
+      shb.classList.toggle("on", on);
+      shb.innerHTML = ADDON_ICONS(on ? "shuffle" : "repeat");
+      shb.title = on ? "Casuale (tocca per l'ordine della playlist)" : "In ordine (tocca per casuale)";
+      this._msg(on ? "🔀 Casuale" : "➡ In ordine");
+      // se sta suonando da questa lista, rifà la coda nel nuovo ordine dal brano attuale
+      const stNow = this._hass.states[ent]?.state;
+      if (play && !el._cyc && cur >= 0 && ["playing", "buffering", "paused"].includes(stNow)) {
+        this._addonLoading(el, items[cur]?.title || "");
+        try { await play(cur); } catch (e) { this._addonLoading(el, null); }
+      }
     };
     const plb = box.querySelector("[data-pl]");
     if (plb) plb.onclick = () => { box.remove(); this._addonList(a, el, lb); }; // all'elenco di playlist e radio
@@ -10867,9 +10876,23 @@ class NavigatorPanel extends HTMLElement {
           media_content_type: last.type || last.mt || "playlist" });
         items = (node.children || []).filter((c) => c.can_play).map((c) => ({ title: c.title, thumb: c.thumbnail, id: c.media_content_id }));
         if (!items.length) throw new Error("playlist vuota");
-        play = (i) => this._hass.callService("music_assistant", "play_media", { entity_id: ent,
-          media_id: items.slice(i, i + 200).map((x) => x.id), media_type: "track" })
-          .catch(() => this._hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: items[i].id, media_content_type: "music" }));
+        play = (i) => {
+          // col casuale nostro attivo: il brano toccato per primo, poi tutti gli altri in ordine mescolato (una volta
+          // ciascuno, niente ripetizioni finché non sono passati tutti). In ordine normale: da quello toccato in poi.
+          let pref = "0";
+          try { pref = localStorage.getItem(`${STORE_KEY}-shuf-${a.id}`) || "0"; } catch (e) { /* niente */ }
+          let order;
+          if (pref === "1") {
+            const rest = items.filter((_, k) => k !== i);
+            for (let k = rest.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [rest[k], rest[j]] = [rest[j], rest[k]]; }
+            order = [items[i], ...rest];
+          } else order = items.slice(i);
+          const ids = order.slice(0, 200).map((x) => x.id);
+          // il casuale di Music Assistant spento: deve suonare esattamente il nostro ordine, non rimescolarlo
+          return this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* niente */ })
+            .then(() => this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: ids, media_type: "track" }))
+            .catch(() => this._hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: items[i].id, media_content_type: "music" }));
+        };
       }
     } catch (err) { this._alog?.(`${a.id}: elenco dei brani: ${err.message || err}`); list.textContent = "Playlist vuota"; return; }
     // voce in riproduzione: stesso indirizzo o stesso titolo (senza badare a maiuscole, spazi, "feat." e simili)
@@ -10887,13 +10910,7 @@ class NavigatorPanel extends HTMLElement {
       const i = +b.dataset.i;
       box.remove();
       this._addonLoading(el, items[i].title || "");
-      try {
-        // col casuale attivo, toccando un brano deve partire QUELLO: si spegne il casuale per l'avvio (altrimenti
-        // Music Assistant rimescola e ne parte uno a caso), poi _applyShuffle lo rimette sui brani successivi
-        if (!el._cyc) await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* lettore senza casuale */ });
-        await play(i);
-        if (!el._cyc) this._applyShuffle(a, ent);
-      } catch (err) { this._addonLoading(el, null); this._msg(`${a.name}: ${err.message || err}`); }
+      try { await play(i); } catch (err) { this._addonLoading(el, null); this._msg(`${a.name}: ${err.message || err}`); }
     }));
   }
 
