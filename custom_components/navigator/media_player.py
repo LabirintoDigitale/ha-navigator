@@ -69,6 +69,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._p = players
         self._pid = pid
         self._meta: dict[str, Any] = {}
+        self._ma_logged = False
         self._attr_unique_id = f"player_{pid}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "navigator")})
 
@@ -172,23 +173,41 @@ class NaviHAPlayer(MediaPlayerEntity):
     async def _local_file(self) -> str | None:
         """Chiede a Music Assistant quale file sta suonando e, se è un file della libreria, ne ricava il percorso sul
         NAS per servirlo intero. Se non è un file (radio, servizio) o Music Assistant non c'è, torna None."""
-        try:
-            resp = await self.hass.services.async_call(
-                "music_assistant", "get_queue", {"entity_id": self.entity_id}, blocking=True, return_response=True)
-        except Exception as err:  # noqa: BLE001 - lettore non di Music Assistant o Music Assistant assente
-            _LOGGER.warning("Navigator file-check: get_queue non riuscito: %s", err)
-            return None
-        q = (resp or {}).get(self.entity_id) or next(iter((resp or {}).values()), {}) or {}
-        ci = q.get("current_item") or {}
-        sd = ci.get("stream_details") or {}
-        item_id = str(sd.get("item_id") or "")
-        real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id) if item_id else None
-        _LOGGER.warning(
-            "Navigator file-check: provider=%r item_id=%r risolto=%r | chiavi current_item=%s chiavi stream_details=%s",
-            sd.get("provider"), item_id, real, list(ci.keys()), list(sd.keys()))
-        if not item_id or "filesystem" not in str(sd.get("provider", "")):
-            return None
-        return self._p.file_path(real) if real else None
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(self.hass)
+        myname = (self._p.players.get(self._pid, {}).get("name") or "").lower().strip()
+        # get_queue vuole l'entità di Music Assistant, non la nostra: si cerca quella MA che corrisponde a questo lettore
+        # (per nome). Se non si individua, si provano tutte le entità di Music Assistant.
+        ma_ents = [e.entity_id for e in reg.entities.values()
+                   if e.platform == "music_assistant" and e.domain == "media_player"]
+        target = None
+        for eid in ma_ents:
+            st = self.hass.states.get(eid)
+            fn = ((st.attributes.get("friendly_name") if st else "") or "").lower().strip()
+            if myname and fn and (myname in fn or fn in myname):
+                target = eid
+                break
+        cand = [target] if target else ma_ents
+        if not self._ma_logged:
+            self._ma_logged = True
+            _LOGGER.warning("Navigator file-check: nostra=%s nome=%r entita MA=%s target=%r", self.entity_id, myname, ma_ents, target)
+        for eid in cand:
+            try:
+                resp = await self.hass.services.async_call(
+                    "music_assistant", "get_queue", {"entity_id": eid}, blocking=True, return_response=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Navigator file-check: get_queue(%s) non riuscito: %s", eid, err)
+                continue
+            q = (resp or {}).get(eid) or next(iter((resp or {}).values()), {}) or {}
+            sd = (q.get("current_item") or {}).get("stream_details") or {}
+            item_id = str(sd.get("item_id") or "")
+            _LOGGER.warning("Navigator file-check: %s provider=%r item_id=%r", eid, sd.get("provider"), item_id)
+            if item_id and "filesystem" in str(sd.get("provider", "")):
+                real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
+                if real:
+                    return self._p.file_path(real)
+        return None
 
     async def async_media_play(self) -> None:
         self._p.send(self._pid, {"cmd": "resume"})
