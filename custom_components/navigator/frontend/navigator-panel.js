@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.72";
+const PANEL_VERSION = "1.14.73";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10887,7 +10887,13 @@ class NavigatorPanel extends HTMLElement {
       const i = +b.dataset.i;
       box.remove();
       this._addonLoading(el, items[i].title || "");
-      try { await play(i); if (!el._cyc) this._applyShuffle(a, ent); } catch (err) { this._addonLoading(el, null); this._msg(`${a.name}: ${err.message || err}`); }
+      try {
+        // col casuale attivo, toccando un brano deve partire QUELLO: si spegne il casuale per l'avvio (altrimenti
+        // Music Assistant rimescola e ne parte uno a caso), poi _applyShuffle lo rimette sui brani successivi
+        if (!el._cyc) await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* lettore senza casuale */ });
+        await play(i);
+        if (!el._cyc) this._applyShuffle(a, ent);
+      } catch (err) { this._addonLoading(el, null); this._msg(`${a.name}: ${err.message || err}`); }
     }));
   }
 
