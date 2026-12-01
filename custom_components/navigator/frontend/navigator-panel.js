@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.71";
+const PANEL_VERSION = "1.14.72";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10131,7 +10131,7 @@ class NavigatorPanel extends HTMLElement {
       if (!b) return;
       e.stopPropagation();
       if (Date.now() - (this._longAt || 0) < 500) return;
-      if (b.dataset.au) { el._phOpen = !el._phOpen; el._phone(); return; } // 🔊: apre/chiude l'elenco delle uscite audio
+      if (b.dataset.au) { this._phoneRouteFull(a); return; } // 🔊: elenco delle uscite audio a tutto schermo (non troncato nella finestra)
       let ok = false;
       try {
         if (b.dataset.set) { window.NaviHAApp.phoneSettings(b.dataset.set); return; }
@@ -10168,8 +10168,7 @@ class NavigatorPanel extends HTMLElement {
       const RI = { earpiece: "📱", speaker: "🔈", bluetooth: "🎧", wired: "🎧", streaming: "📡" };
       const rIc = (r) => (r.type === "bluetooth" && /auto|car|vw|fiat|ford|bmw|audi|mercedes|toyota|renault|peugeot|opel|skoda|seat|kia|hyundai|volvo|mazda|nissan|tesla|sync|uconnect|mylink|media|ottocast/i.test(r.name) ? "🚗" : RI[r.type] || "🔊");
       const curR = routes.find((r) => r.on);
-      const audio = routes.length ? `<button class="phau${el._phOpen ? " on" : ""}" data-au="1" title="Dove va l'audio">🔊 ${esc(curR ? curR.name : "Audio")} ▾</button>${
-        el._phOpen ? `<div class="phrt">${routes.map((r) => `<button data-ph="route" data-num="${esc(r.id)}" class="${r.on ? "on" : ""}">${rIc(r)} ${esc(r.name)}</button>`).join("")}</div>` : ""}`
+      const audio = routes.length ? `<button class="phau" data-au="1" title="Dove va l'audio">🔊 ${esc(curR ? curR.name : "Audio")} ▾</button>`
         : st.canCompanion && !st.companion && st.state !== "idle" ? `<button class="phset" data-set="companion">🔊 Scegliere l'audio: abbina NaviHA</button>` : "";
       const pair = st.canCompanion && !st.companion ? `<button class="phset" data-set="companion">🔊 Audio delle chiamate: abbina</button>` : "";
       if (pair && st.state === "idle") {
@@ -10190,6 +10189,44 @@ class NavigatorPanel extends HTMLElement {
       }
     }
     if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
+  }
+
+  // elenco delle uscite audio a tutto schermo sopra la mappa (prima stava dentro la finestra dell'add-on e, con tanti
+  // dispositivi Bluetooth, veniva tagliato). Si aggiorna da solo e si chiude da sé a fine chiamata.
+  _phoneRouteFull(a) {
+    const mw = this.$("mapwrap");
+    if (!mw) return;
+    const RI = { earpiece: "📱", speaker: "🔈", bluetooth: "🎧", wired: "🎧", streaming: "📡" };
+    const rIc = (r) => (r.type === "bluetooth" && /auto|car|vw|fiat|ford|bmw|audi|mercedes|toyota|renault|peugeot|opel|skoda|seat|kia|hyundai|volvo|mazda|nissan|tesla|sync|uconnect|mylink|media|ottocast/i.test(r.name) ? "🚗" : RI[r.type] || "🔊");
+    let box = this.$("phrtfull");
+    const render = () => {
+      box = this.$("phrtfull");
+      if (!box) return;
+      const st = this._phoneGet() || {};
+      const routes = Array.isArray(st.routes) ? st.routes : [];
+      if (!routes.length || st.state === "idle") { box.remove(); return; }
+      const list = box.querySelector(".all");
+      list.innerHTML = routes.map((r) => `<button data-num="${esc(r.id)}" class="${r.on ? "on" : ""}"><i>${rIc(r)}</i> ${esc(r.name)}</button>`).join("");
+    };
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "phrtfull";
+      box.className = "alpwrap";
+      box.innerHTML = `<div class="alp"><div class="alh"><span>🔊 Dove va l'audio</span><button data-x title="Chiudi">✕</button></div><div class="all"></div></div>`;
+      mw.appendChild(box);
+      box.addEventListener("click", (e) => e.stopPropagation());
+      box.querySelector("[data-x]").addEventListener("click", () => box.remove());
+      box.querySelector(".all").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-num]");
+        if (!b) return;
+        let ok = false;
+        try { ok = window.NaviHAApp.phoneAction("route", b.dataset.num); } catch (err) { ok = false; }
+        this._alog(`${a.id}: route ${b.dataset.num} → ${ok ? "ok" : "non riuscito"}`);
+        setTimeout(render, 150); // aggiorna l'evidenziazione quando l'app conferma l'uscita
+      });
+      this._phrtFull = render; // richiamato dagli aggiornamenti del telefono
+    }
+    render();
   }
 
   // aggiornamento dall'app: ridisegna le finestre Telefono; quando squilla la finestra ricompare (anche se chiusa) e,
@@ -10214,6 +10251,7 @@ class NavigatorPanel extends HTMLElement {
       if (this.$?.("mapwrap")?.classList.contains("autohid")) this._autoHideMark();
     }
     this.$?.("mapwrap")?.querySelectorAll(".addwin.phwin").forEach((el) => el._phone?.());
+    this._phrtFull?.(); // elenco uscite audio a tutto schermo: aggiorna l'uscita in uso (e si chiude a fine chiamata)
   }
 
   // pagine tenute aperte in sottofondo dagli add-on attivi (es. il lettore web di Music Assistant su questo dispositivo:
