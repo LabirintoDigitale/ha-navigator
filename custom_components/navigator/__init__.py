@@ -105,9 +105,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) ->
         from .imgproxy import ImageProxyView
 
         hass.http.register_view(ImageProxyView())  # copertine in http (es. Music Assistant) passate al pannello
-        from .players import StreamProxyView
+        from .players import FileView, StreamProxyView
 
         hass.http.register_view(StreamProxyView())  # musica per i lettori NaviHA
+        hass.http.register_view(FileView())  # file interi della musica (NAS) per i lettori NaviHA
         hass.data[DATA_STATIC_REGISTERED] = True
 
     await panel_custom.async_register_panel(

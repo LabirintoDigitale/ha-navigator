@@ -158,8 +158,29 @@ class NaviHAPlayer(MediaPlayerEntity):
             "album": md.get("album") or md.get("albumName") or "",
             "image": md.get("imageUrl") or md.get("image_url") or md.get("thumb") or "",
         }
+        # se il brano è un file della libreria (NAS), si manda all'app il FILE INTERO invece dello stream a contagocce
+        # di Music Assistant: così il telefono lo scarica in anticipo e una galleria non lo interrompe
+        local = await self._local_file()
+        if local:
+            path = local
         self._p.send(self._pid, {"cmd": "play", "url": path, **{k: v for k, v in self._meta.items() if v}})
         self._p.set_state(self._pid, {"state": "buffering", "position": 0})
+
+    async def _local_file(self) -> str | None:
+        """Chiede a Music Assistant quale file sta suonando e, se è un file della libreria, ne ricava il percorso sul
+        NAS per servirlo intero. Se non è un file (radio, servizio) o Music Assistant non c'è, torna None."""
+        try:
+            resp = await self.hass.services.async_call(
+                "music_assistant", "get_queue", {"entity_id": self.entity_id}, blocking=True, return_response=True)
+        except Exception:  # noqa: BLE001 - lettore non di Music Assistant o Music Assistant assente
+            return None
+        q = (resp or {}).get(self.entity_id) or next(iter((resp or {}).values()), {}) or {}
+        sd = ((q.get("current_item") or {}).get("stream_details") or {})
+        item_id = str(sd.get("item_id") or "")
+        if not item_id or "filesystem" not in str(sd.get("provider", "")):
+            return None
+        real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
+        return self._p.file_path(real) if real else None
 
     async def async_media_play(self) -> None:
         self._p.send(self._pid, {"cmd": "resume"})

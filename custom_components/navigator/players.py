@@ -11,6 +11,7 @@ Assistant (o chiunque) può farci suonare la musica. Home Assistant passa i coma
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import time
@@ -40,6 +41,7 @@ class Players:
         self.subs: dict[str, dict[int, Callable[[dict], None]]] = {}  # id -> {n: invia evento}
         self.states: dict[str, dict[str, Any]] = {}  # id -> ultimo stato mandato dall'app
         self.streams: dict[str, str] = {}  # codice -> indirizzo vero del flusso
+        self.files: dict[str, str] = {}  # codice -> percorso vero del file (musica del NAS)
         self.add_entities: Callable | None = None
         self.entities: dict[str, Any] = {}
         self._seq = 0
@@ -142,6 +144,48 @@ class Players:
             self.streams.pop(next(iter(self.streams)))
         return f"/api/navigator/stream/{code}"
 
+    # --- brano suonato servito come FILE INTERO del NAS (non lo stream a contagocce di Music Assistant) ---
+    # Così il telefono può scaricarsi tutto il brano in anticipo (Content-Length + salti) e le gallerie non lo
+    # interrompono. Vale solo per i file della libreria (provider "filesystem" di Music Assistant), non per le radio.
+    def music_roots(self) -> list[str]:
+        """Cartelle dove può stare la musica: le cartelle media di Home Assistant (es. /media) più /media/Nas_Musica."""
+        roots = list(self.hass.config.media_dirs.values())
+        for extra in ("/media/Nas_Musica", "/media"):
+            if extra not in roots:
+                roots.append(extra)
+        return [r for r in roots if os.path.isdir(r)]
+
+    def resolve_file(self, item_id: str) -> str | None:
+        """Percorso assoluto del file che Music Assistant sta suonando (item_id = percorso relativo alla condivisione):
+        si cerca sotto le cartelle della musica, anche un livello più in basso (es. /media/Nas_Musica)."""
+        item_id = (item_id or "").lstrip("/")
+        if not item_id or ".." in item_id.split("/"):
+            return None
+        roots = self.music_roots()
+        bases: list[str] = []
+        for root in roots:
+            bases.append(root)
+            try:
+                bases += [e.path for e in os.scandir(root) if e.is_dir() and not e.name.startswith(".")]
+            except OSError:
+                pass
+        reals = [os.path.realpath(r) for r in roots]
+        for base in bases:
+            p = os.path.join(base, item_id)
+            if os.path.isfile(p):
+                real = os.path.realpath(p)
+                if any(real.startswith(r + os.sep) for r in reals):
+                    return real
+        return None
+
+    def file_path(self, abspath: str) -> str:
+        """Indirizzo per servire un file locale: un codice casuale al posto del percorso vero."""
+        code = secrets.token_hex(16)
+        self.files[code] = abspath
+        while len(self.files) > STREAMS_MAX:
+            self.files.pop(next(iter(self.files)))
+        return f"/api/navigator/file/{code}"
+
 
 # --- Nota di licenza: codice protetto, PolyForm Strict 1.0.0 (© LabirintoDigitale) — vedi LICENSE. ---
 
@@ -185,3 +229,29 @@ class StreamProxyView(HomeAssistantView):
             return resp
         finally:
             up.release()
+
+
+class FileView(HomeAssistantView):
+    """Serve un FILE della musica (NAS/disco) all'app, intero e con i salti (Content-Length + Range). Così il telefono
+    si scarica tutto il brano in anticipo e le gallerie non lo interrompono. Senza accesso (il lettore Android non lo
+    saprebbe dare), ma solo con un codice casuale e recente, e solo file dentro le cartelle della musica."""
+
+    url = "/api/navigator/file/{code}"
+    name = "api:navigator:file"
+    requires_auth = False
+
+    async def get(self, request: web.Request, code: str) -> web.StreamResponse:
+        hass = request.app["hass"]
+        entry = hass.data.get(DOMAIN)
+        players: Players | None = getattr(getattr(entry, "runtime_data", None), "players", None)
+        path = players.files.get(code) if players else None
+        if not path:
+            return web.Response(status=404)
+        import mimetypes
+
+        real = os.path.realpath(path)
+        reals = [os.path.realpath(r) for r in players.music_roots()]
+        if not any(real.startswith(r + os.sep) for r in reals) or not os.path.isfile(real):
+            return web.Response(status=404)
+        ctype = mimetypes.guess_type(real)[0] or "audio/mpeg"
+        return web.FileResponse(real, headers={"Content-Type": ctype, "Cache-Control": "no-store"})
