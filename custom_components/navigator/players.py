@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
@@ -170,13 +171,42 @@ class Players:
             except OSError:
                 pass
         reals = [os.path.realpath(r) for r in roots]
+        # stesso nome scritto in modi diversi: lettere accentate composte o scomposte (NFC/NFD, es. file copiati da un
+        # Mac) e maiuscole/minuscole diverse fra il percorso di Music Assistant e il disco visto da Home Assistant
+        variants = list(dict.fromkeys(unicodedata.normalize(f, item_id) for f in ("NFC", "NFD")))
         for base in bases:
-            p = os.path.join(base, item_id)
-            if os.path.isfile(p):
-                real = os.path.realpath(p)
-                if any(real.startswith(r + os.sep) for r in reals):
-                    return real
+            for rel in variants:
+                p = os.path.join(base, rel)
+                if not os.path.isfile(p):
+                    p = self._find_loose(base, rel)
+                if p:
+                    real = os.path.realpath(p)
+                    if any(real.startswith(r + os.sep) for r in reals):
+                        return real
         return None
+
+    @staticmethod
+    def _find_loose(base: str, rel: str) -> str | None:
+        """Cerca rel sotto base un pezzo alla volta, senza badare a maiuscole e a come sono scritti gli accenti."""
+        def key(n: str) -> str:
+            return unicodedata.normalize("NFC", n).casefold()
+
+        cur = base
+        for part in rel.split("/"):
+            if not part:
+                continue
+            p = os.path.join(cur, part)
+            if os.path.exists(p):
+                cur = p
+                continue
+            try:
+                hit = next((e.path for e in os.scandir(cur) if key(e.name) == key(part)), None)
+            except OSError:
+                return None
+            if not hit:
+                return None
+            cur = hit
+        return cur if os.path.isfile(cur) else None
 
     def file_path(self, abspath: str) -> str:
         """Indirizzo per servire un file locale: un codice casuale al posto del percorso vero."""

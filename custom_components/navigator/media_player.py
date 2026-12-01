@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +74,10 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._ma_logged = False
         self._play_task = None
         self._active_ma = None
+        self._want = ""  # ultimo play_media chiesto (indirizzo di ripiego: lo stream di Music Assistant)
+        self._sent = False  # quel brano è arrivato all'app? (se no, "play" lo rimanda invece di riprendere il vecchio)
+        self._starting = 0.0  # ora dell'ultimo comando play all'app, finché il brano non parte davvero
+        self._fails = 0  # brani di fila che non sono partiti (file mancante): si saltano, ma non all'infinito
         self._attr_unique_id = f"player_{pid}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "navigator")})
 
@@ -84,6 +89,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         @callback
         def _changed(pid: str) -> None:
             if pid == self._pid:
+                self._check_start()
                 self.async_write_ha_state()
 
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL, _changed))
@@ -169,12 +175,21 @@ class NaviHAPlayer(MediaPlayerEntity):
         # telefono lo scarica in anticipo e una galleria non lo interrompe. Ma Music Assistant popola la coda SUBITO DOPO
         # questa chiamata: si risolve in un piccolo task (ritenta per ~2 s) e si manda UN SOLO comando play (il file se è
         # di libreria, altrimenti lo stream). La radio parte subito; un file di libreria dopo un attimo.
+        self._want = path
+        self._sent = False
+        self._starting = 0.0
         self._p.set_state(self._pid, {"state": "buffering", "position": 0})
+        self._start_play(path)
+
+    def _start_play(self, path: str) -> None:
         if self._play_task and not self._play_task.done():
             self._play_task.cancel()
         self._play_task = self.hass.async_create_task(self._send_play(path))
 
     async def _send_play(self, fallback: str) -> None:
+        # Se il file non si trova fra le cartelle di Home Assistant NON si salta il brano: Music Assistant lo ha
+        # trovato (ha i dettagli dello stream), quindi lo si suona dal suo stream. Un brano che davvero non parte
+        # (errore dell'app) si salta dopo, in _check_start.
         url = fallback
         try:
             for _ in range(10):
@@ -182,20 +197,36 @@ class NaviHAPlayer(MediaPlayerEntity):
                 if kind == "file" and got:
                     url = got
                     break
-                if kind == "skip":  # file mancante: non si suona, si dice a Music Assistant di passare al prossimo
-                    if self._active_ma:
-                        try:
-                            await self.hass.services.async_call(
-                                "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False)
-                        except Exception as err:  # noqa: BLE001
-                            _LOGGER.warning("Navigator: salto brano mancante non riuscito: %s", err)
-                    return  # il prossimo brano arriverà con una nuova chiamata play_media
-                if kind == "other":  # radio o provider non-file: si usa lo stream di Music Assistant
+                if kind == "other":  # radio, provider non-file o file non trovato qui: stream di Music Assistant
                     break
                 await asyncio.sleep(0.3)  # coda non ancora pronta (o ancora sul brano precedente): si riprova
         except asyncio.CancelledError:
             return
+        self._sent = True
+        self._starting = time.time()
         self._p.send(self._pid, {"cmd": "play", "url": url, **{k: v for k, v in self._meta.items() if v}})
+
+    @callback
+    def _check_start(self) -> None:
+        """Brano mandato all'app che non parte (l'app torna ferma senza aver mai suonato: file mancante o rifiutato):
+        si dice a Music Assistant di passare al successivo, invece di restare fermi. Al massimo 5 di fila."""
+        if not self._starting:
+            return
+        s = self._st.get("state")
+        if s == "playing":
+            self._starting = 0.0
+            self._fails = 0
+            return
+        if s != "idle" or time.time() - self._starting < 1.5:
+            return
+        self._starting = 0.0
+        self._fails += 1
+        if self._fails > 5 or not self._active_ma:
+            _LOGGER.warning("Navigator: brano non partito, troppi di fila: mi fermo")
+            return
+        _LOGGER.warning("Navigator: brano non partito (%r), passo al successivo", self._meta.get("title"))
+        self.hass.async_create_task(self.hass.services.async_call(
+            "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False))
 
     @staticmethod
     def _norm(t: Any) -> str:
@@ -217,9 +248,9 @@ class NaviHAPlayer(MediaPlayerEntity):
         return cands
 
     async def _resolve_file(self) -> tuple[str, str | None]:
-        """Ritorna ("file", url) se il brano è un file di libreria servibile, ("skip", None) se è un file ma manca sul
-        disco (va saltato), ("other", None) se è radio/non-file, ("empty", None) se la coda non è ancora pronta o è
-        ancora sul brano precedente (si può ritentare)."""
+        """Ritorna ("file", url) se il brano è un file di libreria servibile, ("other", None) se è radio/non-file o un
+        file che qui non si trova (si usa lo stream di Music Assistant), ("empty", None) se la coda non è ancora pronta
+        o è ancora sul brano precedente (si può ritentare)."""
         cands = self._ma_entities()
         if not cands:
             return ("other", None)
@@ -248,17 +279,27 @@ class NaviHAPlayer(MediaPlayerEntity):
                 real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
                 if real:
                     return ("file", self._p.file_path(real))
-                return ("skip", None)  # è un file della libreria ma non esiste sul disco: si salta
+                _LOGGER.warning("Navigator: file %r non trovato nelle cartelle di Home Assistant, uso lo stream", item_id)
             return ("other", None)
         return ("empty", None)
 
     async def async_media_play(self) -> None:
+        # l'ultimo brano chiesto non è mai arrivato all'app (ancora in preparazione o interrotto): si manda quello,
+        # non si riprende il brano vecchio che l'app ha ancora caricato
+        if self._want and not self._sent:
+            if not (self._play_task and not self._play_task.done()):
+                self._start_play(self._want)
+            return
         self._p.send(self._pid, {"cmd": "resume"})
 
     async def async_media_pause(self) -> None:
         self._p.send(self._pid, {"cmd": "pause"})
 
     async def async_media_stop(self) -> None:
+        if self._play_task and not self._play_task.done():
+            self._play_task.cancel()
+        self._starting = 0.0
+        self._sent = False  # dopo uno stop, "play" rimanda il brano attuale (l'app ha scaricato quello vecchio)
         self._p.send(self._pid, {"cmd": "stop"})
         self._meta = {}
 

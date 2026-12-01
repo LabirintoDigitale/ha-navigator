@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.81";
+const PANEL_VERSION = "1.14.82";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10926,7 +10926,8 @@ class NavigatorPanel extends HTMLElement {
           const ids = order.slice(0, 200).map((x) => x.id);
           // il casuale di Music Assistant spento: deve suonare esattamente il nostro ordine, non rimescolarlo
           return this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* niente */ })
-            .then(() => this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: ids, media_type: "track" }))
+            // "replace": la coda diventa esattamente il nostro elenco, che parte dal brano toccato
+            .then(() => this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: ids, media_type: "track", enqueue: "replace" }))
             .catch(() => this._hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: items[i].id, media_content_type: "music" }));
         };
       }
