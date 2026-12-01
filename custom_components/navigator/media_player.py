@@ -72,6 +72,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._meta: dict[str, Any] = {}
         self._ma_logged = False
         self._play_task = None
+        self._active_ma = None
         self._attr_unique_id = f"player_{pid}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "navigator")})
 
@@ -176,17 +177,29 @@ class NaviHAPlayer(MediaPlayerEntity):
     async def _send_play(self, fallback: str) -> None:
         url = fallback
         try:
-            for _ in range(8):
+            for _ in range(10):
                 kind, got = await self._resolve_file()
                 if kind == "file" and got:
                     url = got
                     break
-                if kind == "other":  # radio o provider non-file: inutile insistere
+                if kind == "skip":  # file mancante: non si suona, si dice a Music Assistant di passare al prossimo
+                    if self._active_ma:
+                        try:
+                            await self.hass.services.async_call(
+                                "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False)
+                        except Exception as err:  # noqa: BLE001
+                            _LOGGER.warning("Navigator: salto brano mancante non riuscito: %s", err)
+                    return  # il prossimo brano arriverà con una nuova chiamata play_media
+                if kind == "other":  # radio o provider non-file: si usa lo stream di Music Assistant
                     break
-                await asyncio.sleep(0.3)  # coda non ancora pronta: si riprova
+                await asyncio.sleep(0.3)  # coda non ancora pronta (o ancora sul brano precedente): si riprova
         except asyncio.CancelledError:
             return
         self._p.send(self._pid, {"cmd": "play", "url": url, **{k: v for k, v in self._meta.items() if v}})
+
+    @staticmethod
+    def _norm(t: Any) -> str:
+        return "".join(ch for ch in str(t or "").lower() if ch.isalnum())
 
     def _ma_entities(self) -> list[str]:
         """Le entità di Music Assistant che corrispondono a questo lettore: MA lo espone con lo stesso nome più un
@@ -204,32 +217,40 @@ class NaviHAPlayer(MediaPlayerEntity):
         return cands
 
     async def _resolve_file(self) -> tuple[str, str | None]:
-        """Ritorna ("file", url) se il brano è un file di libreria servibile, ("other", None) se è radio/non-file,
-        ("empty", None) se la coda non è ancora pronta (si può ritentare)."""
+        """Ritorna ("file", url) se il brano è un file di libreria servibile, ("skip", None) se è un file ma manca sul
+        disco (va saltato), ("other", None) se è radio/non-file, ("empty", None) se la coda non è ancora pronta o è
+        ancora sul brano precedente (si può ritentare)."""
         cands = self._ma_entities()
         if not cands:
             return ("other", None)
-        found_queue = False
+        want = self._norm(self._meta.get("title"))
         for target in cands:
             try:
                 resp = await self.hass.services.async_call(
                     "music_assistant", "get_queue", {"entity_id": target}, blocking=True, return_response=True)
-            except Exception as err:  # noqa: BLE001 - "No active queue found" sui doppioni non attivi: si prova il prossimo
+            except Exception:  # noqa: BLE001 - "No active queue found" sui doppioni non attivi: si prova il prossimo
                 continue
             q = (resp or {}).get(target) or next(iter((resp or {}).values()), {}) or {}
-            sd = (q.get("current_item") or {}).get("stream_details") or {}
+            ci = q.get("current_item") or {}
+            sd = ci.get("stream_details") or {}
             item_id = str(sd.get("item_id") or "")
             prov = str(sd.get("provider") or "")
-            found_queue = True
+            self._active_ma = target
             if not item_id and not prov:
-                continue  # coda c'è ma non ancora pronta
-            _LOGGER.warning("Navigator file-check: %s provider=%r item_id=%r", target, prov, item_id)
+                continue  # coda c'è ma non ancora pronta: si riprova
+            # la coda deve essere sul brano richiesto: altrimenti è ancora quello di prima, si riprova (così scegliendo
+            # un brano preciso dalla lista non parte/non si serve il file sbagliato)
+            qtitle = self._norm(ci.get("name") or (ci.get("media_item") or {}).get("name"))
+            if want and qtitle and want not in qtitle and qtitle not in want:
+                continue
+            _LOGGER.warning("Navigator file-check: %s provider=%r item_id=%r titolo=%r", target, prov, item_id, qtitle)
             if item_id and "filesystem" in prov:
                 real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
                 if real:
                     return ("file", self._p.file_path(real))
+                return ("skip", None)  # è un file della libreria ma non esiste sul disco: si salta
             return ("other", None)
-        return ("empty", None) if not found_queue else ("other", None)
+        return ("empty", None)
 
     async def async_media_play(self) -> None:
         self._p.send(self._pid, {"cmd": "resume"})
