@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.70";
+const PANEL_VERSION = "1.14.71";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1153,6 +1153,91 @@ function mvtPoints(buf, layerName, z, tx, ty) {
       const props = {};
       for (let i = 0; i + 1 < ft.tags.length; i += 2) props[keys[ft.tags[i]]] = values[ft.tags[i + 1]];
       out.push({ id: ft.id, lat, lon, props });
+    }
+  }
+  return out;
+}
+
+// come mvtPoints, ma per le linee (tipo 2): restituisce { pts: [[lat,lon],...], box } dei tratti che passano il filtro
+// keep(props). Serve a riconoscere le gallerie dai riquadri di OpenFreeMap anche in 2D (senza la vista 3D).
+function mvtLines(buf, layerName, z, tx, ty, keep) {
+  const b = new Uint8Array(buf);
+  let pos = 0;
+  const varint = () => { let r = 0, s = 0, c; do { c = b[pos++]; r += (c & 0x7f) * 2 ** s; s += 7; } while (c & 0x80); return r; };
+  const end = () => { const len = varint(); return pos + len; };
+  const skip = (wt) => { if (wt === 0) varint(); else if (wt === 1) pos += 8; else if (wt === 2) pos = end(); else if (wt === 5) pos += 4; };
+  const str = (e) => new TextDecoder().decode(b.subarray(pos, e));
+  const zz = (v) => (v >>> 1) ^ -(v & 1);
+  const out = [];
+  while (pos < b.length) {
+    const tag = varint();
+    if ((tag >> 3) !== 3 || (tag & 7) !== 2) { skip(tag & 7); continue; }
+    const lend = end();
+    let name = "";
+    let extent = 4096;
+    const keys = [];
+    const values = [];
+    const feats = [];
+    while (pos < lend) {
+      const t = varint();
+      const f = t >> 3;
+      if (f === 1) { const e = end(); name = str(e); pos = e; }
+      else if (f === 3) { const e = end(); keys.push(str(e)); pos = e; }
+      else if (f === 5) extent = varint();
+      else if (f === 4) {
+        const e = end();
+        let v = null;
+        while (pos < e) {
+          const vt = varint();
+          const vf = vt >> 3;
+          if (vf === 1) { const se = end(); v = str(se); pos = se; }
+          else if (vf === 2) { v = new DataView(b.buffer, b.byteOffset + pos, 4).getFloat32(0, true); pos += 4; }
+          else if (vf === 3) { v = new DataView(b.buffer, b.byteOffset + pos, 8).getFloat64(0, true); pos += 8; }
+          else if (vf === 4 || vf === 5) v = varint();
+          else if (vf === 6) { const nn = varint(); v = nn % 2 ? -(nn + 1) / 2 : nn / 2; }
+          else if (vf === 7) v = !!varint();
+          else skip(vt & 7);
+        }
+        values.push(v);
+      } else if (f === 2) {
+        const fe = end();
+        const feat = { tags: [], type: 0, geom: [] };
+        while (pos < fe) {
+          const ft = varint();
+          const ff = ft >> 3;
+          if (ff === 1) varint();
+          else if (ff === 3) feat.type = varint();
+          else if (ff === 2 || ff === 4) { const pe = end(); const arr = ff === 2 ? feat.tags : feat.geom; while (pos < pe) arr.push(varint()); }
+          else skip(ft & 7);
+        }
+        feats.push(feat);
+      } else skip(t & 7);
+    }
+    pos = lend;
+    if (name !== layerName) continue;
+    const n = 2 ** z;
+    const toLL = (px, py) => {
+      const lon = ((tx + px / extent) / n) * 360 - 180;
+      const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (ty + py / extent)) / n))) * 180) / Math.PI;
+      return [lat, lon];
+    };
+    const add = (pts) => { const la = pts.map((p) => p[0]); const lo = pts.map((p) => p[1]); out.push({ pts, box: [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] }); };
+    for (const ft of feats) {
+      if (ft.type !== 2) continue; // solo linee
+      const props = {};
+      for (let i = 0; i + 1 < ft.tags.length; i += 2) props[keys[ft.tags[i]]] = values[ft.tags[i + 1]];
+      if (keep && !keep(props)) continue;
+      let x = 0, y = 0, gi = 0, line = null;
+      const g = ft.geom;
+      while (gi < g.length) {
+        const cmd = g[gi++];
+        const id = cmd & 7;
+        const cnt = cmd >> 3;
+        if (id === 1) { for (let r = 0; r < cnt && gi + 1 < g.length; r++) { if (line && line.length > 1) add(line); x += zz(g[gi++]); y += zz(g[gi++]); line = [toLL(x, y)]; } }
+        else if (id === 2) { for (let r = 0; r < cnt && gi + 1 < g.length; r++) { x += zz(g[gi++]); y += zz(g[gi++]); if (line) line.push(toLL(x, y)); } }
+        else break; // ClosePath o ignoto
+      }
+      if (line && line.length > 1) add(line);
     }
   }
   return out;
@@ -3700,6 +3785,63 @@ class NavigatorPanel extends HTMLElement {
   _scheduleTunnels() {
     clearTimeout(this._tunTimer);
     this._tunTimer = setTimeout(() => this._collectTunnels(), 400);
+  }
+
+  // in 2D (senza vista 3D) le gallerie si riconoscono leggendo dal browser i riquadri z14 di OpenFreeMap davanti al
+  // mezzo, con lo stesso filtro del 3D (strade in galleria). Così l'animazione funziona anche in 2D. Si limita ai
+  // riquadri lungo il percorso vicino alla posizione e non riscarica quelli già visti: pochi dati e poco lavoro.
+  _scheduleTunnels2d() {
+    if (this._3d || !this._nav || this._tun2dBusy) return;
+    const now = Date.now();
+    if (now - (this._tun2dAt || 0) < 4000) return;
+    this._tun2dAt = now;
+    this._tun2dBusy = true;
+    Promise.resolve(this._collectTunnels2d()).catch(() => { /* niente gallerie da questi riquadri */ }).finally(() => { this._tun2dBusy = false; });
+  }
+
+  async _collectTunnels2d() {
+    if (this._3d || !this._nav) return;
+    const rt = this._result?.routes[this._sel];
+    if (!rt) return;
+    if (!this._ofmTpl) { this._ofmTpl = await ofmTemplate(); if (!this._ofmTpl) return; }
+    this._geom(rt);
+    const total = rt._cum[rt._cum.length - 1];
+    const along = this._nav.snap?.along ?? 0;
+    const z = 14, n = 2 ** z;
+    const tx = (lon) => Math.floor(((lon + 180) / 360) * n);
+    const ty = (lat) => Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n);
+    const seen = new Set();
+    const want = [];
+    for (let d = Math.max(0, along - 200); d <= Math.min(total, along + 3000); d += 300) {
+      const ll = this._pointAt(rt, d).ll;
+      const k = `${z}/${tx(ll[1])}/${ty(ll[0])}`;
+      if (!seen.has(k)) { seen.add(k); want.push(k); }
+    }
+    this._tunTiles2d ??= new Set();
+    const todo = want.filter((k) => !this._tunTiles2d.has(k));
+    if (!todo.length) return;
+    this._tunGeoms ??= new Map();
+    const roads = new Set(["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service"]);
+    const keep = (p) => p.brunnel === "tunnel" && roads.has(String(p.class || "").replace(/_construction$/, ""));
+    let added = 0;
+    await Promise.all(todo.map(async (k) => {
+      this._tunTiles2d.add(k);
+      const [tz, x, y] = k.split("/").map(Number);
+      let bufr;
+      try { bufr = await tileFetch(this._ofmTpl.replace("{z}", tz).replace("{x}", x).replace("{y}", y)); } catch (e) { this._tunTiles2d.delete(k); return; }
+      if (!bufr) { this._tunTiles2d.delete(k); return; }
+      for (const ln of mvtLines(bufr, "transportation", tz, x, y, keep)) {
+        if (ln.pts.length < 2) continue;
+        const key = ln.pts.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join(";");
+        if (this._tunGeoms.has(key)) continue;
+        this._tunGeoms.set(key, { pts: ln.pts, box: ln.box });
+        added++;
+      }
+    }));
+    if (!added) return;
+    this._tunVer = (this._tunVer || 0) + 1;
+    const before = JSON.stringify(rt._tun?.list || []);
+    if (JSON.stringify(this._tunnelRanges(rt)) !== before) this._drawRoute();
   }
 
   _collectTunnels() {
@@ -8289,6 +8431,7 @@ class NavigatorPanel extends HTMLElement {
     const top = this.$("navtop");
     const bot = this.$("navbot");
     top.hidden = bot.hidden = false;
+    this._scheduleTunnels2d(); // in 2D riconosce le gallerie davanti al mezzo (in 3D ci pensano le mappe della vista)
     this._tunnelFx();
     requestAnimationFrame(() => this._placePitchCtl(this._nav?.follow && this._isGuida() ? this._pitch3d() : undefined));
     const rt = this._geom(this._result.routes[this._sel]);
