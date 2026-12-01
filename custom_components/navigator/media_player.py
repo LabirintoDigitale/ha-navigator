@@ -188,45 +188,48 @@ class NaviHAPlayer(MediaPlayerEntity):
             return
         self._p.send(self._pid, {"cmd": "play", "url": url, **{k: v for k, v in self._meta.items() if v}})
 
-    def _ma_entity(self) -> str | None:
-        """L'entità di Music Assistant che corrisponde a questo lettore: MA lo espone con lo stesso nome più un suffisso
-        (es. la nostra media_player.navigator_naviha_sm_f731b → media_player.navigator_naviha_sm_f731b_3)."""
+    def _ma_entities(self) -> list[str]:
+        """Le entità di Music Assistant che corrispondono a questo lettore: MA lo espone con lo stesso nome più un
+        suffisso, e possono essercene più d'una (doppioni: _2, _3…); solo una ha la coda attiva."""
         from homeassistant.helpers import entity_registry as er
 
         reg = er.async_get(self.hass)
         ma_ents = [e.entity_id for e in reg.entities.values()
                    if e.platform == "music_assistant" and e.domain == "media_player"]
         mybase = self.entity_id.split(".", 1)[-1]
-        target = next((e for e in ma_ents if e.split(".", 1)[-1].startswith(mybase)), None)
+        cands = [e for e in ma_ents if e.split(".", 1)[-1].startswith(mybase)]
         if not self._ma_logged:
             self._ma_logged = True
-            _LOGGER.warning("Navigator file-check: nostra=%s entita MA=%s target=%r", self.entity_id, ma_ents, target)
-        return target
+            _LOGGER.warning("Navigator file-check: nostra=%s candidati MA=%s (su %s)", self.entity_id, cands, ma_ents)
+        return cands
 
     async def _resolve_file(self) -> tuple[str, str | None]:
         """Ritorna ("file", url) se il brano è un file di libreria servibile, ("other", None) se è radio/non-file,
         ("empty", None) se la coda non è ancora pronta (si può ritentare)."""
-        target = self._ma_entity()
-        if not target:
+        cands = self._ma_entities()
+        if not cands:
             return ("other", None)
-        try:
-            resp = await self.hass.services.async_call(
-                "music_assistant", "get_queue", {"entity_id": target}, blocking=True, return_response=True)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Navigator file-check: get_queue(%s) non riuscito: %s", target, err)
+        found_queue = False
+        for target in cands:
+            try:
+                resp = await self.hass.services.async_call(
+                    "music_assistant", "get_queue", {"entity_id": target}, blocking=True, return_response=True)
+            except Exception as err:  # noqa: BLE001 - "No active queue found" sui doppioni non attivi: si prova il prossimo
+                continue
+            q = (resp or {}).get(target) or next(iter((resp or {}).values()), {}) or {}
+            sd = (q.get("current_item") or {}).get("stream_details") or {}
+            item_id = str(sd.get("item_id") or "")
+            prov = str(sd.get("provider") or "")
+            found_queue = True
+            if not item_id and not prov:
+                continue  # coda c'è ma non ancora pronta
+            _LOGGER.warning("Navigator file-check: %s provider=%r item_id=%r", target, prov, item_id)
+            if item_id and "filesystem" in prov:
+                real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
+                if real:
+                    return ("file", self._p.file_path(real))
             return ("other", None)
-        q = (resp or {}).get(target) or next(iter((resp or {}).values()), {}) or {}
-        sd = (q.get("current_item") or {}).get("stream_details") or {}
-        item_id = str(sd.get("item_id") or "")
-        prov = str(sd.get("provider") or "")
-        if not item_id and not prov:
-            return ("empty", None)  # coda non ancora pronta: ritenta
-        if item_id and "filesystem" in prov:
-            real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
-            if real:
-                return ("file", self._p.file_path(real))
-            _LOGGER.warning("Navigator file-check: file non trovato per item_id=%r (provider=%r)", item_id, prov)
-        return ("other", None)
+        return ("empty", None) if not found_queue else ("other", None)
 
     async def async_media_play(self) -> None:
         self._p.send(self._pid, {"cmd": "resume"})
