@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.85";
+const PANEL_VERSION = "1.14.86";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9409,6 +9409,7 @@ class NavigatorPanel extends HTMLElement {
       <div class="note">Aggiungono finestre alla mappa (per esempio un'immagine del meteo dal satellite). Si caricano da un file
         .zip con dentro <b>addon.json</b>; valgono per tutti i dispositivi. Tieni premuta una finestra per spostarla.</div>
       ${this._playerDiagHtml()}
+      ${this._musicFolderHtml(list)}
       ${list.length ? list.map((a) => `<div class="addrow">
         <div class="ai"><b>${esc(a.name)}</b>${a.version ? ` <span class="note">v${esc(a.version)}</span>` : ""}
           ${a.description ? `<div class="note">${esc(a.description)}</div>` : ""}
@@ -9547,6 +9548,7 @@ class NavigatorPanel extends HTMLElement {
       try { await this._addonCall({ where_id: el.dataset.addonSet, values: { [el.dataset.k]: el.value } }); }
       catch (err) { this._msg(err.message || String(err)); }
     }));
+    this._musicFolderBind(wrap);
     // prova del lettore NaviHA senza Music Assistant: una radio pubblica (Rai Radio 1) direttamente al lettore
     wrap.querySelectorAll("[data-ptest]").forEach((el) => el.addEventListener("click", () => {
       this._hass.callService("media_player", "play_media", { entity_id: el.dataset.ptest,
@@ -10079,6 +10081,51 @@ class NavigatorPanel extends HTMLElement {
       Collegamento dell'app: ${link == null ? "dalla pagina (app vecchia)" : link ? "attivo ✔" : "non collegato ✖"}
       ${st ? `<div class="row" style="gap:6px;margin-top:6px"><button data-ptest="${esc(st.entity_id)}">▶ Prova con una radio</button>
         <button data-pstop="${esc(st.entity_id)}">⏹ Ferma</button></div>` : ""}</div>`;
+  }
+
+  // cartella della musica: Music Assistant apre il NAS dentro il suo contenitore e Home Assistant non lo vede. Collegando
+  // la STESSA cartella condivisa anche in Home Assistant (archiviazione di rete "Media") il telefono riceve il file
+  // originale intero invece dello stream. Solo per gli amministratori e solo se c'è un add-on musicale.
+  _musicFolderHtml(list) {
+    if (!this._hass?.user?.is_admin) return "";
+    if (!list.some((a) => (a.window?.buttons || []).some((b) => /^media_player\./.test(b?.service || "")))) return "";
+    return `<details class="note" style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.15);border-radius:10px">
+      <summary><b>📁 Cartella della musica (NAS)</b> · <span data-mfstat>controllo…</span></summary>
+      <div style="margin-top:6px">Music Assistant legge il NAS per conto suo e Home Assistant non lo vede: così il telefono riceve
+        uno stream e non può scaricarsi il brano intero in anticipo. Collega qui <b>la stessa cartella condivisa</b> che hai in
+        Music Assistant (Impostazioni → Providers → Filesystem remote share): diventa un'archiviazione di rete "Media" di Home
+        Assistant e Navigator ci trova i file da solo. Solo Home Assistant OS o Supervised; altrimenti collegala a mano.</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+        <input data-mf="server" placeholder="Server (es. 192.168.1.248)" autocomplete="off">
+        <input data-mf="share" placeholder="Cartella condivisa (es. Music)" autocomplete="off">
+        <input data-mf="username" placeholder="Utente" autocomplete="off">
+        <input data-mf="password" type="password" placeholder="Password" autocomplete="new-password">
+        <input data-mf="name" placeholder="Nome (es. Musica_NAS)" value="Musica_NAS" autocomplete="off">
+        <button data-mfgo>Collega</button>
+      </div></details>`;
+  }
+
+  _musicFolderBind(wrap) {
+    const stat = wrap.querySelector("[data-mfstat]");
+    if (!stat) return;
+    const show = (r) => {
+      const m = r?.mounts || [];
+      stat.textContent = m.length ? m.map((x) => `/media/${x.name} (${x.server}/${x.share}${x.state && x.state !== "active" ? ` · ${x.state}` : ""})`).join(", ")
+        : "nessuna cartella collegata";
+    };
+    this._hass.callWS({ type: "navigator/music_folder" }).then(show).catch((err) => { stat.textContent = err.message || String(err); });
+    wrap.querySelector("[data-mfgo]")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const v = {};
+      wrap.querySelectorAll("[data-mf]").forEach((i) => { v[i.dataset.mf] = i.value.trim(); });
+      if (!v.server || !v.share) { this._msg("Scrivi server e cartella condivisa, come in Music Assistant"); return; }
+      btn.disabled = true; stat.textContent = "collego…";
+      try {
+        show(await this._hass.callWS({ type: "navigator/music_folder", action: "create", ...v, name: v.name || "Musica_NAS" }));
+        this._msg(`📁 Cartella collegata: /media/${v.name || "Musica_NAS"}`);
+      } catch (err) { stat.textContent = "non collegata"; this._msg(`Cartella non collegata: ${err.message || err}`); }
+      btn.disabled = false;
+    });
   }
 
   // ---------------------------------------------------------------- add-on Telefono (solo nell'app NaviHA)

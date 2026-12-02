@@ -100,6 +100,12 @@ schermo e senza la barra di Home Assistant, così lo usi come un vero navigatore
   Music Assistant ci manda la musica come a qualsiasi altro lettore (in Music Assistant: *Impostazioni → Provider dei lettori →
   Home Assistant*, poi scegli il lettore NaviHA); il flusso passa da Home Assistant, quindi suona anche fuori casa, e dal
   telefono va in auto (Bluetooth o Android Auto). Il lettore è disponibile mentre l'app è aperta.
+- **Brani del NAS scaricati interi**: se la musica di Music Assistant sta su un NAS (sorgente *Filesystem*), collega
+  **la stessa cartella condivisa** anche in Home Assistant come archiviazione di rete con utilizzo **"Media"**
+  (*Impostazioni → Sistema → Archiviazione*, oppure in Navigator: *⚙ → Add-on → 📁 Cartella della musica*, solo Home
+  Assistant OS/Supervised). Navigator trova da solo i file sotto `/media`, qualunque nome abbia la cartella, e li manda al
+  telefono interi: si scaricano in anticipo e una galleria non interrompe la musica. Senza la cartella collegata il brano
+  suona lo stesso, dallo stream di Music Assistant.
 
 **[⬇️ Scarica NaviHA.apk](https://github.com/LabirintoDigitale/ha-navigator/raw/apk/NaviHA.apk)** (ultima versione) e installalo sul
 telefono (serve consentire le origini sconosciute). L'app ha bisogno dell'integrazione Navigator installata in Home Assistant.

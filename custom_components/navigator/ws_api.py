@@ -46,7 +46,8 @@ def async_setup(hass: HomeAssistant) -> None:
     for handler in (ws_info, ws_search, ws_reverse, ws_route, ws_place_save, ws_place_delete, ws_recent_clear, ws_nearby,
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
-                    ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists):
+                    ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists,
+                    ws_music_folder):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -856,3 +857,64 @@ async def ws_playlists(hass: HomeAssistant, connection: websocket_api.ActiveConn
             connection.send_error(msg["id"], "navigator_error", f"conteggio non riuscito: {err}")
             return
     connection.send_result(msg["id"], {"items": items, "ok": [i["id"] for i in items if i["count"] >= 2]})
+
+
+# ---------------------------------------------------------------- cartella della musica (finestra Musica)
+# Music Assistant apre la cartella condivisa del NAS dentro il SUO contenitore: Home Assistant non la vede. Per dare al
+# telefono il file originale intero, la stessa cartella va collegata anche in Home Assistant come archiviazione di
+# rete "Media" (/media/<nome>). Questo comando lo fa dal pannello, chiedendolo al Supervisor (solo Home Assistant OS
+# o Supervised: nelle installazioni Docker/Core il Supervisor non c'è).
+async def _supervisor(hass: HomeAssistant, method: str, path: str, payload: dict | None = None) -> Any:
+    import os
+
+    import aiohttp
+
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    host, token = os.environ.get("SUPERVISOR"), os.environ.get("SUPERVISOR_TOKEN")
+    if not host or not token:
+        raise NavigatorError("questa installazione di Home Assistant non ha il Supervisor: collega la cartella a mano")
+    try:
+        resp = await async_get_clientsession(hass).request(
+            method, f"http://{host}{path}", json=payload, headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=60))
+        data = await resp.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+        raise NavigatorError(f"Supervisor non raggiungibile: {err}") from err
+    if not isinstance(data, dict) or data.get("result") != "ok":
+        raise NavigatorError((data or {}).get("message") or f"il Supervisor ha risposto {resp.status}")
+    return data.get("data")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/music_folder",
+    vol.Optional("action", default="status"): vol.In(["status", "create"]),
+    vol.Optional("name", default="Musica_NAS"): vol.Match(r"^[A-Za-z0-9_]{1,40}$"),
+    vol.Optional("server", default=""): vol.All(str, vol.Length(max=200)),
+    vol.Optional("share", default=""): vol.All(str, vol.Length(max=200)),
+    vol.Optional("username", default=""): vol.All(str, vol.Length(max=200)),
+    vol.Optional("password", default=""): vol.All(str, vol.Length(max=200)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_music_folder(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    async def go():
+        if msg["action"] == "create":
+            server = msg["server"].strip().strip("/\\")
+            share = msg["share"].strip().strip("/\\")
+            if not server or not share:
+                raise NavigatorError("servono il server e la cartella condivisa (come in Music Assistant)")
+            body = {"name": msg["name"], "usage": "media", "type": "cifs", "server": server, "share": share}
+            if msg["username"]:
+                body["username"] = msg["username"]
+                body["password"] = msg["password"]
+            await _supervisor(hass, "post", "/mounts", body)
+            players = getattr(_data(hass), "players", None)
+            if players is not None:
+                players._bases_c = None  # la nuova cartella va cercata subito, non fra 10 minuti
+        data = await _supervisor(hass, "get", "/mounts")
+        mounts = [{"name": m.get("name"), "server": m.get("server"), "share": m.get("share"), "state": m.get("state")}
+                  for m in (data or {}).get("mounts") or [] if m.get("usage") == "media"]
+        return {"mounts": mounts}
+
+    await _run(connection, msg["id"], go())
