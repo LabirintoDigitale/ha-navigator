@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.88";
+const PANEL_VERSION = "1.14.89";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5026,6 +5026,7 @@ class NavigatorPanel extends HTMLElement {
           if (this._g3downs === 0 && this._g3interacting) {
             const dn = this._g3dn; this._g3dn = null;
             if (e && dn?.one && this._nav?.fix && this._nav.follow && this._isGuida() && this._3d) this._carDragged(e.clientY - dn.y);
+            else if (e && dn && this._isGuida() && this._3d) this._alog?.(`mezzo: dito mollato ma altezza non salvata (un dito: ${!!dn.one}, segue: ${!!this._nav?.follow}, GPS: ${!!this._nav?.fix})`);
             this._g3interacting = false;
             this._g3Heavy(true);
             // appena si mollano le dita, in guida la vista torna subito sul mezzo (sempre centrato)
@@ -6504,12 +6505,21 @@ class NavigatorPanel extends HTMLElement {
     // allo schermo, il mezzo tornava quasi al centro per quanto lo si portasse in basso)
     const barZone = !off && bot && !bot.hidden ? bot.offsetHeight + 20 + 14 : 30; // barra (bottom:20px) + margine
     const f = Math.max(0.25, Math.min(0.92, def + off));
-    return Math.max(H * 0.25, Math.min(H * f, H - barZone));
+    const y = Math.max(H * 0.25, Math.min(H * f, H - barZone));
+    // nel registro (Impostazioni → Debug) quando l'altezza usata cambia di almeno il 3%: per capire chi la sposta
+    const pct = H ? Math.round((y / H) * 100) : 0;
+    if (H && Math.abs(pct - (this._carYlog ?? -99)) >= 3) {
+      this._carYlog = pct;
+      this._alog?.(`mezzo: ${pct}% dall'alto (${Math.round(H - y)}px dal fondo) · ${this._3d ? "3D" : "2D"} ${this._carKey()} · `
+        + `scelta ${off ? `${Math.round((def + off) * 100)}%` : "nessuna"} · barra ${bot && !bot.hidden ? bot.offsetHeight : 0}px · schermo ${H}px`);
+    }
+    return y;
   }
 
   // trascinata la mappa in guida di dy pixel in verticale: il mezzo resta a quella nuova altezza (si continua a seguire)
   _carDragged(dy) {
     const H = this.$("mapwrap")?.clientHeight || 0;
+    this._alog?.(`mezzo trascinato di ${Math.round(dy)}px (${this._3d ? "3D" : "2D"})${Math.abs(dy) < 20 ? ": troppo poco, ignorato" : ""}`);
     if (!H || Math.abs(dy) < 20) return false;
     const def = this._3d ? 0.62 : 0.75;
     const f = Math.max(0.25, Math.min(0.92, this._carYpx(def) / H + dy / H));
@@ -6698,6 +6708,7 @@ class NavigatorPanel extends HTMLElement {
     this._lastCenter = Date.now();
     if (this._isGuida() && +(this._settings.carYOff?.[this._carKey()])) { // ◎: il mezzo torna all'altezza predefinita
       delete this._settings.carYOff[this._carKey()];
+      this._alog?.("mezzo: ◎ → altezza predefinita");
       this._saveSettings();
       this._msg("Posizione dell'auto: predefinita");
     }
