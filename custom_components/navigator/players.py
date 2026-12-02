@@ -47,6 +47,8 @@ class Players:
         self.entities: dict[str, Any] = {}
         self._seq = 0
         self._n = 0
+        self._bases_c: tuple[float, list[str]] | None = None
+        self._last_base: str | None = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -149,40 +151,60 @@ class Players:
     # Così il telefono può scaricarsi tutto il brano in anticipo (Content-Length + salti) e le gallerie non lo
     # interrompono. Vale solo per i file della libreria (provider "filesystem" di Music Assistant), non per le radio.
     def music_roots(self) -> list[str]:
-        """Cartelle dove può stare la musica: le cartelle media di Home Assistant (es. /media) più /media/Nas_Musica."""
+        """Cartelle dove può stare la musica: le cartelle media di Home Assistant (media_dirs) e /media, dove finiscono
+        anche i dischi di rete aggiunti da Impostazioni → Sistema → Archiviazione (/media/<nome>)."""
         roots = list(self.hass.config.media_dirs.values())
-        for extra in ("/media/Nas_Musica", "/media"):
-            if extra not in roots:
-                roots.append(extra)
+        if "/media" not in roots:
+            roots.append("/media")
         return [r for r in roots if os.path.isdir(r)]
 
+    def _bases(self) -> list[str]:
+        """Punti da cui può partire il percorso di Music Assistant: le cartelle della musica e le loro sottocartelle
+        fino a due livelli (es. /media/<disco di rete>/<cartella condivisa>), qualunque nome abbiano. Ricordati 10
+        minuti, per non rileggere i dischi di rete a ogni brano."""
+        now = time.time()
+        if self._bases_c and now - self._bases_c[0] < 600:
+            return self._bases_c[1]
+        bases: list[str] = []
+        level = self.music_roots()
+        for _ in range(3):
+            bases += level
+            nxt: list[str] = []
+            for d in level:
+                try:
+                    nxt += [e.path for e in os.scandir(d) if e.is_dir() and not e.name.startswith(".")]
+                except OSError:
+                    pass
+            level = nxt[:400]  # a questa profondità non ha senso guardare migliaia di cartelle
+        self._bases_c = (now, bases)
+        return bases
+
     def resolve_file(self, item_id: str) -> str | None:
-        """Percorso assoluto del file che Music Assistant sta suonando (item_id = percorso relativo alla condivisione):
-        si cerca sotto le cartelle della musica, anche un livello più in basso (es. /media/Nas_Musica)."""
+        """Percorso assoluto del file che Music Assistant sta suonando (item_id = percorso relativo alla cartella
+        condivisa configurata in Music Assistant): si cerca sotto le cartelle della musica di Home Assistant, anche
+        un paio di livelli più in basso, con qualunque nome sia stato montato il disco."""
         item_id = (item_id or "").lstrip("/")
         if not item_id or ".." in item_id.split("/"):
             return None
-        roots = self.music_roots()
-        bases: list[str] = []
-        for root in roots:
-            bases.append(root)
-            try:
-                bases += [e.path for e in os.scandir(root) if e.is_dir() and not e.name.startswith(".")]
-            except OSError:
-                pass
-        reals = [os.path.realpath(r) for r in roots]
+        reals = [os.path.realpath(r) for r in self.music_roots()]
+        bases = self._bases()
+        if self._last_base in bases:  # di solito i brani stanno tutti sotto la stessa cartella: la si prova per prima
+            bases = [self._last_base] + [b for b in bases if b != self._last_base]
         # stesso nome scritto in modi diversi: lettere accentate composte o scomposte (NFC/NFD, es. file copiati da un
-        # Mac) e maiuscole/minuscole diverse fra il percorso di Music Assistant e il disco visto da Home Assistant
+        # Mac) e maiuscole/minuscole diverse fra il percorso di Music Assistant e il disco visto da Home Assistant.
+        # Prima il percorso esatto ovunque (veloce), poi la ricerca tollerante.
         variants = list(dict.fromkeys(unicodedata.normalize(f, item_id) for f in ("NFC", "NFD")))
-        for base in bases:
-            for rel in variants:
-                p = os.path.join(base, rel)
-                if not os.path.isfile(p):
-                    p = self._find_loose(base, rel)
-                if p:
-                    real = os.path.realpath(p)
-                    if any(real.startswith(r + os.sep) for r in reals):
-                        return real
+        for loose in (False, True):
+            for base in bases:
+                for rel in variants[:1] if loose else variants:  # la ricerca tollerante copre già NFC/NFD
+                    p = os.path.join(base, rel)
+                    if not os.path.isfile(p):
+                        p = self._find_loose(base, rel) if loose else None
+                    if p:
+                        real = os.path.realpath(p)
+                        if any(real.startswith(r + os.sep) for r in reals):
+                            self._last_base = base
+                            return real
         return None
 
     @staticmethod
