@@ -178,7 +178,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         # telefono lo scarica in anticipo e una galleria non lo interrompe. Ma Music Assistant popola la coda SUBITO DOPO
         # questa chiamata: si risolve in un piccolo task (ritenta per ~2 s) e si manda UN SOLO comando play (il file se è
         # di libreria, altrimenti lo stream). La radio parte subito; un file di libreria dopo un attimo.
-        _LOGGER.warning("Navigator lettore: play_media %r (%s)", self._meta.get("title"), url[:80])
+        self._dlog("play_media %r (%s)", self._meta.get("title"), url[:80])
         self._want = path
         self._sent = False
         self._starting = 0.0
@@ -208,11 +208,11 @@ class NaviHAPlayer(MediaPlayerEntity):
                     break
                 await asyncio.sleep(0.3)  # coda non ancora pronta (o ancora sul brano precedente): si riprova
             else:
-                _LOGGER.warning("Navigator lettore: coda di Music Assistant mai pronta su %r, uso lo stream",
+                self._dlog("coda di Music Assistant mai pronta su %r, uso lo stream",
                                 self._meta.get("title"))
         except asyncio.CancelledError:
             return
-        _LOGGER.warning("Navigator lettore: all'app %r → %s", self._meta.get("title"),
+        self._dlog("all'app %r → %s", self._meta.get("title"),
                         "file" if url.startswith("/api/navigator/file/") else "stream")
         self._sent = True
         self._starting = time.time()
@@ -241,9 +241,16 @@ class NaviHAPlayer(MediaPlayerEntity):
         if self._fails > 5 or not self._active_ma:
             _LOGGER.warning("Navigator: brano non partito, troppi di fila: mi fermo")
             return
-        _LOGGER.warning("Navigator: brano non partito (%r), passo al successivo", self._meta.get("title"))
+        self._dlog("brano non partito (%r), passo al successivo", self._meta.get("title"))
         self.hass.async_create_task(self.hass.services.async_call(
             "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False))
+
+    def _dlog(self, fmt: str, *args: Any) -> None:
+        """Riga nel registro dettagliato di Navigator (solo se acceso dalle opzioni; spento non fa niente)."""
+        from . import debuglog
+
+        if debuglog.get(self.hass) is not None:
+            debuglog.log(self.hass, f"lettore {self._pid}", fmt % args if args else fmt)
 
     @staticmethod
     def _norm(t: Any) -> str:
@@ -261,7 +268,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         cands = [e for e in ma_ents if e.split(".", 1)[-1].startswith(mybase)]
         if not self._ma_logged:
             self._ma_logged = True
-            _LOGGER.warning("Navigator file-check: nostra=%s candidati MA=%s (su %s)", self.entity_id, cands, ma_ents)
+            self._dlog("nostra=%s candidati MA=%s (su %s)", self.entity_id, cands, ma_ents)
         return cands
 
     async def _resolve_file(self) -> tuple[str, str | None]:
@@ -291,12 +298,12 @@ class NaviHAPlayer(MediaPlayerEntity):
             qtitle = self._norm(ci.get("name") or (ci.get("media_item") or {}).get("name"))
             if want and qtitle and want not in qtitle and qtitle not in want:
                 continue
-            _LOGGER.warning("Navigator file-check: %s provider=%r item_id=%r titolo=%r", target, prov, item_id, qtitle)
+            self._dlog("%s provider=%r item_id=%r titolo=%r", target, prov, item_id, qtitle)
             if item_id and "filesystem" in prov:
                 real = await self.hass.async_add_executor_job(self._p.resolve_file, item_id)
                 if real:
                     return ("file", self._p.file_path(real))
-                _LOGGER.warning("Navigator: file %r non trovato nelle cartelle di Home Assistant, uso lo stream", item_id)
+                self._dlog("file %r non trovato nelle cartelle di Home Assistant, uso lo stream", item_id)
             return ("other", None)
         return ("empty", None)
 
@@ -310,7 +317,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         if self._stopped or not self._active_ma or not dur or pos < dur - 20:
             return
         n = self._nplay
-        _LOGGER.warning("Navigator lettore: fine di %r, passo al successivo", self._meta.get("title"))
+        self._dlog("fine di %r, passo al successivo", self._meta.get("title"))
 
         async def _next() -> None:
             await asyncio.sleep(2.5)
@@ -325,7 +332,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         self.hass.async_create_task(_next())
 
     async def async_media_play(self) -> None:
-        _LOGGER.warning("Navigator lettore: play (brano arrivato all'app: %s)", self._sent)
+        self._dlog("play (brano arrivato all'app: %s)", self._sent)
         # l'ultimo brano chiesto non è mai arrivato all'app (ancora in preparazione o interrotto): si manda quello,
         # non si riprende il brano vecchio che l'app ha ancora caricato
         if self._want and not self._sent:
@@ -338,7 +345,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._p.send(self._pid, {"cmd": "pause"})
 
     async def async_media_stop(self) -> None:
-        _LOGGER.warning("Navigator lettore: stop")
+        self._dlog("stop")
         if self._play_task and not self._play_task.done():
             self._play_task.cancel()
         self._starting = 0.0

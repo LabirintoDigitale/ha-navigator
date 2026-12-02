@@ -19,7 +19,8 @@
           "valhalla_url": "Valhalla routing server",
           "osrm_url": "OSRM routing server (fallback)",
           "photon_url": "Photon search server",
-          "nominatim_url": "Nominatim search server"
+          "nominatim_url": "Nominatim search server",
+          "debug_log": "Detailed log (debug): saves for 4 days everything the panel, the NaviHA app and the add-ons do, in /config/navigator_logs"
         }
       }
     },

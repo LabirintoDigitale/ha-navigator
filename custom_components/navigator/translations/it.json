@@ -19,7 +19,8 @@
           "valhalla_url": "Server percorsi Valhalla",
           "osrm_url": "Server percorsi OSRM (riserva)",
           "photon_url": "Server ricerca Photon",
-          "nominatim_url": "Server ricerca Nominatim"
+          "nominatim_url": "Server ricerca Nominatim",
+          "debug_log": "Registro dettagliato (debug): salva per 4 giorni tutto quello che fanno il pannello, l'app NaviHA e gli add-on, in /config/navigator_logs"
         }
       }
     },

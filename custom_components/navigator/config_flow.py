@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 
 from .const import (
+    CONF_DEBUG_LOG,
     CONF_NOMINATIM_URL,
     CONF_OSRM_URL,
     CONF_PHOTON_URL,
@@ -41,7 +42,10 @@ def _clean(user_input: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _schema(values: dict[str, Any]) -> vol.Schema:
-    return vol.Schema({vol.Required(k, default=values.get(k, d)): str for k, d in DEFAULT_OPTIONS.items()})
+    fields: dict[Any, Any] = {vol.Required(k, default=values.get(k, d)): str for k, d in DEFAULT_OPTIONS.items()}
+    # registro dettagliato: spento di norma; acceso salva per 4 giorni tutto quello che fanno pannello, app e add-on
+    fields[vol.Required(CONF_DEBUG_LOG, default=bool(values.get(CONF_DEBUG_LOG, False)))] = bool
+    return vol.Schema(fields)
 
 
 class NavigatorConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -66,6 +70,6 @@ class NavigatorOptionsFlow(OptionsFlow):
         if user_input is not None:
             values, errors = _clean(user_input)
             if not errors:
-                return self.async_create_entry(data=values)
+                return self.async_create_entry(data={**values, CONF_DEBUG_LOG: bool(user_input.get(CONF_DEBUG_LOG))})
         values = {**DEFAULT_OPTIONS, **self.config_entry.options, **(user_input or {})}
         return self.async_show_form(step_id="init", data_schema=_schema(values), errors=errors)

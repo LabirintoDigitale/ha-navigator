@@ -137,6 +137,11 @@ class Players:
         if same and abs((new.get("position") or 0) - (old.get("position") or 0)) < 10:
             return  # niente di nuovo: non si riscrive lo stato (meno aggiornamenti a chi lo segue, es. Music Assistant)
         self.states[pid] = {**new, "_t": time.time()}
+        if old.get("state") != new.get("state"):
+            from . import debuglog
+
+            debuglog.log(self.hass, f"lettore {pid}", f"stato {old.get('state')} → {new.get('state')} "
+                         f"(posizione {new.get('position')}, durata {new.get('duration')})")
         async_dispatcher_send(self.hass, SIGNAL, pid)
 
     def stream_path(self, url: str) -> str:

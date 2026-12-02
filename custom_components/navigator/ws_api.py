@@ -47,7 +47,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists,
-                    ws_music_folder):
+                    ws_music_folder, ws_log, ws_log_files):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -94,7 +94,10 @@ def _zones_and_people(hass: HomeAssistant) -> list[dict]:
 async def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     async def go():
         data = _data(hass)
-        return {"version": VERSION, "home": _home(hass), "entities": _zones_and_people(hass), **data.places.as_dict()}
+        from . import debuglog
+
+        return {"version": VERSION, "home": _home(hass), "entities": _zones_and_people(hass),
+                "debug_log": debuglog.get(hass) is not None, **data.places.as_dict()}
 
     await _run(connection, msg["id"], go())
 
@@ -918,3 +921,43 @@ async def ws_music_folder(hass: HomeAssistant, connection: websocket_api.ActiveC
         return {"mounts": mounts}
 
     await _run(connection, msg["id"], go())
+
+
+# ---------------------------------------------------------------- registro dettagliato (debug)
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/log",
+    vol.Optional("src", default="pannello"): vol.All(str, vol.Length(max=80)),
+    vol.Required("lines"): vol.All([vol.All(str, vol.Length(max=4000))], vol.Length(max=1000)),
+})
+@callback
+def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Righe del pannello (anche nell'app NaviHA) nel registro dettagliato. Spento: non si salva niente, e la risposta
+    dice al pannello di smettere di mandarle."""
+    from . import debuglog
+
+    dl = debuglog.get(hass)
+    if dl is not None:
+        user = connection.user.name if connection.user else "?"
+        src = f"{msg['src']} · {user}"
+        for line in msg["lines"]:
+            dl.add(src, line)
+    connection.send_result(msg["id"], {"enabled": dl is not None})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/log_files",
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_log_files(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Elenco dei file del registro (si scaricano da /api/navigator/log/<nome>, vedi debuglog.LogView)."""
+    from . import debuglog
+
+    dl = debuglog.get(hass) or debuglog.DebugLog(hass)  # spento: si possono comunque leggere i giorni rimasti
+    if dl is debuglog.get(hass):
+        await dl._flush()  # le ultime righe ancora in memoria, così il file è aggiornato
+    try:
+        connection.send_result(msg["id"], {"enabled": debuglog.get(hass) is not None,
+                                           "files": await hass.async_add_executor_job(dl.files)})
+    except (OSError, ValueError) as err:
+        connection.send_error(msg["id"], "navigator_error", str(err))

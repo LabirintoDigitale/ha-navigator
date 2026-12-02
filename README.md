@@ -316,6 +316,11 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 
 ## Note
 
+- **Registro dettagliato (debug)**: per capire un problema senza toccare niente mentre guidi. Si accende da *Impostazioni →
+  Dispositivi e servizi → Navigator → Configura → Registro dettagliato* (solo amministratori). Acceso, Home Assistant salva
+  tutto quello che fanno pannello, app NaviHA, guida (GPS ogni 10 s, voce, ricalcoli, posizione del mezzo), lettore musicale e
+  add-on in `/config/navigator_logs/` (un file al giorno, tenuti 4 giorni); si scaricano anche da *⚙ → Add-on → 🧾 Registro
+  dettagliato*. **Spento non salva e non manda niente**, nemmeno dall'app. Dopo averlo acceso o spento riapri il pannello.
 - Il tasto **⛶** (sulla mappa e nella barra della guida) mette Navigator a **schermo intero**, anche in orizzontale: solo la mappa,
   senza la barra laterale e l'intestazione di Home Assistant (e, dove il browser lo permette, senza le barre del telefono). premuto di nuovo torna normale.
   A schermo intero e durante la guida lo **schermo resta acceso**: Navigator usa il blocco dello standby del browser o, dove manca

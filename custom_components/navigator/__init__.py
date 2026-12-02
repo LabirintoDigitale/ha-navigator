@@ -23,6 +23,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from . import services, ws_api
 from .api import MapServices
 from .const import (
+    CONF_DEBUG_LOG,
     CONF_NOMINATIM_URL,
     CONF_OSRM_URL,
     CONF_PHOTON_URL,
@@ -85,6 +86,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) ->
     await players.async_load()
     entry.runtime_data = NavigatorData(maps, places, pois, live, trips, Weather(async_get_clientsession(hass)), players)
     hass.data[DOMAIN] = entry
+    # registro dettagliato (debug): solo se acceso nelle opzioni; spento non esiste proprio
+    if entry.options.get(CONF_DEBUG_LOG):
+        from . import debuglog
+
+        dl = debuglog.DebugLog(hass)
+        hass.data[debuglog.DATA] = dl
+        dl.start()
 
     # "servizio" nella scheda dell'integrazione: mostra la versione installata
     dr.async_get(hass).async_get_or_create(
@@ -109,6 +117,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) ->
 
         hass.http.register_view(StreamProxyView())  # musica per i lettori NaviHA
         hass.http.register_view(FileView())  # file interi della musica (NAS) per i lettori NaviHA
+        from .debuglog import LogView
+
+        hass.http.register_view(LogView())  # registro dettagliato da scaricare (amministratori)
         hass.data[DATA_STATIC_REGISTERED] = True
 
     await panel_custom.async_register_panel(
@@ -148,6 +159,11 @@ async def _async_reload(hass: HomeAssistant, entry: NavigatorConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) -> bool:
     """Rimuove il pannello e i sensori."""
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    from . import debuglog
+
+    dl = hass.data.pop(debuglog.DATA, None)
+    if dl is not None:
+        await dl.stop()
     entry.runtime_data.live.async_unload()
     await entry.runtime_data.trips.async_close()
     frontend.async_remove_panel(hass, PANEL_URL)

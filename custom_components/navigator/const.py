@@ -9,7 +9,7 @@
 
 
 DOMAIN = "navigator"
-VERSION = "1.14.89"
+VERSION = "1.15.0"
 # firma di origine del sorgente (marcatore anti-copia)
 BUILD_SIG = "ld-c6069ccbac69"
 
@@ -27,6 +27,7 @@ CONF_VALHALLA_URL = "valhalla_url"
 CONF_OSRM_URL = "osrm_url"
 CONF_PHOTON_URL = "photon_url"
 CONF_NOMINATIM_URL = "nominatim_url"
+CONF_DEBUG_LOG = "debug_log"  # registro dettagliato (debug), spento di norma
 
 DEFAULT_VALHALLA_URL = "https://valhalla1.openstreetmap.de"
 DEFAULT_OSRM_URL = "https://routing.openstreetmap.de"

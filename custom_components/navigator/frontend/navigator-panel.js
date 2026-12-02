@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.89";
+const PANEL_VERSION = "1.15.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2553,6 +2553,7 @@ class NavigatorPanel extends HTMLElement {
 
     try {
       this._info = await this._hass.callWS({ type: "navigator/info" });
+      this._dlogSetup(!!this._info.debug_log);
       if (this._info.version !== PANEL_VERSION) {
         // il pannello caricato è più vecchio del backend: la pagina (o la WebView dell'app) ha in cache il file vecchio.
         // Si ricarica una volta sola per ogni versione del backend, così riprende il pannello aggiornato senza intervento.
@@ -2601,6 +2602,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _msg(text) {
+    this._dl(`avviso: ${text}`);
     if (this._hass?.connection && this._hass.connection.connected === false) return; // Home Assistant si sta riavviando: niente avvisi
     const t = document.createElement("div");
     t.textContent = text;
@@ -3501,6 +3503,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   async _startNav(source, force = false) {
+    this._dl(`guida: avvio (${source || "pannello"}${force ? ", forzata" : ""}) verso ${this._result?.points?.at?.(-1)?.name || "?"}`);
     if (this._stepK != null) this._stepClose(); // in guida la barra in alto è della guida
     if (!this._result) return;
     // app NaviHA con Android Auto collegato: il percorso (partenza, tappe, arrivo, mezzo, opzioni) va all'auto,
@@ -3588,6 +3591,7 @@ class NavigatorPanel extends HTMLElement {
   _stopNav() {
     const nav = this._nav;
     if (!nav) return;
+    this._dl("guida: fine");
     this._tunnelExit();
     clearInterval(this._tunWatchT); this._tunWatchT = null;
     clearTimeout(this._rotUserT); this._rotUser = 0;
@@ -3674,6 +3678,12 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav || !this._result) return;
     const now = Date.now();
+    if (this._dlOn && now - (this._dlFixAt || 0) > 10000) { // GPS nel registro dettagliato: una riga ogni 10 s
+      this._dlFixAt = now;
+      this._dl(`gps: ${(+fix.lat).toFixed(5)},${(+fix.lon).toFixed(5)} ±${Math.round(fix.acc ?? fix.accuracy ?? -1)}m `
+        + `${fix.speed != null ? Math.round(fix.speed * 3.6) : "?"}km/h dir ${nav.dir != null ? Math.round(nav.dir) : "?"} `
+        + `· segue ${!!nav.follow} · ${this._3d ? "3D" : "2D"} zoom ${this._map?.getZoom?.()?.toFixed?.(1)}`);
+    }
     if (nav.tun && this._tunnelGate(fix, now)) return; // in galleria: posizione stimata, il GPS non sposta la guida
     const prev = nav.fix;
     if (prev && !prev.est) { const gap = now - prev.time; if (gap > 0 && gap < 60000) nav.gapAvg = nav.gapAvg ? nav.gapAvg * 0.7 + gap * 0.3 : gap; }
@@ -4308,6 +4318,7 @@ class NavigatorPanel extends HTMLElement {
   // nuovo percorso dalla posizione attuale verso le tappe non ancora raggiunte
   async _reroute(fix) {
     const nav = this._nav;
+    this._dl("guida: ricalcolo del percorso");
     nav.rerouting = true;
     nav.lastReroute = Date.now();
     this._navPopup("warn", "↻", "Fuori percorso<br><b>Ricalcolo del percorso…</b>", 0);
@@ -8031,6 +8042,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _speak(text, urgent = false, force = false) {
+    this._dl(`voce${urgent ? " (urgente)" : ""}: ${text}`);
     if ((!this._settings.voice && !force) || !text) return;
     const out = this._voiceOut();
     if (out.kind === "notify") {
@@ -9437,6 +9449,7 @@ class NavigatorPanel extends HTMLElement {
         .zip con dentro <b>addon.json</b>; valgono per tutti i dispositivi. Tieni premuta una finestra per spostarla.</div>
       ${this._playerDiagHtml()}
       ${this._musicFolderHtml(list)}
+      ${this._dlogHtml()}
       ${list.length ? list.map((a) => `<div class="addrow">
         <div class="ai"><b>${esc(a.name)}</b>${a.version ? ` <span class="note">v${esc(a.version)}</span>` : ""}
           ${a.description ? `<div class="note">${esc(a.description)}</div>` : ""}
@@ -9576,6 +9589,7 @@ class NavigatorPanel extends HTMLElement {
       catch (err) { this._msg(err.message || String(err)); }
     }));
     this._musicFolderBind(wrap);
+    this._dlogBind(wrap);
     // prova del lettore NaviHA senza Music Assistant: una radio pubblica (Rai Radio 1) direttamente al lettore
     wrap.querySelectorAll("[data-ptest]").forEach((el) => el.addEventListener("click", () => {
       this._hass.callService("media_player", "play_media", { entity_id: el.dataset.ptest,
@@ -10840,7 +10854,80 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // registro degli add-on (ultime 150 righe, in memoria): si legge in ⚙ → Debug
+  // ---------------------------------------------------------------- registro dettagliato (debug) in Home Assistant
+  // Si accende dalle opzioni dell'integrazione (amministratore). Spento: _dl esce subito, niente memoria, niente invii.
+  // Acceso: le righe si raccolgono qui e partono a Home Assistant ogni 10 s (e quando la pagina va in secondo piano).
+  _dlogSetup(on) {
+    this._dlOn = on;
+    if (!on) { this._dlBuf = null; clearInterval(this._dlT); this._dlT = null; return; }
+    this._dlBuf ||= [];
+    if (!this._dlT) this._dlT = setInterval(() => this._dlFlush(), 10000);
+    if (!this._dlHooked) {
+      this._dlHooked = true;
+      window.addEventListener("error", (e) => this._dl(`ERRORE: ${e.message} (${String(e.filename || "").split("/").pop()}:${e.lineno})`));
+      window.addEventListener("unhandledrejection", (e) => this._dl(`ERRORE (promessa): ${e.reason?.message || e.reason}`));
+      document.addEventListener("visibilitychange", () => { this._dl(`pagina ${document.visibilityState}`); this._dlFlush(); });
+    }
+    const sc = window.screen || {};
+    this._dl(`pannello ${PANEL_VERSION} aperto · ${this._isNaviHA?.() ? "app NaviHA" : "browser"} · ${navigator.userAgent} · `
+      + `schermo ${sc.width}x${sc.height} finestra ${window.innerWidth}x${window.innerHeight}`);
+  }
+
+  // nelle impostazioni (solo amministratori): registro acceso o spento e i giorni da scaricare
+  _dlogHtml() {
+    if (!this._hass?.user?.is_admin) return "";
+    return `<details class="note" style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.15);border-radius:10px">
+      <summary><b>🧾 Registro dettagliato</b> · <span data-dlstat>${this._dlOn ? "acceso" : "spento"}</span></summary>
+      <div style="margin-top:6px">Si accende e si spegne da Home Assistant: <i>Impostazioni → Dispositivi e servizi → Navigator →
+        Configura → Registro dettagliato</i>. Acceso salva per 4 giorni tutto quello che fanno pannello, app NaviHA, guida,
+        lettore e add-on (in <code>/config/navigator_logs</code>); spento non salva e non manda niente.</div>
+      <div data-dlfiles style="margin-top:6px"></div></details>`;
+  }
+
+  _dlogBind(wrap) {
+    const box = wrap.querySelector("[data-dlfiles]");
+    if (!box) return;
+    this._hass.callWS({ type: "navigator/log_files" }).then((r) => {
+      const st = wrap.querySelector("[data-dlstat]");
+      if (st) st.textContent = r.enabled ? "acceso" : "spento";
+      const f = r.files || [];
+      box.innerHTML = f.length ? f.map((x) => `<div class="row" style="gap:8px;align-items:center"><span>${esc(x.name)} · ${
+        x.size > 1048576 ? `${(x.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(x.size / 1024))} kB`}</span>
+        <button data-dlget="${esc(x.name)}">⬇ Scarica</button></div>`).join("") : "Nessun registro salvato.";
+      box.querySelectorAll("[data-dlget]").forEach((b) => b.addEventListener("click", async () => {
+        await this._dlFlush();
+        try {
+          const r2 = await this._hass.callWS({ type: "auth/sign_path", path: `/api/navigator/log/${b.dataset.dlget}`, expires: 300 });
+          const a = document.createElement("a");
+          a.href = r2.path; a.download = b.dataset.dlget; a.target = "_blank";
+          document.body.appendChild(a); a.click(); a.remove();
+        } catch (err) { this._msg(`Registro non scaricato: ${err.message || err}`); }
+      }));
+    }).catch((err) => { box.textContent = err.message || String(err); });
+  }
+
+  _dl(msg) {
+    if (!this._dlOn || !this._dlBuf) return;
+    const t = new Date();
+    const p = (n, l = 2) => String(n).padStart(l, "0");
+    this._dlBuf.push(`${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}.${p(t.getMilliseconds(), 3)} ${String(msg).slice(0, 3000)}`);
+    if (this._dlBuf.length > 3000) this._dlBuf.splice(0, this._dlBuf.length - 3000); // Home Assistant non raggiungibile
+  }
+
+  async _dlFlush() {
+    if (!this._dlOn || !this._dlBuf?.length || this._dlSending || !this._hass?.connection) return;
+    const lines = this._dlBuf.splice(0, 500);
+    this._dlSending = true;
+    const src = `${this._isNaviHA?.() ? "NaviHA" : "browser"} ${this.classList.contains("carscr") ? "auto" : "telefono"}`;
+    try {
+      const r = await this._hass.callWS({ type: "navigator/log", src, lines });
+      if (r && r.enabled === false) this._dlogSetup(false); // spento nel frattempo: si smette subito
+    } catch (e) { this._dlBuf?.unshift(...lines); } // non arrivate: si riprova al prossimo giro
+    finally { this._dlSending = false; }
+  }
+
   _alog(msg) {
+    this._dl(msg); // registro dettagliato in Home Assistant (solo se acceso nell'integrazione)
     if (!this._debug) return; // senza il debug non si tiene niente (nessuna memoria occupata)
     const t = new Date();
     const line = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}:${String(t.getSeconds()).padStart(2, "0")} ${msg}`;
