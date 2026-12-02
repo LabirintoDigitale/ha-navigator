@@ -51,13 +51,18 @@ class DebugLog:
         self.buf: list[str] = []
         self._unsub = None
         self._handler: _Handler | None = None
+        self.app_seen = 0.0  # ultima volta che l'app NaviHA aperta si è fatta sentire (righe o segnale ogni 10 s)
+
+    def app_open(self) -> bool:
+        """L'app NaviHA è aperta adesso (si è fatta sentire nell'ultimo minuto)? Solo allora si registra il backend."""
+        return time.time() - self.app_seen < 60
 
     @callback
     def start(self) -> None:
         self._handler = _Handler(self)
         logging.getLogger("custom_components.navigator").addHandler(self._handler)
         self._unsub = async_track_time_interval(self.hass, self._flush, timedelta(seconds=5))
-        self.add("ha", "registro dettagliato acceso")
+        self.add("ha", "registro dettagliato acceso (scrive solo mentre l'app NaviHA è aperta)", force=True)
 
     async def stop(self) -> None:
         if self._handler:
@@ -66,11 +71,14 @@ class DebugLog:
         if self._unsub:
             self._unsub()
             self._unsub = None
-        self.add("ha", "registro dettagliato spento")
+        self.add("ha", "registro dettagliato spento", force=True)
         await self._flush()
 
     @callback
-    def add(self, src: str, msg: str) -> None:
+    def add(self, src: str, msg: str, force: bool = False) -> None:
+        # app NaviHA chiusa: non si registra niente, anche con il registro acceso (le righe dell'app arrivano con force)
+        if not force and not self.app_open():
+            return
         t = time.time()
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
         self.buf.append(f"{stamp} [{src}] {str(msg)[:2000]}")

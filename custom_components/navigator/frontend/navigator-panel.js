@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.15.0";
+const PANEL_VERSION = "1.15.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10858,6 +10858,8 @@ class NavigatorPanel extends HTMLElement {
   // Si accende dalle opzioni dell'integrazione (amministratore). Spento: _dl esce subito, niente memoria, niente invii.
   // Acceso: le righe si raccolgono qui e partono a Home Assistant ogni 10 s (e quando la pagina va in secondo piano).
   _dlogSetup(on) {
+    // solo nell'app NaviHA: dal browser non si registra e non si manda niente (lo switch può restare acceso)
+    if (on && !this._isNaviHA?.()) on = false;
     this._dlOn = on;
     if (!on) { this._dlBuf = null; clearInterval(this._dlT); this._dlT = null; return; }
     this._dlBuf ||= [];
@@ -10880,7 +10882,8 @@ class NavigatorPanel extends HTMLElement {
       <summary><b>🧾 Registro dettagliato</b> · <span data-dlstat>${this._dlOn ? "acceso" : "spento"}</span></summary>
       <div style="margin-top:6px">Si accende e si spegne da Home Assistant: <i>Impostazioni → Dispositivi e servizi → Navigator →
         Configura → Registro dettagliato</i>. Acceso salva per 4 giorni tutto quello che fanno pannello, app NaviHA, guida,
-        lettore e add-on (in <code>/config/navigator_logs</code>); spento non salva e non manda niente.</div>
+        lettore e add-on (in <code>/config/navigator_logs</code>), ma <b>solo mentre l'app NaviHA è aperta</b>: dal browser o con
+        l'app chiusa non si salva niente. Spento non salva e non manda niente.</div>
       <div data-dlfiles style="margin-top:6px"></div></details>`;
   }
 
@@ -10915,7 +10918,8 @@ class NavigatorPanel extends HTMLElement {
   }
 
   async _dlFlush() {
-    if (!this._dlOn || !this._dlBuf?.length || this._dlSending || !this._hass?.connection) return;
+    // anche senza righe parte un segnale ogni 10 s: dice a Home Assistant che l'app è aperta (solo allora registra il backend)
+    if (!this._dlOn || !this._dlBuf || this._dlSending || !this._hass?.connection) return;
     const lines = this._dlBuf.splice(0, 500);
     this._dlSending = true;
     const src = `${this._isNaviHA?.() ? "NaviHA" : "browser"} ${this.classList.contains("carscr") ? "auto" : "telefono"}`;

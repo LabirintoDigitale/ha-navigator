@@ -937,10 +937,13 @@ def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
 
     dl = debuglog.get(hass)
     if dl is not None:
+        import time as _t
+
+        dl.app_seen = _t.time()  # le manda solo l'app NaviHA aperta: da adesso (per un minuto) si registra anche il backend
         user = connection.user.name if connection.user else "?"
         src = f"{msg['src']} · {user}"
         for line in msg["lines"]:
-            dl.add(src, line)
+            dl.add(src, line, force=True)
     connection.send_result(msg["id"], {"enabled": dl is not None})
 
 
