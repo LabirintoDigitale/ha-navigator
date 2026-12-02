@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.15.1";
+const PANEL_VERSION = "1.15.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -846,6 +846,19 @@ function seg7Svg(text, slots = 2) {
       .map(([k, pts]) => `<polygon points="${pts}"${on.includes(k) ? "" : ' opacity=".13"'}/>`).join("")}</g>`;
   }).join("");
   return `<svg class="seg7" viewBox="-0.5 -0.5 ${(slots * 13.6 - 2.2).toFixed(1)} 21" preserveAspectRatio="xMidYMid meet"><g fill="currentColor">${body}</g></svg>`;
+}
+
+// punto GPS credibile? Scarta le letture imprecise (oltre 80 m) e i salti troppo veloci per essere veri (oltre 250 km/h
+// dall'ultimo punto buono). Se però le posizioni "lontane" continuano coerenti fra loro (3 di fila), era quella di prima a
+// essere sbagliata: si riparte da lì. st tiene lo stato fra una chiamata e l'altra.
+function gpsGood(st, lat, lon, acc, t = Date.now()) {
+  if (typeof acc === "number" && acc > 80) return false;
+  const here = [lat, lon];
+  const ok = (a) => { const d = distM(a.ll, here); return d < 100 || d / Math.max(1, (t - a.t) / 1000) <= 70; };
+  if (!st.last || ok(st.last)) { st.last = { ll: here, t }; st.cand = []; return true; }
+  st.cand = st.cand?.length && ok(st.cand[st.cand.length - 1]) ? [...st.cand, { ll: here, t }] : [{ ll: here, t }];
+  if (st.cand.length >= 3) { st.last = { ll: here, t }; st.cand = []; return true; }
+  return false;
 }
 
 function distM(a, b) {
@@ -2803,7 +2816,7 @@ class NavigatorPanel extends HTMLElement {
         this._meKeepInView();
         this._autoDestCheck(this._me);
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
-        this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading);
+        this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
       }, () => { /* GPS non disponibile: niente proposte */ }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
     } else if (!want && this._idleWatch != null) {
@@ -2814,8 +2827,9 @@ class NavigatorPanel extends HTMLElement {
 
   // Navigator aperto senza guida: la posizione va alla scheda Live di tutti e nella traccia del giorno (se spostato di
   // almeno 25 m o ogni minuto). Si spegne in ⚙ → Generale
-  _presence(lat, lon, speed, heading) {
+  _presence(lat, lon, speed, heading, acc) {
     const P = (this._pres ||= { at: 0, ll: null });
+    if (!gpsGood(P.gps ||= {}, lat, lon, acc)) { this._dl(`traccia del giorno: punto GPS scartato ±${Math.round(acc ?? -1)}m`); return; }
     if (P.ll && distM(P.ll, [lat, lon]) < 25 && Date.now() - P.at < 60000) return;
     P.ll = [lat, lon]; P.at = Date.now();
     const v = this._vehicles?.().find((x) => x.id === this._vehSel);
@@ -2827,9 +2841,9 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // senza guida: velocità dal GPS e limite della strada attuale (chiesto ogni tanto: >150 m o 20 s)
-  async _idleSpeed(lat, lon, speed, heading) {
+  async _idleSpeed(lat, lon, speed, heading, acc) {
     if (this._nav) return;
-    this._presence(lat, lon, speed, heading);
+    this._presence(lat, lon, speed, heading, acc);
     const kmh = typeof speed === "number" && speed >= 0 ? Math.round(speed * 3.6) : null;
     const L = (this._idleLim ||= { at: 0, ll: null, limit: null });
     if (kmh != null && kmh >= 5 && (!L.ll || distM(L.ll, [lat, lon]) > 150 || Date.now() - L.at > 20000) && !L.busy) {
@@ -9027,6 +9041,10 @@ class NavigatorPanel extends HTMLElement {
     if (!nav || f.est) return;
     nav.trip ??= { start: Date.now(), track: [], km: 0, max: 0, pending: [] };
     const t = nav.trip;
+    if (!gpsGood(t.gps ||= {}, +f.lat, +f.lon, f.acc)) { // lettura sbagliata del GPS: non va nel viaggio (né nei km)
+      this._dl(`viaggio: punto GPS scartato ${(+f.lat).toFixed(5)},${(+f.lon).toFixed(5)} ±${Math.round(f.acc ?? -1)}m`);
+      return;
+    }
     const last = t.track[t.track.length - 1];
     const here = [+f.lat.toFixed(5), +f.lon.toFixed(5)];
     if (!last || distM(last, here) >= 25) {

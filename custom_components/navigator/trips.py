@@ -80,6 +80,39 @@ def _km(pts: list) -> float:
     return tot
 
 
+MAX_MS = 70.0  # velocità oltre la quale un salto del GPS non è credibile (70 m/s = 252 km/h)
+SPIKE_M = 250.0  # salto minimo per considerare un punto uno "spuntone"
+
+
+def _despike(pts: list) -> list:
+    """Toglie dalla traccia gli spuntoni del GPS: uno o due punti che saltano lontano (oltre 250 m) e subito dopo la
+    traccia torna vicino a dove era. Vale anche per le tracce già salvate (si applica quando si leggono)."""
+    if len(pts) < 3:
+        return pts
+
+    def d(a, b) -> float:
+        return _km([a, b]) * 1000
+
+    out = [pts[0]]
+    i = 1
+    n = len(pts)
+    while i < n:
+        a, b = out[-1], pts[i]
+        dab = d(a, b)
+        skip = 0
+        if dab > SPIKE_M:
+            for k in (1, 2):  # spuntone di 1 o 2 punti: dopo, la traccia torna vicino al punto di prima
+                if i + k < n and d(a, pts[i + k]) < dab * 0.4:
+                    skip = k
+                    break
+        if skip:
+            i += skip
+            continue
+        out.append(b)
+        i += 1
+    return out
+
+
 def _thin(track: list, n: int) -> list:
     """Al massimo n punti distribuiti su tutto il viaggio (l'ultimo sempre)."""
     if len(track) <= n:
@@ -116,7 +149,7 @@ class TripDb:
             else:
                 rows = self._con.execute("SELECT lat, lon FROM daypath WHERE user_id = ? AND day = ? ORDER BY ts",
                                          (user_id, day)).fetchall()
-        return [[r[0], r[1]] for r in rows]
+        return _despike([[r[0], r[1]] for r in rows])
 
     def days(self) -> list[dict]:
         with self._lock:
@@ -216,7 +249,7 @@ class TripDb:
                 else:
                     rows = self._con.execute("SELECT lat, lon FROM points WHERE trip_id = ? ORDER BY seq",
                                              (trip_id,)).fetchall()
-                item["track"] = [[a, b] for a, b in rows]
+                item["track"] = _despike([[a, b] for a, b in rows])
         return item
 
     def count_points(self, trip_id: str) -> int:
@@ -508,6 +541,7 @@ class Trips:
         self.layouts: dict[str, dict] = {}
         self._addon_store: Store[dict] = Store(hass, 1, f"{DOMAIN}.addons")
         self._day_last: dict[str, tuple] = {}  # ultimo punto salvato della traccia del giorno, per utente
+        self._day_cand: dict[str, list] = {}  # punti "lontani" in attesa di conferma (salto del GPS o posizione vera?)
         self.addons: list[dict] = []
 
     async def _run(self, fn, *args):
@@ -707,6 +741,23 @@ class Trips:
                 return
             if d > 200_000:  # salto impossibile (posizione sbagliata): si ignora
                 return
+            # salto troppo veloce per essere vero (GPS impazzito): non si salva. Se però le posizioni "lontane" continuano
+            # coerenti fra loro (3 di fila), era la posizione di prima a essere sbagliata: si riparte da lì
+            if d > 100 and d / max(1.0, now - last[2]) > MAX_MS:
+                cand = self._day_cand.get(user_id) or []
+                if cand and (_km([[cand[-1][0], cand[-1][1]], [lat, lon]]) * 1000 < 100
+                             or _km([[cand[-1][0], cand[-1][1]], [lat, lon]]) * 1000 / max(1.0, now - cand[-1][2]) <= MAX_MS):
+                    cand.append((lat, lon, now))
+                else:
+                    cand = [(lat, lon, now)]
+                self._day_cand[user_id] = cand
+                if len(cand) < 3:
+                    from . import debuglog
+
+                    debuglog.log(self._hass, "tracce", f"punto GPS scartato ({user_id[:6]}): salto di {round(d)} m "
+                                 f"in {round(now - last[2])} s")
+                    return
+        self._day_cand.pop(user_id, None)
         self._day_last[user_id] = (lat, lon, now)
         day = dt_util.now().strftime("%Y-%m-%d")
         await self._run(self._db.day_add, user_id, day, now, lat, lon)
