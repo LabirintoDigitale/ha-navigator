@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.83";
+const PANEL_VERSION = "1.14.84";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1991,8 +1991,7 @@ const STYLE = `
   .addwin .at { color: #fff; font: 600 12px sans-serif; padding: 2px 6px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .addwin img { display: block; border-radius: 8px; object-fit: cover; background: #333; pointer-events: none; }
   .addwin .aimg { position: relative; }
-  .addwin .aimg .abuf { position: absolute; left: 6px; bottom: 6px; z-index: 6; background: rgba(0,0,0,.74); color: #7ee08a;
-    font: 700 12px/1 sans-serif; padding: 4px 7px; border-radius: 8px; pointer-events: none; white-space: nowrap; }
+  .addwin .at .abuf { margin-left: 8px; color: #7ee08a; font: 700 11px sans-serif; white-space: nowrap; }
   .addwin .ame { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%;
     background: #e53935; border: 2px solid #fff; box-shadow: 0 0 0 2px rgba(229,57,53,.35); pointer-events: none; }
   .addwin .abtns { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 2px 0; }
@@ -9661,6 +9660,7 @@ class NavigatorPanel extends HTMLElement {
       if (el) { clearInterval(el._timer); el.remove(); }
       el = document.createElement("div");
       el.className = "addwin"; el.id = id; el._sig = sig;
+      el._media = (w.buttons || []).some((x) => /^media_player\./.test(x?.service || "")); // finestra di un lettore musicale
       el.title = `${a.name} (tieni premuto per spostarla)`;
       el.style.top = `${120 + i * 30}px`;
       if (w.kind === "phone") { this._phoneWin(a, el); this._addonMount(wrap, el, a, id, () => {}); return; }
@@ -10044,16 +10044,16 @@ class NavigatorPanel extends HTMLElement {
       .catch(() => { this._playerOn = false; }); // integrazione vecchia
   }
 
-  // DEBUG buffer: mostra sopra la copertina quanto brano è già scaricato (% e secondi in avanti) e lo scrive nel log,
-  // così si vede se il lettore scarica in anticipo (la % sale verso 100) o resta fermo a pochi secondi.
+  // quanto brano è già scaricato (% e secondi in avanti): nel titolo della finestra del lettore, dopo "Musica" (non
+  // sopra la copertina), e nel log, così si vede se il lettore scarica in anticipo (la % sale verso 100)
   _navBufShow(s) {
     const root = this.shadowRoot;
     if (!root) return;
     const on = s && (s.state === "playing" || s.state === "buffering") && s.buffered != null;
-    root.querySelectorAll(".addwin:not(.phwin) .aimg").forEach((aimg) => {
-      let b = aimg.querySelector(".abuf");
-      if (!on) { b?.remove(); return; }
-      if (!b) { b = document.createElement("div"); b.className = "abuf"; aimg.appendChild(b); }
+    root.querySelectorAll(".addwin:not(.phwin) .at").forEach((at) => {
+      let b = at.querySelector(".abuf");
+      if (!on || !at.parentElement?._media) { b?.remove(); return; }
+      if (!b) { b = document.createElement("span"); b.className = "abuf"; at.appendChild(b); }
       const ahead = s.bufAhead != null ? ` · ${Math.round(s.bufAhead)}s` : "";
       b.textContent = `⬇ ${s.buffered}%${ahead}${s.state === "buffering" ? " ·carico" : ""}`;
     });

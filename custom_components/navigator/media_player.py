@@ -78,6 +78,9 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._sent = False  # quel brano è arrivato all'app? (se no, "play" lo rimanda invece di riprendere il vecchio)
         self._starting = 0.0  # ora dell'ultimo comando play all'app, finché il brano non parte davvero
         self._fails = 0  # brani di fila che non sono partiti (file mancante): si saltano, ma non all'infinito
+        self._played = False  # il brano attuale ha suonato davvero (per riconoscerne la fine)
+        self._stopped = False  # fermato apposta (stop): a fine brano non si passa al successivo
+        self._nplay = 0  # quante play_media sono arrivate (per sapere se Music Assistant è già passato avanti)
         self._attr_unique_id = f"player_{pid}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "navigator")})
 
@@ -179,6 +182,9 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._want = path
         self._sent = False
         self._starting = 0.0
+        self._played = False
+        self._stopped = False
+        self._nplay += 1
         self._p.set_state(self._pid, {"state": "buffering", "position": 0})
         self._start_play(path)
 
@@ -216,9 +222,14 @@ class NaviHAPlayer(MediaPlayerEntity):
     def _check_start(self) -> None:
         """Brano mandato all'app che non parte (l'app torna ferma senza aver mai suonato: file mancante o rifiutato):
         si dice a Music Assistant di passare al successivo, invece di restare fermi. Al massimo 5 di fila."""
+        s = self._st.get("state")
+        if s == "playing":
+            self._played = True
+        elif s == "idle" and self._played and not self._starting:
+            self._played = False
+            self._track_ended()
         if not self._starting:
             return
-        s = self._st.get("state")
         if s == "playing":
             self._starting = 0.0
             self._fails = 0
@@ -289,6 +300,30 @@ class NaviHAPlayer(MediaPlayerEntity):
             return ("other", None)
         return ("empty", None)
 
+    @callback
+    def _track_ended(self) -> None:
+        """Brano finito da solo (l'app torna ferma arrivata in fondo): Music Assistant non se ne accorge, perché il
+        brano non è passato dal suo stream ma è stato scaricato come file, quindi si chiede noi il successivo. Si
+        aspetta un attimo: se nel frattempo Music Assistant manda già il brano dopo, non si fa niente."""
+        st = self._st
+        dur, pos = st.get("duration") or 0, st.get("position") or 0
+        if self._stopped or not self._active_ma or not dur or pos < dur - 20:
+            return
+        n = self._nplay
+        _LOGGER.warning("Navigator lettore: fine di %r, passo al successivo", self._meta.get("title"))
+
+        async def _next() -> None:
+            await asyncio.sleep(2.5)
+            if self._nplay != n or self._stopped:
+                return  # Music Assistant è già passato avanti (o l'hanno fermato)
+            try:
+                await self.hass.services.async_call(
+                    "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Navigator lettore: successivo non riuscito: %s", err)
+
+        self.hass.async_create_task(_next())
+
     async def async_media_play(self) -> None:
         _LOGGER.warning("Navigator lettore: play (brano arrivato all'app: %s)", self._sent)
         # l'ultimo brano chiesto non è mai arrivato all'app (ancora in preparazione o interrotto): si manda quello,
@@ -307,6 +342,7 @@ class NaviHAPlayer(MediaPlayerEntity):
         if self._play_task and not self._play_task.done():
             self._play_task.cancel()
         self._starting = 0.0
+        self._stopped = True
         self._sent = False  # dopo uno stop, "play" rimanda il brano attuale (l'app ha scaricato quello vecchio)
         self._p.send(self._pid, {"cmd": "stop"})
         self._meta = {}
