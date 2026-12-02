@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.86";
+const PANEL_VERSION = "1.14.87";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9684,7 +9684,7 @@ class NavigatorPanel extends HTMLElement {
         if (local) { img.src = local; return; }
         if (u0.startsWith("entity:")) { // copertina (e titolo) presi da un'entità, es. il lettore della musica
           const eid = this._addonFill(u0.slice(7), this._addonVarsA(a));
-          const st = this._hass?.states?.[eid];
+          const st = this._maNavi(eid) || this._hass?.states?.[eid];
           const sk = `${eid}=${st ? st.state : "assente"}`;
           if (el._lastSt !== sk) { el._lastSt = sk; this._alog(`${a.id}: lettore ${eid}: ${st ? `stato "${st.state}"` : "non esiste in Home Assistant"}`); }
           if (el._loading && st?.state === "playing" && Date.now() - el._loading.t > 600) this._addonLoading(el, null);
@@ -10081,6 +10081,18 @@ class NavigatorPanel extends HTMLElement {
       Collegamento dell'app: ${link == null ? "dalla pagina (app vecchia)" : link ? "attivo ✔" : "non collegato ✖"}
       ${st ? `<div class="row" style="gap:6px;margin-top:6px"><button data-ptest="${esc(st.entity_id)}">▶ Prova con una radio</button>
         <button data-pstop="${esc(st.entity_id)}">⏹ Ferma</button></div>` : ""}</div>`;
+  }
+
+  // Lettore NaviHA dietro un lettore di Music Assistant (Music Assistant lo espone con lo stesso nome più un suffisso).
+  // Music Assistant suona sui lettori di Home Assistant con un flusso continuo di tutta la coda e capisce a che brano
+  // è da quanto flusso è stato scaricato: col file intero mandato al telefono crede di essere fermo al primo brano.
+  // Il lettore NaviHA invece sa cosa suona davvero: copertina, titolo e stato si prendono da lì.
+  _maNavi(eid) {
+    const states = this._hass?.states || {};
+    if (!eid || !states[eid] || states[eid].attributes?.naviha_id) return null;
+    const base = eid.split(".")[1] || "";
+    const nav = Object.values(states).find((x) => x.attributes?.naviha_id && base.startsWith(x.entity_id.split(".")[1]));
+    return nav && nav.state !== "unavailable" ? nav : null;
   }
 
   // cartella della musica: Music Assistant apre il NAS dentro il suo contenitore e Home Assistant non lo vede. Collegando
@@ -10847,7 +10859,7 @@ class NavigatorPanel extends HTMLElement {
       // brani di una playlist in riproduzione (non una radio): il tasto apre i brani di quella playlist, a tutto schermo
       // (da lì "Playlist e radio" porta all'elenco di sempre)
       const ent0 = this._addonFill(String(a.window.image || "").replace(/^entity:/, ""), v);
-      const st0 = this._hass.states?.[ent0]?.state;
+      const st0 = (this._maNavi(ent0) || this._hass.states?.[ent0])?.state;
       let last = null;
       try { last = JSON.parse(localStorage.getItem(`${STORE_KEY}-alast-${a.id}`) || "null"); } catch (e) { last = null; }
       if (!el._cyc && last && !last.cyc && ["playing", "paused", "buffering"].includes(st0)) { this._addonQueue(a, el, b); return; }
@@ -10866,8 +10878,19 @@ class NavigatorPanel extends HTMLElement {
       const [dom, svc] = b.service.split(".");
       const data = this._addonFillDeep(b.data, v);
       const ent = typeof data.entity_id === "string" ? data.entity_id : null;
-      const stNow = ent ? this._hass.states?.[ent]?.state : null;
-      if (ent) this._alog(`${a.id}: ${ent} prima del comando: ${stNow ?? "assente"}`);
+      const nav = ent ? this._maNavi(ent) : null; // lettore NaviHA: il suo stato è quello vero (vedi _maNavi)
+      const stNow = ent ? (nav || this._hass.states?.[ent])?.state : null;
+      if (ent) this._alog(`${a.id}: ${ent} prima del comando: ${stNow ?? "assente"}${nav ? ` (lettore ${nav.entity_id})` : ""}`);
+      // con un lettore NaviHA pausa e ripresa vanno direttamente al lettore (Music Assistant lo crede fermo); lo stop va
+      // anche al lettore, oltre che a Music Assistant
+      if (nav && /\.media_play$/.test(b.service) && ["playing", "buffering", "paused"].includes(nav.state)) {
+        const svc2 = nav.state === "paused" ? "media_play" : "media_pause";
+        this._alog(`${a.id}: lettore NaviHA ${nav.state} → ${svc2}`);
+        try { await this._hass.callService("media_player", svc2, { entity_id: nav.entity_id }); }
+        catch (err) { this._msg(`${a.name}: ${err.message || err}`); }
+        return;
+      }
+      if (nav && /\.media_stop$/.test(b.service)) this._hass.callService("media_player", "media_stop", { entity_id: nav.entity_id }).catch(() => { /* niente */ });
       // ▶ mentre suona fa da pausa (⏸); in pausa ▶ riprende dal punto in cui si era fermato
       if (/\.media_play$/.test(b.service) && ent && ["playing", "buffering"].includes(stNow)) {
         this._alog(`${a.id}: in riproduzione → pausa`);
@@ -10986,7 +11009,7 @@ class NavigatorPanel extends HTMLElement {
       }
     } catch (err) { this._alog?.(`${a.id}: elenco dei brani: ${err.message || err}`); list.textContent = "Playlist vuota"; return; }
     // voce in riproduzione: stesso indirizzo o stesso titolo (senza badare a maiuscole, spazi, "feat." e simili)
-    const at0 = this._hass.states[ent]?.attributes || {};
+    const at0 = (this._maNavi(ent) || this._hass.states[ent])?.attributes || {};
     const norm = (t) => String(t || "").toLowerCase().replace(/\(.*?\)|\[.*?\]|feat\..*$/g, "").replace(/[^a-z0-9àèéìòù]+/g, " ").trim();
     const nowT = norm(at0.media_title || at0.media_channel), nowId = at0.media_content_id || "";
     let cur = items.findIndex((x) => (x.id && nowId && (nowId === x.id || nowId.endsWith(x.id) || x.id.endsWith(nowId))));
