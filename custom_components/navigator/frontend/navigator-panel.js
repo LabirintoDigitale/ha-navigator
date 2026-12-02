@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.14.87";
+const PANEL_VERSION = "1.14.88";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6498,8 +6498,12 @@ class NavigatorPanel extends HTMLElement {
   _carYpx(def) {
     const H = this.$("mapwrap")?.clientHeight || 0;
     const bot = this.$("navbot");
-    const barZone = bot && !bot.hidden ? bot.offsetHeight + 20 + 14 : 0; // altezza della barra (bottom:20px) + margine
-    const f = Math.max(0.25, Math.min(0.92, def + (+(this._settings.carYOff?.[this._carKey()]) || 0)));
+    const off = +(this._settings.carYOff?.[this._carKey()]) || 0;
+    // l'altezza predefinita resta sopra la barra in basso; quella scelta trascinando la mappa si rispetta così com'è
+    // (prima il limite della barra valeva sempre: in orizzontale o sullo schermo dell'auto, dove la barra è alta rispetto
+    // allo schermo, il mezzo tornava quasi al centro per quanto lo si portasse in basso)
+    const barZone = !off && bot && !bot.hidden ? bot.offsetHeight + 20 + 14 : 30; // barra (bottom:20px) + margine
+    const f = Math.max(0.25, Math.min(0.92, def + off));
     return Math.max(H * 0.25, Math.min(H * f, H - barZone));
   }
 
@@ -7942,6 +7946,18 @@ class NavigatorPanel extends HTMLElement {
   // ----------------------------------------------------------------- impostazioni, voce e beep
 
   _saveSettings() {
+    try {
+      // altezza del mezzo: nell'app le pagine del telefono e dell'auto salvano qui insieme; ognuna aggiorna solo la sua
+      // (telefono/auto, verticale/orizzontale) e tiene quelle salvate dall'altra, invece di sovrascriverle con la sua
+      // copia vecchia
+      const old = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")?.carYOff;
+      if (old && typeof old === "object") {
+        const k = this._carKey(), mine = this._settings.carYOff || {};
+        const merged = { ...old };
+        if (k in mine) merged[k] = mine[k]; else delete merged[k];
+        this._settings.carYOff = merged;
+      }
+    } catch (e) { /* niente */ }
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* storage non disponibile */ }
   }
 
