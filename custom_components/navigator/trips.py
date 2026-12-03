@@ -82,6 +82,7 @@ def _km(pts: list) -> float:
 
 MAX_MS = 70.0  # velocità oltre la quale un salto del GPS non è credibile (70 m/s = 252 km/h)
 SPIKE_M = 250.0  # salto minimo per considerare un punto uno "spuntone"
+TIP_M = 80.0  # passi lunghi almeno così, all'andata e al ritorno, per togliere una punta "andata e ritorno"
 
 
 def _despike(pts: list, ts: list | None = None) -> list:
@@ -138,7 +139,30 @@ def _despike(pts: list, ts: list | None = None) -> list:
             continue
         last = i
         i += 1
-    return [p for p, k in zip(pts, keep) if k]
+    out = [p for p, k in zip(pts, keep) if k]
+    # punte "andata e ritorno": un punto dove la traccia arriva o riparte con un passo lungo (oltre 80 m, l'altro almeno
+    # 25 m) e torna indietro quasi sulla stessa riga (angolo sotto i 25°). Le si toglie una alla volta finché ce ne sono:
+    # così sparisce anche uno spuntone fatto di più punti (prima la punta, poi i punti a metà strada). Un'inversione vera,
+    # con un punto ogni 25 m, ha passi corti e resta.
+    for _ in range(10):
+        if len(out) < 3:
+            break
+        res = [out[0]]
+        changed = False
+        for j in range(1, len(out) - 1):
+            a, b, c = res[-1], out[j], out[j + 1]
+            ab, bc = d(a, b), d(b, c)
+            ac = d(a, c)
+            # angolo in b sotto i 25°: la traccia ci arriva e ne riparte quasi sulla stessa riga, all'indietro
+            if max(ab, bc) > TIP_M and min(ab, bc) > 25 and (ab * ab + bc * bc - ac * ac) / (2 * ab * bc) > 0.906:
+                changed = True
+                continue
+            res.append(b)
+        res.append(out[-1])
+        out = res
+        if not changed:
+            break
+    return out
 
 
 def _thin(track: list, n: int) -> list:
