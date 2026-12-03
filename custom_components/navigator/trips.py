@@ -144,6 +144,15 @@ def _despike(pts: list, ts: list | None = None) -> list:
     # 25 m) e torna indietro quasi sulla stessa riga (angolo sotto i 35°). Le si toglie una alla volta finché ce ne sono:
     # così sparisce anche uno spuntone fatto di più punti (prima la punta, poi i punti a metà strada). Un'inversione vera,
     # con un punto ogni 25 m, ha passi corti e resta.
+    # prima si uniscono i punti quasi uguali (meno di 20 m: fermi, o lo stesso punto sbagliato ripetuto dal GPS), così
+    # una punta fatta di due o tre letture vicine è riconosciuta come una punta sola
+    if len(out) > 2:
+        merged = [out[0]]
+        for p in out[1:-1]:
+            if d(merged[-1], p) >= 20:
+                merged.append(p)
+        merged.append(out[-1])
+        out = merged
     for _ in range(10):
         if len(out) < 3:
             break
