@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.15.3";
+const PANEL_VERSION = "1.15.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5512,6 +5512,7 @@ class NavigatorPanel extends HTMLElement {
     this._routeLayer.eachLayer((l) => lines.push(l));
     this._tripLayer?.eachLayer((l) => lines.push(l));
     this._liveLayer?.eachLayer((l) => lines.push(l));
+    this._dayLayer?.eachLayer((l) => lines.push(l)); // tracce dei giorni (scheda Live): prima in 3D non si vedevano
     lines.forEach((l) => {
       if (!(l instanceof L.Polyline)) return;
       const o = l.options;
