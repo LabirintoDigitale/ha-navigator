@@ -89,6 +89,7 @@ def _despike(pts: list, ts: list | None = None) -> list:
     """Toglie dalla traccia gli spuntoni del GPS (vale anche per le tracce già salvate: si applica quando si leggono).
     Al chiuso il telefono dà spesso posizioni "di rete" (Wi-Fi, celle): saltano fra pochi punti fissi a centinaia di metri
     e tornano subito indietro. Passi, in quest'ordine:
+    0. posizioni fantasma fisse (le stesse coordinate identiche, isolate almeno 2 volte su 3) tolte del tutto;
     1. punti quasi uguali di fila (meno di 20 m) uniti in uno;
     2. punte "andata e ritorno": il punto dove la traccia arriva e riparte quasi sulla stessa riga all'indietro (angolo
        sotto i 35°) con almeno un passo oltre 80 m; ripetuto finché ce ne sono, così spariscono anche le punte di più
@@ -104,12 +105,29 @@ def _despike(pts: list, ts: list | None = None) -> list:
     def d(a, b) -> float:
         return _km([a, b]) * 1000
 
+    # 0. posizioni fantasma fisse: la posizione "di rete" ripete identiche (stesse coordinate al milionesimo) poche
+    #    posizioni sbagliate, e ci salta sempre da sola (lontana oltre 150 m sia dal punto prima sia da quello dopo). Una
+    #    posizione così, vista almeno 2 volte e isolata almeno 2 volte su 3, si toglie tutta
+    def iso(i: int) -> bool:
+        near = [j for j in (i - 1, i + 1) if 0 <= j < n]
+        return all(d(pts[i], pts[j]) > 150 for j in near)
+
+    seen: dict = {}
+    for i, p in enumerate(pts):
+        k = (round(p[0], 6), round(p[1], 6))
+        c = seen.setdefault(k, [0, 0])
+        c[0] += 1
+        c[1] += iso(i)
+    ghost = {k for k, (cnt, isol) in seen.items() if cnt >= 2 and isol * 3 >= cnt * 2}
+    good = [i for i, p in enumerate(pts) if (round(p[0], 6), round(p[1], 6)) not in ghost]
+    if len(good) < 3:
+        good = list(range(n))
     # 1. punti quasi uguali di fila
-    idx = [0]
-    for i in range(1, n - 1):
+    idx = [good[0]]
+    for i in good[1:-1]:
         if d(pts[idx[-1]], pts[i]) >= 20:
             idx.append(i)
-    idx.append(n - 1)
+    idx.append(good[-1])
     # quanti punti della giornata stanno intorno a ogni punto (celle di circa 40 m, con le 8 vicine): dove si è stati
     # davvero (es. a casa) ce ne sono tanti, sui punti fantasma pochi. Serve a scegliere quale togliere quando la traccia
     # rimbalza fra un punto vero e uno fantasma
