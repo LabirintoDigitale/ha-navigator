@@ -106,13 +106,16 @@ def _despike(pts: list, ts: list | None = None) -> list:
         return dd > 100 and dd / max(1.0, abs(ts[j] - ts[i])) > MAX_MS
 
     keep = [True] * n
-    # primo punto staccato: salto grande (o impossibile) e poi la traccia prosegue a passi normali
-    if d(pts[0], pts[1]) > (SPIKE_M if fast(0, 1) else 4 * SPIKE_M) and d(pts[1], pts[2]) < SPIKE_M:
-        keep[0] = False
-    # ultimo punto staccato, allo stesso modo
-    if d(pts[-1], pts[-2]) > (SPIKE_M if fast(n - 2, n - 1) else 4 * SPIKE_M) and d(pts[-2], pts[-3]) < SPIKE_M:
-        keep[-1] = False
-    last = 0 if keep[0] else 1  # indice dell'ultimo punto buono
+    # punti staccati all'inizio e alla fine (es. la posizione vecchia che il GPS dà appena acceso, o letture sparse a
+    # casa): fino a 5 per parte, finché il punto dista più di 250 m dal successivo (dal precedente, alla fine)
+    first, lastp = 0, n - 1
+    while first < 5 and lastp - first >= 3 and d(pts[first], pts[first + 1]) > SPIKE_M:
+        keep[first] = False
+        first += 1
+    while n - 1 - lastp < 5 and lastp - first >= 3 and d(pts[lastp], pts[lastp - 1]) > SPIKE_M:
+        keep[lastp] = False
+        lastp -= 1
+    last = first  # indice dell'ultimo punto buono
     i = last + 1
     while i < n:
         if not keep[i]:
