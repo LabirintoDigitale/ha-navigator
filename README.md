@@ -317,7 +317,7 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 ## Note
 
 - **Esportazione in CSV**: il tasto **⬇** accanto a ogni viaggio dell'*Archivio* e a ogni traccia dei giorni (*Live*) scarica
-  tutti i punti salvati (per le tracce dei giorni con data, ora, distanza, secondi e velocità fra un punto e l'altro), con la
+  tutti i punti salvati, con chi ha fatto il viaggio o la traccia (per le tracce dei giorni anche data, ora, distanza, secondi e velocità fra un punto e l'altro), con la
   colonna **filtro** che dice se il punto è mostrato sulla mappa o scartato come lettura sbagliata del GPS.
 - **Registro dettagliato (debug)**: per capire un problema senza toccare niente mentre guidi. Si accende da *Impostazioni →
   Dispositivi e servizi → Navigator → Configura → Registro dettagliato* (solo amministratori). Acceso, Home Assistant salva

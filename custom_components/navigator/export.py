@@ -49,7 +49,8 @@ class ExportView(HomeAssistantView):
             fname = f"navigator-viaggio-{key[:12]}.csv"
         else:
             return web.Response(status=404)
-        text = await trips.export_csv(kind, uid, key)
+        owner = user if uid == user.id else await hass.auth.async_get_user(uid)  # chi ha fatto il viaggio / la traccia
+        text = await trips.export_csv(kind, uid, key, (owner.name if owner else "") or uid)
         if text is None:
             return web.Response(status=404)
         return web.Response(body=text.encode("utf-8-sig"),  # BOM: Excel lo apre con gli accenti giusti

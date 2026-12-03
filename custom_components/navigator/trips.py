@@ -86,11 +86,16 @@ TIP_M = 80.0  # passi lunghi almeno così, all'andata e al ritorno, per togliere
 
 
 def _despike(pts: list, ts: list | None = None) -> list:
-    """Toglie dalla traccia gli spuntoni del GPS. Vale anche per le tracce già salvate (si applica quando si leggono).
-    - escursione: da 1 a 5 punti che saltano lontano (oltre 250 m in un colpo) e poi la traccia torna di colpo vicino
-      a dove era (un giro vero, con un punto ogni 25 m, non fa salti così né all'andata né al ritorno);
-    - primo o ultimo punto staccato di colpo (es. la posizione vecchia che il GPS dà appena acceso);
-    - con gli orari (tracce del giorno): un salto troppo veloce per essere vero (oltre 250 km/h) in andata e ritorno.
+    """Toglie dalla traccia gli spuntoni del GPS (vale anche per le tracce già salvate: si applica quando si leggono).
+    Al chiuso il telefono dà spesso posizioni "di rete" (Wi-Fi, celle): saltano fra pochi punti fissi a centinaia di metri
+    e tornano subito indietro. Passi, in quest'ordine:
+    1. punti quasi uguali di fila (meno di 20 m) uniti in uno;
+    2. punte "andata e ritorno": il punto dove la traccia arriva e riparte quasi sulla stessa riga all'indietro (angolo
+       sotto i 35°) con almeno un passo oltre 80 m; ripetuto finché ce ne sono, così spariscono anche le punte di più
+       punti. Un'inversione vera, con un punto ogni 25 m, ha passi corti e resta;
+    3. fino a 5 punti staccati (oltre 250 m dal vicino) all'inizio e alla fine;
+    4. escursioni di 1-5 punti che saltano oltre 250 m e poi tornano di colpo vicino a dove erano, o (con gli orari)
+       andata e ritorno a velocità impossibile (oltre 250 km/h).
     """
     n = len(pts)
     if n < 3:
@@ -99,82 +104,90 @@ def _despike(pts: list, ts: list | None = None) -> list:
     def d(a, b) -> float:
         return _km([a, b]) * 1000
 
+    # 1. punti quasi uguali di fila
+    idx = [0]
+    for i in range(1, n - 1):
+        if d(pts[idx[-1]], pts[i]) >= 20:
+            idx.append(i)
+    idx.append(n - 1)
+    # quanti punti della giornata stanno intorno a ogni punto (celle di circa 40 m, con le 8 vicine): dove si è stati
+    # davvero (es. a casa) ce ne sono tanti, sui punti fantasma pochi. Serve a scegliere quale togliere quando la traccia
+    # rimbalza fra un punto vero e uno fantasma
+    cells: dict = {}
+    keys = []
+    for p in pts:
+        k = (int(p[0] / 0.00036), int(p[1] / 0.0005))
+        keys.append(k)
+        cells[k] = cells.get(k, 0) + 1
+    dens = [sum(cells.get((k[0] + x, k[1] + y), 0) for x in (-1, 0, 1) for y in (-1, 0, 1)) for k in keys]
+    # 2. punte andata e ritorno
+    for _ in range(20):
+        if len(idx) < 3:
+            break
+        res = [idx[0]]
+        changed = False
+        for j in range(1, len(idx) - 1):
+            a, b, c = pts[res[-1]], pts[idx[j]], pts[idx[j + 1]]
+            ab, bc, ac = d(a, b), d(b, c), d(a, c)
+            if (max(ab, bc) > TIP_M and min(ab, bc) > 25 and dens[idx[j]] <= (dm := min(dens[res[-1]], dens[idx[j + 1]]))
+                    and (ac <= min(ab, bc) or dens[idx[j]] < dm)
+                    and (ab * ab + bc * bc - ac * ac) / (2 * ab * bc) > 0.819):
+                changed = True
+                continue
+            res.append(idx[j])
+        res.append(idx[-1])
+        idx = res
+        if not changed:
+            break
+    # 3. punti staccati all'inizio e alla fine: fino a 5, prima del primo punto da cui la traccia prosegue a passi corti.
+    # Si tolgono solo se saltano qua e là (ogni passo è lungo almeno metà della distanza dal primo punto buono): un tratto
+    # di strada vero che si avvicina con punti radi (es. autostrada) resta
+    def ends(seq: list) -> int:
+        f = next((k for k in range(min(6, len(seq) - 2)) if d(pts[seq[k]], pts[seq[k + 1]]) < SPIKE_M / 2), None)
+        if not f:
+            return 0
+        for k in range(f):
+            step, to = d(pts[seq[k]], pts[seq[k + 1]]), d(pts[seq[k]], pts[seq[f]])
+            if step <= SPIKE_M or step < 0.5 * to:
+                return 0
+        return f
+
+    if len(idx) > 8:
+        idx = idx[ends(idx):]
+        cut = ends(idx[::-1])
+        if cut:
+            idx = idx[:-cut]
+
+    # 4. escursioni
     def fast(i: int, j: int) -> bool:  # da pts[i] a pts[j] servirebbe una velocità impossibile
         if ts is None:
             return False
         dd = d(pts[i], pts[j])
         return dd > 100 and dd / max(1.0, abs(ts[j] - ts[i])) > MAX_MS
 
-    keep = [True] * n
-    # punti staccati all'inizio e alla fine (es. la posizione vecchia che il GPS dà appena acceso, o letture sparse a
-    # casa): fino a 5 per parte, finché il punto dista più di 250 m dal successivo (dal precedente, alla fine)
-    first, lastp = 0, n - 1
-    while first < 5 and lastp - first >= 3 and d(pts[first], pts[first + 1]) > SPIKE_M:
-        keep[first] = False
-        first += 1
-    while n - 1 - lastp < 5 and lastp - first >= 3 and d(pts[lastp], pts[lastp - 1]) > SPIKE_M:
-        keep[lastp] = False
-        lastp -= 1
-    last = first  # indice dell'ultimo punto buono
-    i = last + 1
-    while i < n:
-        if not keep[i]:
-            i += 1
-            continue
-        a = pts[last]
-        dab = d(a, pts[i])
+    out = [idx[0]]
+    m = len(idx)
+    q = 1
+    while q < m:
+        a, i = out[-1], idx[q]
+        dab = d(pts[a], pts[i])
         skip = 0
         if dab > SPIKE_M:
-            for k in range(1, 6):
-                j = i + k
-                if j >= n:
+            for s in range(1, 6):
+                if q + s >= m:
                     break
-                # torna vicino a dove era, e il ritorno è anch'esso un salto (o impossibile come velocità)
-                if d(a, pts[j]) < dab * 0.5 and (d(pts[j - 1], pts[j]) > SPIKE_M / 2 or fast(j - 1, j)):
-                    skip = k
+                j, jp = idx[q + s], idx[q + s - 1]
+                if d(pts[a], pts[j]) < dab * 0.5 and (d(pts[jp], pts[j]) > SPIKE_M / 2 or fast(jp, j)):
+                    skip = s
                     break
-            if not skip and fast(last, i) and i + 1 < n and fast(i, i + 1):
-                skip = 1  # andata e ritorno a velocità impossibile
+            if not skip and q + 1 < m and fast(a, i) and fast(i, idx[q + 1]):
+                skip = 1
         if skip:
-            for k in range(skip):
-                keep[i + k] = False
-            i += skip
+            q += skip
             continue
-        last = i
-        i += 1
-    out = [p for p, k in zip(pts, keep) if k]
-    # punte "andata e ritorno": un punto dove la traccia arriva o riparte con un passo lungo (oltre 80 m, l'altro almeno
-    # 25 m) e torna indietro quasi sulla stessa riga (angolo sotto i 35°). Le si toglie una alla volta finché ce ne sono:
-    # così sparisce anche uno spuntone fatto di più punti (prima la punta, poi i punti a metà strada). Un'inversione vera,
-    # con un punto ogni 25 m, ha passi corti e resta.
-    # prima si uniscono i punti quasi uguali (meno di 20 m: fermi, o lo stesso punto sbagliato ripetuto dal GPS), così
-    # una punta fatta di due o tre letture vicine è riconosciuta come una punta sola
-    if len(out) > 2:
-        merged = [out[0]]
-        for p in out[1:-1]:
-            if d(merged[-1], p) >= 20:
-                merged.append(p)
-        merged.append(out[-1])
-        out = merged
-    for _ in range(10):
-        if len(out) < 3:
-            break
-        res = [out[0]]
-        changed = False
-        for j in range(1, len(out) - 1):
-            a, b, c = res[-1], out[j], out[j + 1]
-            ab, bc = d(a, b), d(b, c)
-            ac = d(a, c)
-            # angolo in b sotto i 35°: la traccia ci arriva e ne riparte quasi sulla stessa riga, all'indietro
-            if max(ab, bc) > TIP_M and min(ab, bc) > 25 and (ab * ab + bc * bc - ac * ac) / (2 * ab * bc) > 0.819:
-                changed = True
-                continue
-            res.append(b)
-        res.append(out[-1])
-        out = res
-        if not changed:
-            break
-    return out
+        out.append(i)
+        q += 1
+    return [pts[i] for i in out]
 
 
 def _thin(track: list, n: int) -> list:
@@ -845,11 +858,11 @@ class Trips:
     async def days(self) -> list[dict]:
         return await self._run(self._db.days)
 
-    async def export_csv(self, kind: str, user_id: str, key: str) -> str | None:
+    async def export_csv(self, kind: str, user_id: str, key: str, who: str = "") -> str | None:
         """CSV dei punti salvati (tutti, anche quelli che il filtro degli spuntoni nasconde: colonna "filtro")."""
-        return await self._run(self._export_csv, kind, user_id, key)
+        return await self._run(self._export_csv, kind, user_id, key, who)
 
-    def _export_csv(self, kind: str, user_id: str, key: str) -> str | None:
+    def _export_csv(self, kind: str, user_id: str, key: str, who: str = "") -> str | None:
         import csv
         import io
         from datetime import datetime
@@ -867,18 +880,18 @@ class Trips:
         kept = {id(p) for p in _despike(pts, ts)}
         out = io.StringIO()
         w = csv.writer(out, lineterminator="\n")
-        w.writerow(["n", "data_ora", "timestamp", "lat", "lon", "metri_dal_precedente", "secondi_dal_precedente",
-                    "kmh", "filtro"] if ts else ["n", "lat", "lon", "metri_dal_precedente", "filtro"])
+        w.writerow(["n", "utente", "data_ora", "timestamp", "lat", "lon", "metri_dal_precedente", "secondi_dal_precedente",
+                    "kmh", "filtro"] if ts else ["n", "utente", "lat", "lon", "metri_dal_precedente", "filtro"])
         for i, p in enumerate(pts):
             dm = round(_km([pts[i - 1], p]) * 1000, 1) if i else 0
             flag = "tenuto" if id(p) in kept else "scartato"
             if ts:
                 dt = round(ts[i] - ts[i - 1], 1) if i else 0
                 kmh = round(dm / dt * 3.6, 1) if i and dt > 0 else ""
-                w.writerow([i + 1, datetime.fromtimestamp(ts[i]).strftime("%Y-%m-%d %H:%M:%S"), round(ts[i], 1),
+                w.writerow([i + 1, who, datetime.fromtimestamp(ts[i]).strftime("%Y-%m-%d %H:%M:%S"), round(ts[i], 1),
                             p[0], p[1], dm, dt, kmh, flag])
             else:
-                w.writerow([i + 1, p[0], p[1], dm, flag])
+                w.writerow([i + 1, who, p[0], p[1], dm, flag])
         return out.getvalue()
 
     async def day_delete(self, user_id: str, day: str) -> None:
