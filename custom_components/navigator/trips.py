@@ -96,7 +96,8 @@ def _despike(pts: list, ts: list | None = None) -> list:
        punti. Un'inversione vera, con un punto ogni 25 m, ha passi corti e resta;
     3. fino a 5 punti staccati (oltre 250 m dal vicino) all'inizio e alla fine;
     4. escursioni di 1-5 punti che saltano oltre 250 m e poi tornano di colpo vicino a dove erano, o (con gli orari)
-       andata e ritorno a velocità impossibile (oltre 250 km/h).
+       andata e ritorno a velocità impossibile (oltre 250 km/h);
+    5. (con gli orari) soste: i punti di una sosta (entro 90 m per almeno 2 minuti) uniti in uno solo.
     """
     n = len(pts)
     if n < 3:
@@ -205,6 +206,28 @@ def _despike(pts: list, ts: list | None = None) -> list:
             continue
         out.append(i)
         q += 1
+    # 5. soste: mentre si è fermi (es. a casa) il GPS saltella di qualche decina di metri e disegna un groviglio. Con gli
+    #    orari (tracce del giorno): punti di fila entro 90 m dal loro centro e dal primo, per almeno 2 minuti, diventano
+    #    un punto solo (quello più vicino al centro). Muovendosi, anche a piedi, si esce dai 90 m prima di 2 minuti
+    if ts is not None and len(out) > 2:
+        res = []
+        q = 0
+        while q < len(out):
+            mem = [out[q]]
+            cy, cx = pts[out[q]][0], pts[out[q]][1]
+            r = q + 1
+            while r < len(out) and d([cy, cx], pts[out[r]]) <= 90 and d(pts[out[q]], pts[out[r]]) <= 90:
+                mem.append(out[r])
+                cy += (pts[out[r]][0] - cy) / len(mem)
+                cx += (pts[out[r]][1] - cx) / len(mem)
+                r += 1
+            if len(mem) >= 3 and ts[mem[-1]] - ts[mem[0]] >= 120:
+                res.append(min(mem, key=lambda i: d([cy, cx], pts[i])))
+                q = r
+            else:
+                res.append(out[q])
+                q += 1
+        out = res
     return [pts[i] for i in out]
 
 
