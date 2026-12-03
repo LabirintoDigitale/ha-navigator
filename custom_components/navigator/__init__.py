@@ -120,6 +120,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) ->
         from .debuglog import LogView
 
         hass.http.register_view(LogView())  # registro dettagliato da scaricare (amministratori)
+        from .export import ExportView
+
+        hass.http.register_view(ExportView())  # punti salvati in CSV (tracce dei giorni e viaggi)
         hass.data[DATA_STATIC_REGISTERED] = True
 
     await panel_custom.async_register_panel(

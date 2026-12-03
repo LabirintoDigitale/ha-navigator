@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.15.9";
+const PANEL_VERSION = "1.16.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9230,6 +9230,21 @@ class NavigatorPanel extends HTMLElement {
     if (el) { el.innerHTML = this._daysHtml(); this._bindDays(el); }
   }
 
+  // scarica i punti salvati in CSV (tutti, con la colonna "filtro": tenuto o scartato dal filtro degli spuntoni)
+  async _csvDownload(path, name) {
+    try {
+      const r = await this._hass.callWS({ type: "auth/sign_path", path, expires: 120 });
+      const resp = await fetch(r.path);
+      if (!resp.ok) throw new Error(`errore ${resp.status}`);
+      const blob = await resp.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      this._msg(`⬇ ${name}`);
+    } catch (err) { this._msg(`Esportazione non riuscita: ${err.message || err}`); }
+  }
+
   _daysHtml() {
     const days = this._days;
     if (days == null) return "";
@@ -9261,6 +9276,7 @@ class NavigatorPanel extends HTMLElement {
         ${col ? `<span class="sw" style="background:${col}"></span>` : ""}
         <div class="nm" data-dv="${k}"><b>${esc(d.name || "Utente")}${d.me ? " (tu)" : ""}</b>
           <small>${hh(d.start)}–${hh(d.end)} · ${fmtKm(d.km || 0)} · ${d.points} punti</small></div>
+        <button class="icon" data-dx="${k}" title="Esporta i punti in CSV">⬇</button>
         ${d.me || this._daysAdmin ? `<button class="icon" data-dd="${k}" title="Cancella questa traccia">🗑</button>` : ""}</div>`;
     });
     return html;
@@ -9288,6 +9304,10 @@ class NavigatorPanel extends HTMLElement {
     el.querySelectorAll("[data-dv]").forEach((b) => b.addEventListener("click", () => {
       const d = days[+b.dataset.dv];
       show(d, true);
+    }));
+    el.querySelectorAll("[data-dx]").forEach((b) => b.addEventListener("click", () => {
+      const d = days[+b.dataset.dx];
+      this._csvDownload(`/api/navigator/export/day/${encodeURIComponent(d.user_id)}/${d.day}`, `navigator-traccia-${d.day}.csv`);
     }));
     el.querySelectorAll("[data-dd]").forEach((b) => b.addEventListener("click", async () => {
       const d = days[+b.dataset.dd];
@@ -9387,6 +9407,7 @@ class NavigatorPanel extends HTMLElement {
           <div class="nm" data-tv="${k}">${esc(t.from || "?")} → ${esc(t.to || "?")}
           <small>${t.status === "in_corso" ? "🔴 in corso · " : t.status === "interrotto" ? "⚠ interrotto (senza Esci) · " : ""}${when}${veh} · ${fmtKm(t.km || 0)} · ${fmtTime(t.duration || 0)} · media ${Math.round(t.avg || 0)} · max ${Math.round(t.max || 0)} km/h${
             t.elev?.total != null ? ` · ⛰ ${fmtM(t.elev.total)} (↗ ${fmtM(t.elev.up)} · ↘ ${fmtM(t.elev.down)})` : ""}</small></div>
+          <button class="icon" data-tx="${k}" title="Esporta i punti in CSV">⬇</button>
           <button class="icon" data-td="${k}" title="Elimina">🗑</button></div>`;
       });
     }
@@ -9399,6 +9420,10 @@ class NavigatorPanel extends HTMLElement {
     }));
     box.querySelectorAll("[data-tc]").forEach((el) => el.addEventListener("change", () => this._toggleTrip(trips[+el.dataset.tc], el.checked)));
     box.querySelectorAll("[data-tv]").forEach((el) => el.addEventListener("click", () => this._toggleTrip(trips[+el.dataset.tv], true, true)));
+    box.querySelectorAll("[data-tx]").forEach((el) => el.addEventListener("click", () => {
+      const t = trips[+el.dataset.tx];
+      this._csvDownload(`/api/navigator/export/trip/${encodeURIComponent(t.id)}`, `navigator-viaggio-${String(t.id).slice(0, 12)}.csv`);
+    }));
     box.querySelectorAll("[data-td]").forEach((el) => el.addEventListener("click", async () => {
       const t = trips[+el.dataset.td];
       if (!window.confirm(`Eliminare il viaggio ${t.from || ""} → ${t.to || ""}?`)) return;

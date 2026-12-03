@@ -215,6 +215,18 @@ class TripDb:
                                          (user_id, day)).fetchall()
         return _despike([[r[0], r[1]] for r in rows], [r[2] for r in rows])
 
+    # ---- esportazione (CSV): i punti così come sono salvati, senza filtri
+    def raw_day(self, user_id: str, day: str) -> list[tuple]:
+        with self._lock:
+            return self._con.execute("SELECT ts, lat, lon FROM daypath WHERE user_id = ? AND day = ? ORDER BY ts",
+                                     (user_id, day)).fetchall()
+
+    def raw_trip(self, user_id: str, trip_id: str) -> list[tuple] | None:
+        with self._lock:
+            if self._con.execute("SELECT 1 FROM trips WHERE id = ? AND user_id = ?", (trip_id, user_id)).fetchone() is None:
+                return None
+            return self._con.execute("SELECT lat, lon FROM points WHERE trip_id = ? ORDER BY seq", (trip_id,)).fetchall()
+
     def days(self) -> list[dict]:
         with self._lock:
             rows = self._con.execute("SELECT user_id, day, COUNT(*), MIN(ts), MAX(ts) FROM daypath GROUP BY user_id, day "
@@ -832,6 +844,42 @@ class Trips:
 
     async def days(self) -> list[dict]:
         return await self._run(self._db.days)
+
+    async def export_csv(self, kind: str, user_id: str, key: str) -> str | None:
+        """CSV dei punti salvati (tutti, anche quelli che il filtro degli spuntoni nasconde: colonna "filtro")."""
+        return await self._run(self._export_csv, kind, user_id, key)
+
+    def _export_csv(self, kind: str, user_id: str, key: str) -> str | None:
+        import csv
+        import io
+        from datetime import datetime
+
+        if kind == "day":
+            rows = self._db.raw_day(user_id, key)
+            pts = [[r[1], r[2]] for r in rows]
+            ts = [r[0] for r in rows]
+        else:
+            raw = self._db.raw_trip(user_id, key)
+            if raw is None:
+                return None
+            pts = [[r[0], r[1]] for r in raw]
+            ts = None
+        kept = {id(p) for p in _despike(pts, ts)}
+        out = io.StringIO()
+        w = csv.writer(out, lineterminator="\n")
+        w.writerow(["n", "data_ora", "timestamp", "lat", "lon", "metri_dal_precedente", "secondi_dal_precedente",
+                    "kmh", "filtro"] if ts else ["n", "lat", "lon", "metri_dal_precedente", "filtro"])
+        for i, p in enumerate(pts):
+            dm = round(_km([pts[i - 1], p]) * 1000, 1) if i else 0
+            flag = "tenuto" if id(p) in kept else "scartato"
+            if ts:
+                dt = round(ts[i] - ts[i - 1], 1) if i else 0
+                kmh = round(dm / dt * 3.6, 1) if i and dt > 0 else ""
+                w.writerow([i + 1, datetime.fromtimestamp(ts[i]).strftime("%Y-%m-%d %H:%M:%S"), round(ts[i], 1),
+                            p[0], p[1], dm, dt, kmh, flag])
+            else:
+                w.writerow([i + 1, p[0], p[1], dm, flag])
+        return out.getvalue()
 
     async def day_delete(self, user_id: str, day: str) -> None:
         self._day_last.pop(user_id, None)
