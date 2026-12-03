@@ -84,33 +84,61 @@ MAX_MS = 70.0  # velocità oltre la quale un salto del GPS non è credibile (70 
 SPIKE_M = 250.0  # salto minimo per considerare un punto uno "spuntone"
 
 
-def _despike(pts: list) -> list:
-    """Toglie dalla traccia gli spuntoni del GPS: uno o due punti che saltano lontano (oltre 250 m) e subito dopo la
-    traccia torna vicino a dove era. Vale anche per le tracce già salvate (si applica quando si leggono)."""
-    if len(pts) < 3:
+def _despike(pts: list, ts: list | None = None) -> list:
+    """Toglie dalla traccia gli spuntoni del GPS. Vale anche per le tracce già salvate (si applica quando si leggono).
+    - escursione: da 1 a 5 punti che saltano lontano (oltre 250 m in un colpo) e poi la traccia torna di colpo vicino
+      a dove era (un giro vero, con un punto ogni 25 m, non fa salti così né all'andata né al ritorno);
+    - primo o ultimo punto staccato di colpo (es. la posizione vecchia che il GPS dà appena acceso);
+    - con gli orari (tracce del giorno): un salto troppo veloce per essere vero (oltre 250 km/h) in andata e ritorno.
+    """
+    n = len(pts)
+    if n < 3:
         return pts
 
     def d(a, b) -> float:
         return _km([a, b]) * 1000
 
-    out = [pts[0]]
-    i = 1
-    n = len(pts)
+    def fast(i: int, j: int) -> bool:  # da pts[i] a pts[j] servirebbe una velocità impossibile
+        if ts is None:
+            return False
+        dd = d(pts[i], pts[j])
+        return dd > 100 and dd / max(1.0, abs(ts[j] - ts[i])) > MAX_MS
+
+    keep = [True] * n
+    # primo punto staccato: salto grande (o impossibile) e poi la traccia prosegue a passi normali
+    if d(pts[0], pts[1]) > (SPIKE_M if fast(0, 1) else 4 * SPIKE_M) and d(pts[1], pts[2]) < SPIKE_M:
+        keep[0] = False
+    # ultimo punto staccato, allo stesso modo
+    if d(pts[-1], pts[-2]) > (SPIKE_M if fast(n - 2, n - 1) else 4 * SPIKE_M) and d(pts[-2], pts[-3]) < SPIKE_M:
+        keep[-1] = False
+    last = 0 if keep[0] else 1  # indice dell'ultimo punto buono
+    i = last + 1
     while i < n:
-        a, b = out[-1], pts[i]
-        dab = d(a, b)
+        if not keep[i]:
+            i += 1
+            continue
+        a = pts[last]
+        dab = d(a, pts[i])
         skip = 0
         if dab > SPIKE_M:
-            for k in (1, 2):  # spuntone di 1 o 2 punti: dopo, la traccia torna vicino al punto di prima
-                if i + k < n and d(a, pts[i + k]) < dab * 0.4:
+            for k in range(1, 6):
+                j = i + k
+                if j >= n:
+                    break
+                # torna vicino a dove era, e il ritorno è anch'esso un salto (o impossibile come velocità)
+                if d(a, pts[j]) < dab * 0.5 and (d(pts[j - 1], pts[j]) > SPIKE_M / 2 or fast(j - 1, j)):
                     skip = k
                     break
+            if not skip and fast(last, i) and i + 1 < n and fast(i, i + 1):
+                skip = 1  # andata e ritorno a velocità impossibile
         if skip:
+            for k in range(skip):
+                keep[i + k] = False
             i += skip
             continue
-        out.append(b)
+        last = i
         i += 1
-    return out
+    return [p for p, k in zip(pts, keep) if k]
 
 
 def _thin(track: list, n: int) -> list:
@@ -144,12 +172,12 @@ class TripDb:
     def day_points(self, user_id: str, day: str, last: int | None = None) -> list:
         with self._lock:
             if last:
-                rows = self._con.execute("SELECT lat, lon FROM (SELECT lat, lon, ts FROM daypath WHERE user_id = ? AND day = ? "
+                rows = self._con.execute("SELECT lat, lon, ts FROM (SELECT lat, lon, ts FROM daypath WHERE user_id = ? AND day = ? "
                                          "ORDER BY ts DESC LIMIT ?) ORDER BY ts", (user_id, day, last)).fetchall()
             else:
-                rows = self._con.execute("SELECT lat, lon FROM daypath WHERE user_id = ? AND day = ? ORDER BY ts",
+                rows = self._con.execute("SELECT lat, lon, ts FROM daypath WHERE user_id = ? AND day = ? ORDER BY ts",
                                          (user_id, day)).fetchall()
-        return _despike([[r[0], r[1]] for r in rows])
+        return _despike([[r[0], r[1]] for r in rows], [r[2] for r in rows])
 
     def days(self) -> list[dict]:
         with self._lock:
