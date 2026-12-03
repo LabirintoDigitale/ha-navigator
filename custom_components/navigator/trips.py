@@ -141,7 +141,7 @@ def _despike(pts: list, ts: list | None = None) -> list:
         i += 1
     out = [p for p, k in zip(pts, keep) if k]
     # punte "andata e ritorno": un punto dove la traccia arriva o riparte con un passo lungo (oltre 80 m, l'altro almeno
-    # 25 m) e torna indietro quasi sulla stessa riga (angolo sotto i 25°). Le si toglie una alla volta finché ce ne sono:
+    # 25 m) e torna indietro quasi sulla stessa riga (angolo sotto i 35°). Le si toglie una alla volta finché ce ne sono:
     # così sparisce anche uno spuntone fatto di più punti (prima la punta, poi i punti a metà strada). Un'inversione vera,
     # con un punto ogni 25 m, ha passi corti e resta.
     for _ in range(10):
@@ -153,8 +153,8 @@ def _despike(pts: list, ts: list | None = None) -> list:
             a, b, c = res[-1], out[j], out[j + 1]
             ab, bc = d(a, b), d(b, c)
             ac = d(a, c)
-            # angolo in b sotto i 25°: la traccia ci arriva e ne riparte quasi sulla stessa riga, all'indietro
-            if max(ab, bc) > TIP_M and min(ab, bc) > 25 and (ab * ab + bc * bc - ac * ac) / (2 * ab * bc) > 0.906:
+            # angolo in b sotto i 35°: la traccia ci arriva e ne riparte quasi sulla stessa riga, all'indietro
+            if max(ab, bc) > TIP_M and min(ab, bc) > 25 and (ab * ab + bc * bc - ac * ac) / (2 * ab * bc) > 0.819:
                 changed = True
                 continue
             res.append(b)
