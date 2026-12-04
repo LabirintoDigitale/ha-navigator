@@ -67,12 +67,47 @@ def _m(a: tuple, b: tuple) -> float:
     return 12742000 * math.asin(min(1, math.sqrt(h)))
 
 
-def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M) -> list[list[float]]:
-    """Tratto di strada lungo length metri che parte dal punto j e va nella direzione step (+1 o -1)."""
+def _bear(a: tuple, b: tuple) -> float:
+    import math
+    la1, la2 = math.radians(a[0]), math.radians(b[0])
+    dl = math.radians(b[1] - a[1])
+    x = math.sin(dl) * math.cos(la2)
+    y = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M, ctx: tuple | None = None) -> list[list[float]]:
+    """Tratto di strada lungo length metri che parte dal punto j e va nella direzione step (+1 o -1). In OpenStreetMap una
+    strada è spesso fatta di più tratti (ponti, cambi di corsie…): finito un tratto si prosegue su quello che continua
+    più dritto (ctx = (strade, indice della strada, nodo -> [(strada, posizione)]))."""
     out = [[geo[j][0], geo[j][1]]]
     left = length
     k = j
-    while 0 <= k + step < len(geo) and left > 0:
+    wi = ctx[1] if ctx else None
+    used = {wi}
+    while left > 0:
+        if not 0 <= k + step < len(geo):
+            if not ctx or k - step < 0 or k - step >= len(geo):
+                break
+            ways, _w, nmap = ctx
+            node = ways[wi][0][k]
+            hdg = _bear(geo[k - step], geo[k])
+            best = None
+            for wj, idx in nmap.get(node, ()):
+                if wj in used:
+                    continue
+                g2 = ways[wj][1]
+                for s2 in (1, -1):
+                    if 0 <= idx + s2 < len(g2):
+                        diff = abs((_bear(g2[idx], g2[idx + s2]) - hdg + 180) % 360 - 180)
+                        if diff < 50 and (best is None or diff < best[0]):
+                            best = (diff, wj, idx, s2)
+            if best is None:
+                break
+            _d, wi, k, step = best
+            used.add(wi)
+            geo = ways[wi][1]
+            continue
         a, b = geo[k], geo[k + step]
         dd = _m(a, b)
         if dd >= left:
@@ -100,6 +135,10 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
         ring = (e.get("tags") or {}).get("junction") in ("roundabout", "circular")
         ways.append((e["nodes"], geo, ring))
     lines: list[list[list[float]]] = []
+    nmap: dict = {}
+    for wi, (nodes, _g, _r) in enumerate(ways):
+        for j, n in enumerate(nodes):
+            nmap.setdefault(n, []).append((wi, j))
     # la rotatoria si cerca solo se la svolta è una rotatoria (entro 60 m); per le altre svolte solo se il punto è proprio
     # sull'anello: prima un'uscita o un bivio vicino a una rotatoria mostrava la rotatoria al posto dei rami veri
     rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < (60 if round_ else 8)]
@@ -118,7 +157,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
         for nodes, geo, _r in rings:
             lines.append([[a, b] for a, b in geo])
         nring = len(lines)
-        for nodes, geo, ring in ways:
+        for wi, (nodes, geo, ring) in enumerate(ways):
             if ring:
                 continue
             for j, n in enumerate(nodes):
@@ -126,7 +165,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
                     continue
                 for step in (1, -1):
                     if 0 <= j + step < len(nodes) and nodes[j + step] not in rnodes:
-                        st = _stub(geo, j, step, length)
+                        st = _stub(geo, j, step, length, (ways, wi, nmap))
                         if st:
                             lines.append(st)
         return lines, nring
@@ -142,12 +181,14 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
     if not cand:
         return lines, 0
     node = min(cand, key=lambda x: x[1])[0]
-    for nodes, geo, _r in ways:
+    for wi, (nodes, geo, _r) in enumerate(ways):
         for j, n in enumerate(nodes):
             if n != node:
                 continue
             for step in (1, -1):
-                st = _stub(geo, j, step, length)
+                if not 0 <= j + step < len(geo):
+                    continue  # da quel lato la strada finisce qui (il seguito è un'altra strada, già contata)
+                st = _stub(geo, j, step, length, (ways, wi, nmap))
                 if st:
                     lines.append(st)
     return lines, 0
