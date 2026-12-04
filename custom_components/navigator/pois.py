@@ -98,9 +98,19 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[f
         ring = (e.get("tags") or {}).get("junction") in ("roundabout", "circular")
         ways.append((e["nodes"], geo, ring))
     lines: list[list[list[float]]] = []
-    rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < 40]
+    rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < 60]
     if rings:
+        # in OpenStreetMap una rotatoria è spesso fatta di più tratti (uno fra un'uscita e l'altra): si prendono tutti
+        # quelli collegati fra loro, non solo quello vicino al punto della svolta
         rnodes = {n for w in rings for n in w[0]}
+        grown = True
+        while grown:
+            grown = False
+            for w in ways:
+                if w[2] and w not in rings and rnodes.intersection(w[0]):
+                    rings.append(w)
+                    rnodes.update(w[0])
+                    grown = True
         for nodes, geo, _r in rings:
             lines.append([[a, b] for a, b in geo])
         for nodes, geo, ring in ways:
@@ -614,7 +624,7 @@ class Pois:
         hit = self._junc.get(key)
         if hit is not None:
             return hit
-        q = (f'[out:json][timeout:10];way(around:70,{lat},{lon})[highway~"^({JUNC_ROADS})$"];out body geom;')
+        q = (f'[out:json][timeout:10];way(around:130,{lat},{lon})[highway~"^({JUNC_ROADS})$"];out body geom;')
         try:
             els = await self._overpass_race(q, 10)
         except PoiError as err:
