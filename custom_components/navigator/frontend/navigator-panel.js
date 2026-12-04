@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.17.0";
+const PANEL_VERSION = "1.17.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1500,8 +1500,9 @@ const STYLE = `
   .revoff .go { border: none; border-radius: 18px; background: #1a73e8; color: #fff; font: 700 22px sans-serif;
     padding: 18px 26px; box-shadow: 0 6px 24px rgba(0,0,0,.5); cursor: pointer; text-align: center; max-width: 80vw; }
   .revoff .go small { display: block; font: 600 14px sans-serif; opacity: .9; margin-top: 4px; }
-  .revoff .no { border: none; border-radius: 12px; background: rgba(0,0,0,.65); color: #fff; font: 600 14px sans-serif;
-    padding: 8px 14px; cursor: pointer; }
+  .revoff .no { border: none; border-radius: 14px; background: #c62828; color: #fff; font: 700 17px sans-serif;
+    padding: 10px 22px; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.45); }
+  .revoff .cd { color: #fff; font: 600 12px sans-serif; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 8px; }
   /* schermo dell'auto: più grande, da toccare col dito */
   .adpop.big { max-width: 560px; top: 50%; transform: translateY(-50%); padding: 12px 14px; }
   .adpop.big .adh { font-size: 22px; }
@@ -2927,15 +2928,16 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // Riaperta l'app vicino alla meta dell'ultima guida (arrivati, o chiusa lì): al centro un grande "Naviga inverso" che
-  // rifà il percorso al contrario, da qui al punto di partenza, e avvia subito la guida. Sparisce da solo dopo 20 s.
-  // Una volta sola per apertura; solo se quella guida è di meno di 24 ore fa e la partenza è ad almeno 1 km.
+  // rifà il percorso al contrario, da qui al punto di partenza, e avvia subito la guida. Torna a ogni apertura dell'app
+  // finché non si fa un percorso nuovo; "Annulla" non lo propone più per quel percorso. Se non si tocca niente, tutti e
+  // due spariscono dopo 20 s (e la proposta torna alla prossima apertura). Solo se la partenza è ad almeno 1 km.
   _reverseOffer(me) {
     if (this._revoffDone || this._nav || !me) return;
     this._revoffDone = true;
     let r = null;
     try { r = JSON.parse(localStorage.getItem(`${STORE_KEY}-revoff`) || "null"); } catch (e) { r = null; }
     const pts = r?.points;
-    if (!Array.isArray(pts) || pts.length < 2 || Date.now() - (r.at || 0) > 24 * 3600e3) return;
+    if (!Array.isArray(pts) || pts.length < 2 || r.off) return;
     const dest = pts[pts.length - 1], from = pts[0];
     if (distM([me.lat, me.lon], [dest.lat, dest.lon]) > 400 || distM([from.lat, from.lon], [dest.lat, dest.lon]) < 1000) return;
     const el = this.$("revoff");
@@ -2943,17 +2945,21 @@ class NavigatorPanel extends HTMLElement {
     let left = 20;
     const name = from.name && !/posizione/i.test(from.name) ? from.name : (from.address || "punto di partenza");
     el.innerHTML = `<button class="go">↩ Naviga inverso<small>verso ${esc(name)}</small></button>
-      <button class="no">Chiudi (<span>${left}</span>)</button>`;
+      <button class="no">✕ Annulla</button><small class="cd">sparisce fra <span>${left}</span> s</small>`;
     el.hidden = false;
     this._dl(`naviga inverso proposto verso ${name}`);
     clearInterval(this._revoffT);
     this._revoffT = setInterval(() => {
       left -= 1;
-      const sp = el.querySelector(".no span");
+      const sp = el.querySelector(".cd span");
       if (sp) sp.textContent = String(left);
       if (left <= 0) this._revoffHide();
     }, 1000);
-    el.querySelector(".no").onclick = () => this._revoffHide();
+    el.querySelector(".no").onclick = () => { // annullata: per questo percorso non la si propone più
+      try { localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ ...r, off: true })); } catch (e) { /* niente */ }
+      this._dl("naviga inverso annullato");
+      this._revoffHide();
+    };
     el.querySelector(".go").onclick = async () => {
       this._revoffHide();
       const here = this._me || me;
