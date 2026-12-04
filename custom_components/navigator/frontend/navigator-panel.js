@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.1";
+const PANEL_VERSION = "1.19.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3141,6 +3141,9 @@ class NavigatorPanel extends HTMLElement {
     L.marker(at, { interactive: false, zIndexOffset: 1500, icon: L.divIcon({ className: "", iconSize: [36, 48], iconAnchor: [18, 47],
       html: `<div class="steppin"><svg viewBox="0 0 36 48"><path d="M18 47C14 37 3 29 3 17a15 15 0 0 1 30 0c0 12-11 20-15 30z" fill="#1f2a37" stroke="#fff" stroke-width="2"/>
         <circle cx="18" cy="17" r="10.5" fill="#fff"/></svg><img src="${ICON}" alt=""></div>` }) }).addTo(this._stepLayer);
+    // come in guida: in grigio i primi metri delle strade alternative dell'incrocio (per vedere come appariranno)
+    if (!(m.type >= 1 && m.type <= 6)) this._junctionSync({ key: `pv${m.begin}`, ll: at, verbose: true });
+    else this._junctionSync(null);
     // verso di marcia: la direzione della strada DAVANTI al punto della manovra (come in guida: la strada davanti è in alto),
     // mediata sui ~30 m successivi così in rotatoria non punta sulla tangente della curva
     let dir = null;
@@ -3183,6 +3186,7 @@ class NavigatorPanel extends HTMLElement {
 
   _stepClose() {
     this._stepK = null;
+    if (!this._nav) this._junctionSync(null);
     this._stepLayer?.clearLayers();
     if (!this._nav) this.$("navtop").hidden = true;
     this.$("results")?.querySelectorAll(".steps li.sel").forEach((li) => li.classList.remove("sel"));
@@ -8696,6 +8700,13 @@ class NavigatorPanel extends HTMLElement {
     lay.clearLayers();
     this._schedule3d?.();
     if (!j || this._settings.junction === false) return;
+    const say = (r) => { // anteprima di un'indicazione: si dice cosa si è trovato
+      if (j.verbose && this._juncKey === key) {
+        this._msg(r.error ? "Strade alternative: OpenStreetMap (Overpass) non risponde, riprova fra poco"
+          : (r.lines || []).length ? `Strade alternative: ${(r.lines || []).length} tratti in grigio (${r.ways ?? "?"} strade vicine)`
+            : `Strade alternative: nessun incrocio qui (${r.ways ?? "?"} strade vicine)`);
+      }
+    };
     const draw = (lines) => {
       if (this._juncKey !== key) return;
       lay.clearLayers();
@@ -8706,15 +8717,16 @@ class NavigatorPanel extends HTMLElement {
     };
     const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;
     const cache = (this._juncCache ||= new Map());
-    if (cache.has(ck)) { draw(cache.get(ck)); return; }
+    if (cache.has(ck)) { draw(cache.get(ck)); say({ lines: cache.get(ck) }); return; }
     this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1] })
       .then((r) => {
         this._dl(`incrocio ${ck}: ${r.error ? `Overpass non risponde` : `${r.ways ?? "?"} strade, ${(r.lines || []).length} linee grigie`}`);
         if (!r.error) { cache.set(ck, r.lines || []); if (cache.size > 100) cache.delete(cache.keys().next().value); }
         else setTimeout(() => { if (this._juncKey === key) { this._juncKey = null; } }, 15000); // si riprova fra 15 s
         draw(r.lines);
+        say(r);
       })
-      .catch(() => { /* integrazione vecchia o Overpass non raggiungibile: niente linee grigie */ });
+      .catch((err) => { if (j.verbose) this._msg(`Strade alternative non disponibili: ${err.message || err}`); });
   }
 
   _renderNav() {
