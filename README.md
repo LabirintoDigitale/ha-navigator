@@ -316,6 +316,9 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 
 ## Note
 
+- **Naviga inverso**: se riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì, entro 24 ore), al centro
+  compare un grande tasto **↩ Naviga inverso**: rifà il percorso al contrario, da dove sei al punto di partenza (tappe
+  comprese, in ordine inverso), e avvia subito la guida. Se non lo tocchi sparisce da solo dopo 20 secondi.
 - **Esportazione in CSV**: il tasto **⬇** accanto a ogni viaggio dell'*Archivio* e a ogni traccia dei giorni (*Live*) scarica
   tutti i punti salvati, con chi ha fatto il viaggio o la traccia (per le tracce dei giorni anche data, ora, distanza, secondi e velocità fra un punto e l'altro), con la
   colonna **filtro** che dice se il punto è mostrato sulla mappa o scartato come lettura sbagliata del GPS.

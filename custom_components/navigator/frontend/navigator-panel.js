@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.16.3";
+const PANEL_VERSION = "1.17.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1493,6 +1493,15 @@ const STYLE = `
     background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 12px;
     box-shadow: 0 4px 18px rgba(0,0,0,.4); padding: 8px 10px; }
   .adpop[hidden] { display: none; }
+  /* "Naviga inverso" alla riapertura vicino alla meta dell'ultima guida: grande al centro, sparisce da solo dopo 20 s */
+  .revoff { position: absolute; z-index: 1004; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex;
+    flex-direction: column; align-items: center; gap: 8px; }
+  .revoff[hidden] { display: none; }
+  .revoff .go { border: none; border-radius: 18px; background: #1a73e8; color: #fff; font: 700 22px sans-serif;
+    padding: 18px 26px; box-shadow: 0 6px 24px rgba(0,0,0,.5); cursor: pointer; text-align: center; max-width: 80vw; }
+  .revoff .go small { display: block; font: 600 14px sans-serif; opacity: .9; margin-top: 4px; }
+  .revoff .no { border: none; border-radius: 12px; background: rgba(0,0,0,.65); color: #fff; font: 600 14px sans-serif;
+    padding: 8px 14px; cursor: pointer; }
   /* schermo dell'auto: più grande, da toccare col dito */
   .adpop.big { max-width: 560px; top: 50%; transform: translateY(-50%); padding: 12px 14px; }
   .adpop.big .adh { font-size: 22px; }
@@ -2340,6 +2349,7 @@ class NavigatorPanel extends HTMLElement {
           <div class="navbot" id="navbot" hidden></div>
           <div class="navpop" id="navpop" hidden></div>
           <div class="adpop" id="adpop" hidden></div>
+          <div class="revoff" id="revoff" hidden></div>
           <div class="adpop big" id="vehpop" hidden></div>
           <div class="gattr" id="gattr" hidden></div>
           <div class="ctl br">
@@ -2815,6 +2825,7 @@ class NavigatorPanel extends HTMLElement {
         this._drawMarkers();
         this._meKeepInView();
         this._autoDestCheck(this._me);
+        this._reverseOffer(this._me);
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
         this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
@@ -2913,6 +2924,54 @@ class NavigatorPanel extends HTMLElement {
     for (const r of this._info?.recent || []) add(r.name, r.lat, r.lon, "🕘", "Recente");
     for (const t of this._trips || []) if (t.dest) add(t.to || "Meta di un viaggio", t.dest[0], t.dest[1], "🗂️", "Già fatto");
     return out;
+  }
+
+  // Riaperta l'app vicino alla meta dell'ultima guida (arrivati, o chiusa lì): al centro un grande "Naviga inverso" che
+  // rifà il percorso al contrario, da qui al punto di partenza, e avvia subito la guida. Sparisce da solo dopo 20 s.
+  // Una volta sola per apertura; solo se quella guida è di meno di 24 ore fa e la partenza è ad almeno 1 km.
+  _reverseOffer(me) {
+    if (this._revoffDone || this._nav || !me) return;
+    this._revoffDone = true;
+    let r = null;
+    try { r = JSON.parse(localStorage.getItem(`${STORE_KEY}-revoff`) || "null"); } catch (e) { r = null; }
+    const pts = r?.points;
+    if (!Array.isArray(pts) || pts.length < 2 || Date.now() - (r.at || 0) > 24 * 3600e3) return;
+    const dest = pts[pts.length - 1], from = pts[0];
+    if (distM([me.lat, me.lon], [dest.lat, dest.lon]) > 400 || distM([from.lat, from.lon], [dest.lat, dest.lon]) < 1000) return;
+    const el = this.$("revoff");
+    if (!el) return;
+    let left = 20;
+    const name = from.name && !/posizione/i.test(from.name) ? from.name : (from.address || "punto di partenza");
+    el.innerHTML = `<button class="go">↩ Naviga inverso<small>verso ${esc(name)}</small></button>
+      <button class="no">Chiudi (<span>${left}</span>)</button>`;
+    el.hidden = false;
+    this._dl(`naviga inverso proposto verso ${name}`);
+    clearInterval(this._revoffT);
+    this._revoffT = setInterval(() => {
+      left -= 1;
+      const sp = el.querySelector(".no span");
+      if (sp) sp.textContent = String(left);
+      if (left <= 0) this._revoffHide();
+    }, 1000);
+    el.querySelector(".no").onclick = () => this._revoffHide();
+    el.querySelector(".go").onclick = async () => {
+      this._revoffHide();
+      const here = this._me || me;
+      // al contrario: le tappe in ordine inverso, la partenza è dove sei adesso
+      const back = pts.slice(0, -1).reverse();
+      this._points = [{ name: "◎ La mia posizione", address: "", lat: here.lat, lon: here.lon }, ...back];
+      if (r.mode && r.mode !== this._mode) { this._mode = r.mode; this._renderModes(); }
+      this._excluded = []; this._blocked = [];
+      this._afterPointsChange(false);
+      await this._compute(true);
+      if (this._result && !this._nav) this._startNav(this._meSource() || "gps");
+    };
+  }
+
+  _revoffHide() {
+    clearInterval(this._revoffT);
+    const el = this.$("revoff");
+    if (el) el.hidden = true;
   }
 
   _autoDestHide() {
@@ -3548,6 +3607,12 @@ class NavigatorPanel extends HTMLElement {
     this._tripFrom = this._points[0]?.name || "";
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
+    // ricordato per la proposta "Naviga inverso" quando si riapre l'app vicino alla meta
+    try {
+      localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ at: Date.now(), mode: this._mode,
+        points: this._points.filter(Boolean).map((p) => ({ name: p.name || "", address: p.address || "", lat: p.lat, lon: p.lon })) }));
+    } catch (e) { /* storage non disponibile */ }
+    this._revoffHide();
     this._nav = { source, follow: true, idx: 0, passed: 0, offSince: null, offCount: 0, rerouting: false, lastReroute: 0,
       lastKey: null, fix: null, arrived: false, view: "guida", dir: null };
     this._idleWatchSync(); // in guida il GPS lo segue la guida
