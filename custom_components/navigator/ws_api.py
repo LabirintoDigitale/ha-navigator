@@ -47,7 +47,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists,
-                    ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction):
+                    ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction, ws_junctions):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -588,6 +588,25 @@ async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConne
                      + (f"Overpass non risponde ({r['error']})" if r.get("error")
                         else f"{r.get('ways', '?')} strade vicine, {len(r.get('lines') or [])} linee grigie"))
         return r
+
+    await _run(connection, msg["id"], go())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/junctions",
+    vol.Required("points"): vol.All([POINT], vol.Length(max=80)),
+})
+@websocket_api.async_response
+async def ws_junctions(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Strade alternative di tutte le svolte di un percorso in una volta (preparate in sottofondo)."""
+    async def go():
+        from . import debuglog
+
+        items = await _data(hass).pois.junctions([(p["lat"], p["lon"]) for p in msg["points"]])
+        bad = sum(1 for i in items if i.get("error"))
+        debuglog.log(hass, "incroci", f"percorso: {len(items)} svolte, {sum(1 for i in items if i.get('lines'))} con "
+                     f"strade alternative{f', {bad} non scaricate (Overpass)' if bad else ''}")
+        return {"items": items}
 
     await _run(connection, msg["id"], go())
 

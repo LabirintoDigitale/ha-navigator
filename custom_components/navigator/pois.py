@@ -627,7 +627,7 @@ class Pois:
             return hit
         q = (f'[out:json][timeout:10];way(around:130,{lat},{lon})[highway~"^({JUNC_ROADS})$"];out body geom;')
         try:
-            els = await self._overpass_race(q, 10)
+            els = await self._overpass_race(q, 15)
         except PoiError as err:
             return {"lines": [], "error": str(err)}  # niente rete o server carichi: semplicemente non si disegnano
         # prima le linee dell'anello della rotatoria (chiuse), poi i tratti delle strade che partono (aperti in fondo)
@@ -638,6 +638,25 @@ class Pois:
         while len(self._junc) > 300:
             self._junc.pop(next(iter(self._junc)))
         return res
+
+    async def junctions(self, points: list[tuple[float, float]]) -> list[dict]:
+        """Tutti gli incroci delle svolte di un percorso con UNA sola richiesta a Overpass (calcolato il percorso, in
+        sottofondo): arrivati alla svolta le linee sono già pronte, anche se in quel momento Overpass è carico."""
+        keys = [(round(a, 5), round(b, 5)) for a, b in points]
+        todo = [(k, p) for k, p in zip(keys, points) if k not in self._junc]
+        if todo:
+            parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b) in todo)
+            q = f"[out:json][timeout:40];({parts});out body geom;"
+            try:
+                els = await self._overpass(q, timeout=45)
+            except PoiError as err:
+                return [self._junc.get(k) or {"lines": [], "error": str(err)} for k in keys]
+            for k, (a, b) in todo:
+                lines, nring = _junction_lines(els, a, b)
+                self._junc[k] = {"lines": lines, "ring": nring, "ways": None}
+            while len(self._junc) > 600:
+                self._junc.pop(next(iter(self._junc)))
+        return [self._junc[k] for k in keys]
 
     async def parking(self, lat: float, lon: float, radius: float) -> dict:
         key = f"p|{lat:.3f}|{lon:.3f}|{int(radius)}"

@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.6";
+const PANEL_VERSION = "1.19.7";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -8696,6 +8696,7 @@ class NavigatorPanel extends HTMLElement {
     if (!lay) return;
     const key = j ? `${j.key}` : null;
     if (key === this._juncKey) return;
+    this._juncLast = j;
     this._juncKey = key;
     lay.clearLayers();
     this._schedule3d?.();
@@ -8746,6 +8747,38 @@ class NavigatorPanel extends HTMLElement {
         say(r);
       })
       .catch((err) => { if (j.verbose) this._msg(`Strade alternative non disponibili: ${err.message || err}`); });
+  }
+
+  // calcolato il percorso: le strade alternative di tutte le svolte con una richiesta sola, in sottofondo (Overpass a
+  // volte è lento o carico: così alla svolta sono già pronte). Se non risponde si riprova fra 30 s, fino a 3 volte.
+  async _junctionPrefetch(tries = 0) {
+    if (this._settings.junction === false || !this._result?.routes?.[this._sel]) return;
+    const rt = this._result.routes[this._sel];
+    const cache = (this._juncCache ||= new Map());
+    const want = [];
+    for (const m of rt.maneuvers || []) {
+      if (!(m.type >= 9 && m.type <= 27 && m.type !== 25)) continue;
+      const ll = rt.shape[m.begin];
+      if (!ll) continue;
+      const ck = `${(+ll[0]).toFixed(5)},${(+ll[1]).toFixed(5)}`;
+      if (!cache.has(ck) && !want.some((w) => w.ck === ck)) want.push({ ck, lat: +ll[0], lon: +ll[1] });
+    }
+    if (!want.length) return;
+    const pick = want.slice(0, 80);
+    let r = null;
+    try { r = await this._hass.callWS({ type: "navigator/junctions", points: pick.map((w) => ({ lat: w.lat, lon: w.lon })) }); }
+    catch (e) { r = null; }
+    let failed = !r;
+    (r?.items || []).forEach((it, i) => {
+      if (it.error) { failed = true; return; }
+      cache.set(pick[i].ck, { lines: it.lines || [], ring: it.ring || 0, ways: it.ways });
+    });
+    while (cache.size > 300) cache.delete(cache.keys().next().value);
+    this._dl(`incroci del percorso: ${pick.length} svolte${failed ? ", Overpass non risponde: riprovo" : " pronte"}`);
+    // la svolta mostrata adesso (in guida o nell'anteprima), se c'è, si ridisegna con i dati arrivati
+    if (this._juncKey && this._juncLast) { this._juncKey = null; this._junctionSync({ ...this._juncLast, verbose: false }); }
+    if (failed && tries < 3) setTimeout(() => this._junctionPrefetch(tries + 1), 30000);
+    else if (want.length > 80) setTimeout(() => this._junctionPrefetch(tries), 3000);
   }
 
   _renderNav() {
@@ -8909,6 +8942,7 @@ class NavigatorPanel extends HTMLElement {
       if (my !== this._reqId) return;
       this._result = r;
       this._sel = 0;
+      setTimeout(() => this._junctionPrefetch(), 1500); // strade alternative di tutte le svolte, in sottofondo
       if (this._info && r.recent) this._info.recent = r.recent;
       this._drawRoute();
       this._loadWeather();
