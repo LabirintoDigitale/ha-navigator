@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.12";
+const PANEL_VERSION = "1.20.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2615,6 +2615,9 @@ class NavigatorPanel extends HTMLElement {
     this._drawMarkers();
     // app NaviHA in Android Auto: un percorso avviato con Parti sul telefono arriva qui e parte da solo
     window.__navihaHandoff = () => this._takeHandoff();
+    // posizione aperta da un'altra app (es. condivisa su WhatsApp): l'app NaviHA la passa qui
+    window.__navihaPlace = () => this._takePlace();
+    setTimeout(() => this._takePlace(), 500);
     if (await this._takeHandoff()) return;
     if (this._points.every((p) => p)) this._compute(true);
   }
@@ -2742,6 +2745,31 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // ----------------------------------------------------------------- luogo selezionato
+
+  // posizione aperta da un'altra app (link "geo:" o di Google Maps, es. da WhatsApp): si mostra sulla mappa con la sua
+  // scheda (Portami qui, tappa, partenza…). Solo testo (indirizzo): si cerca e si mostra il primo risultato
+  async _takePlace() {
+    let raw = "";
+    try { raw = window.NaviHAApp?.takePlace?.() || ""; } catch (e) { raw = ""; }
+    if (!raw) return;
+    let p;
+    try { p = JSON.parse(raw); } catch (e) { return; }
+    this._dl?.(`posizione da un'altra app: ${raw.slice(0, 200)}`);
+    if (Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
+      this._showPlace({ name: p.name || "📍 Posizione condivisa", address: p.name ? `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : "",
+        lat: p.lat, lon: p.lon }, true);
+      return;
+    }
+    if (p.q) {
+      try {
+        const c = this._map.getCenter();
+        const r = await this._hass.callWS({ type: "navigator/search", query: p.q, lat: c.lat, lon: c.lng });
+        const f = r?.results?.[0];
+        if (f) { this._showPlace({ name: f.name || p.q, address: f.address || "", lat: f.lat, lon: f.lon }, true); return; }
+      } catch (e) { /* ricerca non riuscita */ }
+      this._msg(`Posizione non trovata: ${p.q}`);
+    }
+  }
 
   _showPlace(p, fly) {
     this._place = p;
