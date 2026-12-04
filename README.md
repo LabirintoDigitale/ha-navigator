@@ -321,6 +321,8 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   playlist), il veicolo, il mezzo, le strade da evitare e il tipo di mappa restano anche nel tuo utente di Home Assistant:
   un aggiornamento dell'app, una cache svuotata o un telefono nuovo non le fanno perdere (vale la modifica più recente).
   Restano solo sul dispositivo la voce scelta, il Bluetooth per le chiamate e la fonte della posizione.
+- **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
+  **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro
   compare un grande tasto **↩ Naviga inverso**: rifà il percorso al contrario, da dove sei al punto di partenza (tappe
   comprese, in ordine inverso), e avvia subito la guida. **✕ Annulla** non lo propone più per quel percorso; se non tocchi

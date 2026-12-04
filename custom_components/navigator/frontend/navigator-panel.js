@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.18.1";
+const PANEL_VERSION = "1.18.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1502,6 +1502,8 @@ const STYLE = `
   .revoff .go small { display: block; font: 600 14px sans-serif; opacity: .9; margin-top: 4px; }
   .revoff .no { border: none; border-radius: 14px; background: #c62828; color: #fff; font: 700 17px sans-serif;
     padding: 10px 22px; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.45); }
+  .revoff .go.pw { background: #c62828; display: flex; align-items: center; gap: 10px; }
+  .revoff .go.pw svg { width: 30px; height: 30px; }
   .revoff .cd { color: #fff; font: 600 12px sans-serif; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 8px; }
   /* schermo dell'auto: più grande, da toccare col dito */
   .adpop.big { max-width: 560px; top: 50%; transform: translateY(-50%); padding: 12px 14px; }
@@ -2352,6 +2354,7 @@ class NavigatorPanel extends HTMLElement {
           <div class="navpop" id="navpop" hidden></div>
           <div class="adpop" id="adpop" hidden></div>
           <div class="revoff" id="revoff" hidden></div>
+          <div class="revoff" id="exitoff" hidden></div>
           <div class="adpop big" id="vehpop" hidden></div>
           <div class="gattr" id="gattr" hidden></div>
           <div class="ctl br">
@@ -2981,6 +2984,39 @@ class NavigatorPanel extends HTMLElement {
       await this._compute(true);
       if (this._result && !this._nav) this._startNav(this._meSource() || "gps");
     };
+  }
+
+  // Guida finita (tasto Ferma o arrivo): nell'app NaviHA, al centro un grande "⏻ Esci" che chiude l'app e ferma tutto
+  // (musica, lettore, posizione). Se non lo si tocca sparisce dopo 20 s. Non sullo schermo dell'auto.
+  _exitOffer() {
+    if (!window.NaviHAApp?.exit || this.classList.contains("carscr")) return;
+    const el = this.$("exitoff");
+    if (!el) return;
+    let left = 20;
+    el.innerHTML = `<button class="go pw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+      stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>Esci</button>
+      <small class="cd">sparisce fra <span>${left}</span> s</small>`;
+    el.hidden = false;
+    clearInterval(this._exitT);
+    this._exitT = setInterval(() => {
+      left -= 1;
+      const sp = el.querySelector(".cd span");
+      if (sp) sp.textContent = String(left);
+      if (left <= 0 || this._nav) this._exitHide();
+    }, 1000);
+    el.querySelector(".go").onclick = () => {
+      this._exitHide();
+      this._saveViewNow?.();
+      this._dl?.("esci dopo la guida");
+      this._dlFlush?.();
+      try { window.NaviHAApp.exit(); } catch (e) { /* ponte non disponibile */ }
+    };
+  }
+
+  _exitHide() {
+    clearInterval(this._exitT);
+    const el = this.$("exitoff");
+    if (el) el.hidden = true;
   }
 
   _revoffHide() {
@@ -4503,6 +4539,7 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopNav();
+    this._exitOffer();
   }
 
   // "Parti" compare con un percorso calcolato; durante la navigazione i comandi sono nella barra in basso
@@ -8729,7 +8766,7 @@ class NavigatorPanel extends HTMLElement {
     bot.querySelector('[data-n="center"]').addEventListener("click", () => this._recenter());
     bot.querySelector('[data-n="layer"]').addEventListener("click", () => this._cycleLayer());
     bot.querySelector('[data-n="near"]').addEventListener("click", () => this._openNearby(this._nearCat || "fuel"));
-    bot.querySelector('[data-n="stop"]').addEventListener("click", () => this._stopNav());
+    bot.querySelector('[data-n="stop"]').addEventListener("click", () => { this._stopNav(); this._exitOffer(); });
     bot.querySelector('[data-n="3d"]').addEventListener("click", () => this._toggle3d());
     bot.querySelector('[data-n="edit"]')?.addEventListener("click", () => this._editMode(!this._editing));
     this._sync3dBtns();
@@ -9047,6 +9084,7 @@ class NavigatorPanel extends HTMLElement {
   _autoStop(dest) {
     this._arrKeep = { until: Date.now() + 120000, dest };
     this._stopNav();
+    this._exitOffer();
     this._msg(`🏁 Arrivato${dest?.name ? ` a ${dest.name}` : ""}: guida fermata`);
     this._arrivalButtons();
     clearTimeout(this._arrKeepT);
@@ -12517,6 +12555,7 @@ class NavigatorPanel extends HTMLElement {
         this._locateDevice(true, "dev").then((p) => { if (p) this._msg("Segnaposto grigio: la posizione di questo dispositivo (su un PC è solo una stima)"); });
       } else if (a === "navstop") {
         this._stopNav();
+        this._exitOffer();
       } else if (a === "copy") {
         this._copySummary();
       }
