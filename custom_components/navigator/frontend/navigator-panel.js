@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.9";
+const PANEL_VERSION = "1.19.10";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3142,7 +3142,7 @@ class NavigatorPanel extends HTMLElement {
       html: `<div class="steppin"><svg viewBox="0 0 36 48"><path d="M18 47C14 37 3 29 3 17a15 15 0 0 1 30 0c0 12-11 20-15 30z" fill="#1f2a37" stroke="#fff" stroke-width="2"/>
         <circle cx="18" cy="17" r="10.5" fill="#fff"/></svg><img src="${ICON}" alt=""></div>` }) }).addTo(this._stepLayer);
     // come in guida: in grigio i primi metri delle strade alternative dell'incrocio (per vedere come appariranno)
-    if (!(m.type >= 1 && m.type <= 6)) this._junctionSync({ key: `pv${m.begin}`, ll: at, verbose: true });
+    if (!(m.type >= 1 && m.type <= 6)) this._junctionSync({ key: `pv${m.begin}`, ll: at, verbose: true, round: m.type === 26 || m.type === 27 });
     else this._junctionSync(null);
     // verso di marcia: la direzione della strada DAVANTI al punto della manovra (come in guida: la strada davanti è in alto),
     // mediata sui ~30 m successivi così in rotatoria non punta sulla tangente della curva
@@ -8742,10 +8742,10 @@ class NavigatorPanel extends HTMLElement {
       for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 1.5, opacity: 0.95, dashArray: "6 6", juncMid: true, interactive: false }).addTo(lay);
       this._schedule3d?.();
     };
-    const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;
+    const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}${j.round ? "r" : ""}`;
     const cache = (this._juncCache ||= new Map());
     if (cache.has(ck)) { const c = cache.get(ck); draw(c.lines, c.ring); say(c); return; }
-    this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1] })
+    this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1], round: !!j.round })
       .then((r) => {
         this._dl(`incrocio ${ck}: ${r.error ? `Overpass non risponde` : `${r.ways ?? "?"} strade, ${(r.lines || []).length} linee grigie`}`);
         if (!r.error) { cache.set(ck, { lines: r.lines || [], ring: r.ring || 0, ways: r.ways }); if (cache.size > 100) cache.delete(cache.keys().next().value); }
@@ -8767,13 +8767,14 @@ class NavigatorPanel extends HTMLElement {
       if (!(m.type >= 9 && m.type <= 27 && m.type !== 25)) continue;
       const ll = rt.shape[m.begin];
       if (!ll) continue;
-      const ck = `${(+ll[0]).toFixed(5)},${(+ll[1]).toFixed(5)}`;
-      if (!cache.has(ck) && !want.some((w) => w.ck === ck)) want.push({ ck, lat: +ll[0], lon: +ll[1] });
+      const round = m.type === 26 || m.type === 27;
+      const ck = `${(+ll[0]).toFixed(5)},${(+ll[1]).toFixed(5)}${round ? "r" : ""}`;
+      if (!cache.has(ck) && !want.some((w) => w.ck === ck)) want.push({ ck, lat: +ll[0], lon: +ll[1], round });
     }
     if (!want.length) return;
     const pick = want.slice(0, 80);
     let r = null;
-    try { r = await this._hass.callWS({ type: "navigator/junctions", points: pick.map((w) => ({ lat: w.lat, lon: w.lon })) }); }
+    try { r = await this._hass.callWS({ type: "navigator/junctions", points: pick.map((w) => ({ lat: w.lat, lon: w.lon, round: w.round })) }); }
     catch (e) { r = null; }
     let failed = !r;
     (r?.items || []).forEach((it, i) => {
@@ -8816,7 +8817,7 @@ class NavigatorPanel extends HTMLElement {
       const next = ms[k + 1] || ms[k];
       const toNext = Math.max(0, rt._cum[next.begin] - along);
       // svolte vere (destra/sinistra, uscite, bivi, rampe, rotatorie), negli ultimi 300 m prima della manovra
-      if (toNext <= 300 && next.type >= 9 && next.type <= 27 && next.type !== 25) junc = { key: next.begin, ll: rt.shape[next.begin] };
+      if (toNext <= 300 && next.type >= 9 && next.type <= 27 && next.type !== 25) junc = { key: next.begin, ll: rt.shape[next.begin], round: next.type === 26 || next.type === 27 };
       top.className = "navtop";
       // corsie da tenere (dove sono mappate), entro 2 km dalla manovra
       const lanes = next.lanes && toNext < 2000

@@ -576,6 +576,7 @@ async def ws_layout(hass: HomeAssistant, connection: websocket_api.ActiveConnect
     vol.Required("type"): "navigator/junction",
     vol.Required("lat"): vol.All(vol.Coerce(float), vol.Range(min=-90, max=90)),
     vol.Required("lon"): vol.All(vol.Coerce(float), vol.Range(min=-180, max=180)),
+    vol.Optional("round", default=False): bool,
 })
 @websocket_api.async_response
 async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -583,7 +584,7 @@ async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConne
     async def go():
         from . import debuglog
 
-        r = await _data(hass).pois.junction(msg["lat"], msg["lon"])
+        r = await _data(hass).pois.junction(msg["lat"], msg["lon"], msg["round"])
         debuglog.log(hass, "incroci", f"{msg['lat']:.5f},{msg['lon']:.5f}: "
                      + (f"Overpass non risponde ({r['error']})" if r.get("error")
                         else f"{r.get('ways', '?')} strade vicine, {len(r.get('lines') or [])} linee grigie"))
@@ -594,7 +595,11 @@ async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConne
 
 @websocket_api.websocket_command({
     vol.Required("type"): "navigator/junctions",
-    vol.Required("points"): vol.All([POINT], vol.Length(max=80)),
+    vol.Required("points"): vol.All([vol.Schema({
+        vol.Required("lat"): vol.All(vol.Coerce(float), vol.Range(min=-90, max=90)),
+        vol.Required("lon"): vol.All(vol.Coerce(float), vol.Range(min=-180, max=180)),
+        vol.Optional("round", default=False): bool,
+    }, extra=vol.REMOVE_EXTRA)], vol.Length(max=80)),
 })
 @websocket_api.async_response
 async def ws_junctions(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -602,7 +607,7 @@ async def ws_junctions(hass: HomeAssistant, connection: websocket_api.ActiveConn
     async def go():
         from . import debuglog
 
-        items = await _data(hass).pois.junctions([(p["lat"], p["lon"]) for p in msg["points"]])
+        items = await _data(hass).pois.junctions([(p["lat"], p["lon"], p["round"]) for p in msg["points"]])
         bad = sum(1 for i in items if i.get("error"))
         debuglog.log(hass, "incroci", f"percorso: {len(items)} svolte, {sum(1 for i in items if i.get('lines'))} con "
                      f"strade alternative{f', {bad} non scaricate (Overpass)' if bad else ''}")

@@ -84,7 +84,7 @@ def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M) -> l
     return out if len(out) > 1 else []
 
 
-def _junction_lines(els: list[dict], lat: float, lon: float) -> tuple[list[list[list[float]]], int]:
+def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = False) -> tuple[list[list[list[float]]], int]:
     """Linee grigie dell'incrocio. Rotatoria (vicina alla svolta): l'anello intero e i primi metri di ogni strada che
     ci entra o ne esce. Incrocio: il nodo comune a più strade più vicino alla svolta e i primi metri di ogni ramo."""
     p = (lat, lon)
@@ -98,7 +98,9 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> tuple[list[list[
         ring = (e.get("tags") or {}).get("junction") in ("roundabout", "circular")
         ways.append((e["nodes"], geo, ring))
     lines: list[list[list[float]]] = []
-    rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < 60]
+    # la rotatoria si cerca solo se la svolta è una rotatoria (entro 60 m); per le altre svolte solo se il punto è proprio
+    # sull'anello: prima un'uscita o un bivio vicino a una rotatoria mostrava la rotatoria al posto dei rami veri
+    rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < (60 if round_ else 8)]
     if rings:
         # in OpenStreetMap una rotatoria è spesso fatta di più tratti (uno fra un'uscita e l'altra): si prendono tutti
         # quelli collegati fra loro, non solo quello vicino al punto della svolta
@@ -617,11 +619,11 @@ class Pois:
 
     # ------------------------------------------------------------------ parcheggi
 
-    async def junction(self, lat: float, lon: float) -> dict:
+    async def junction(self, lat: float, lon: float, round_: bool = False) -> dict:
         """Strade che partono dall'incrocio (o dalla rotatoria) di una svolta, per disegnarne in grigio i primi metri
         accanto al percorso: rotatoria intera e uscite, oppure i rami dell'incrocio. Da OpenStreetMap (Overpass),
         con una cache: la stessa svolta non si richiede due volte."""
-        key = (round(lat, 5), round(lon, 5))
+        key = (round(lat, 5), round(lon, 5), bool(round_))
         hit = self._junc.get(key)
         if hit is not None:
             return hit
@@ -631,7 +633,7 @@ class Pois:
         except PoiError as err:
             return {"lines": [], "error": str(err)}  # niente rete o server carichi: semplicemente non si disegnano
         # prima le linee dell'anello della rotatoria (chiuse), poi i tratti delle strade che partono (aperti in fondo)
-        lines, nring = _junction_lines(els, lat, lon)
+        lines, nring = _junction_lines(els, lat, lon, round_)
         res = {"lines": lines, "ring": nring}
         res["ways"] = sum(1 for e in els if e.get("type") == "way")
         self._junc[key] = res
@@ -639,20 +641,20 @@ class Pois:
             self._junc.pop(next(iter(self._junc)))
         return res
 
-    async def junctions(self, points: list[tuple[float, float]]) -> list[dict]:
+    async def junctions(self, points: list[tuple[float, float, bool]]) -> list[dict]:
         """Tutti gli incroci delle svolte di un percorso con UNA sola richiesta a Overpass (calcolato il percorso, in
         sottofondo): arrivati alla svolta le linee sono già pronte, anche se in quel momento Overpass è carico."""
-        keys = [(round(a, 5), round(b, 5)) for a, b in points]
+        keys = [(round(a, 5), round(b, 5), bool(r)) for a, b, r in points]
         todo = [(k, p) for k, p in zip(keys, points) if k not in self._junc]
         if todo:
-            parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b) in todo)
+            parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b, _r) in todo)
             q = f"[out:json][timeout:40];({parts});out body geom;"
             try:
                 els = await self._overpass(q, timeout=45)
             except PoiError as err:
                 return [self._junc.get(k) or {"lines": [], "error": str(err)} for k in keys]
-            for k, (a, b) in todo:
-                lines, nring = _junction_lines(els, a, b)
+            for k, (a, b, r) in todo:
+                lines, nring = _junction_lines(els, a, b, bool(r))
                 self._junc[k] = {"lines": lines, "ring": nring, "ways": None}
             while len(self._junc) > 600:
                 self._junc.pop(next(iter(self._junc)))
