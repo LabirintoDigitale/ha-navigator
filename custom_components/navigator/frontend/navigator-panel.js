@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.8";
+const PANEL_VERSION = "1.19.9";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -12633,7 +12633,12 @@ class NavigatorPanel extends HTMLElement {
     this._renderPlanSel();
     box.querySelectorAll(".alt").forEach((el) => el.addEventListener("click", () => this._select(+el.dataset.i)));
     // toccando un'indicazione: anteprima come in guida (barra in alto, mappa sulla manovra nel verso di marcia, segnaposto)
-    box.querySelectorAll(".steps li[data-k]").forEach((el) => el.addEventListener("click", () => this._stepPreview(+el.dataset.k)));
+    box.querySelectorAll(".steps li[data-k]").forEach((el) => el.addEventListener("click", () => {
+      this._stepPreview(+el.dataset.k);
+      // sul telefono la mappa sta sopra l'elenco: si torna su a vederla (prima si restava sull'indicazione toccata)
+      const mw = this.$("mapwrap");
+      if (mw && mw.getBoundingClientRect().top < 0) mw.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
     box.querySelectorAll("button[data-a]").forEach((b) => b.addEventListener("click", () => {
       const a = b.dataset.a;
       const k = +b.dataset.k;
