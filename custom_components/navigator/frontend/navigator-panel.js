@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.7";
+const PANEL_VERSION = "1.19.8";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4922,7 +4922,14 @@ class NavigatorPanel extends HTMLElement {
         layers: [
           { id: "base", type: "raster", source: "base", paint: this._basePaint() },
           { id: "hs", type: "hillshade", source: "hs", paint: { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": "#3e3a36" } },
-          { id: "lines", type: "line", source: "lines", filter: ["!=", ["get", "d"], 1],
+          // strade alternative alle svolte, su livelli SOTTO quello del percorso (il blu le copre): bordi e asfalto, poi la
+          // mezzeria tratteggiata
+          { id: "lines-j", type: "line", source: "lines", filter: ["==", ["get", "d"], 3],
+            layout: { "line-join": "round", "line-cap": "round", "line-sort-key": ["get", "i"] },
+            paint: { "line-color": ["get", "c"], "line-width": LINE_WIDTH_3D, "line-opacity": ["get", "o"] } },
+          { id: "lines-jd", type: "line", source: "lines", filter: ["==", ["get", "d"], 2], layout: { "line-join": "round" },
+            paint: { "line-color": ["get", "c"], "line-width": LINE_WIDTH_3D, "line-opacity": ["get", "o"], "line-dasharray": [3, 3] } },
+          { id: "lines", type: "line", source: "lines", filter: ["==", ["get", "d"], 0],
             layout: { "line-join": "round", "line-cap": "round", "line-sort-key": ["get", "i"] },
             paint: { "line-color": ["get", "c"], "line-width": LINE_WIDTH_3D, "line-opacity": ["get", "o"] } },
           { id: "lines-d", type: "line", source: "lines", filter: ["==", ["get", "d"], 1], layout: { "line-join": "round" },
@@ -5643,7 +5650,7 @@ class NavigatorPanel extends HTMLElement {
     lines.forEach((l) => {
       if (!(l instanceof L.Polyline)) return;
       const o = l.options;
-      feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.dashArray && !o.juncMid ? 1 : 0, a: o.arrows ? 1 : 0 },
+      feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.juncMid ? 2 : o.juncBase ? 3 : o.dashArray ? 1 : 0, a: o.arrows ? 1 : 0 },
         geometry: { type: "LineString", coordinates: l.getLatLngs().map((p) => [p.lng, p.lat]) } });
     });
     g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
@@ -8711,8 +8718,8 @@ class NavigatorPanel extends HTMLElement {
     const draw = (lines, ringN = 0) => {
       if (this._juncKey !== key) return;
       lay.clearLayers();
-      // disegnate come una strada: bordi bianchi ai lati, asfalto grigio scuro e riga di mezzeria bianca (tratteggiata in 2D;
-      // in 3D continua, così resta sotto il percorso blu)
+      // disegnate come una strada: bordi bianchi ai lati, asfalto grigio scuro e riga di mezzeria bianca tratteggiata
+      // (in 3D su un livello sotto il percorso blu)
       const ok = (lines || []).filter((l) => l.length > 1);
       // i bordi bianchi delle strade che partono finiscono qualche metro prima: in fondo la strada resta "aperta" (non
       // chiusa da una curva bianca), così si capisce che continua
@@ -8730,8 +8737,8 @@ class NavigatorPanel extends HTMLElement {
         }
         return out;
       };
-      ok.forEach((l, i) => L.polyline(i < (ringN || 0) ? l : open(l), { pane: "junc", color: "#ffffff", weight: 13, opacity: 0.95, interactive: false, lineCap: "butt" }).addTo(lay));
-      for (const l of ok) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 9, opacity: 1, interactive: false, lineCap: "butt" }).addTo(lay);
+      ok.forEach((l, i) => L.polyline(i < (ringN || 0) ? l : open(l), { pane: "junc", color: "#ffffff", weight: 13, opacity: 0.95, interactive: false, lineCap: "butt", juncBase: true }).addTo(lay));
+      for (const l of ok) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 9, opacity: 1, interactive: false, lineCap: "butt", juncBase: true }).addTo(lay);
       for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 1.5, opacity: 0.95, dashArray: "6 6", juncMid: true, interactive: false }).addTo(lay);
       this._schedule3d?.();
     };
