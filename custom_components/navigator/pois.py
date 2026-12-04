@@ -57,6 +57,7 @@ RETRY_AFTER = 900  # dopo un errore si riprova fra 15 minuti
 JUNC_ROADS = ("motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|"
               "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link")
 JUNC_STUB_M = 50.0  # metri di ogni strada alternativa disegnati in grigio
+JUNC_LONG_M = 100.0  # alle uscite, rampe e bivi (strade veloci, rami quasi paralleli): più lunghi, se no si sovrappongono
 
 
 def _m(a: tuple, b: tuple) -> float:
@@ -84,7 +85,8 @@ def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M) -> l
     return out if len(out) > 1 else []
 
 
-def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = False) -> tuple[list[list[list[float]]], int]:
+def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = False,
+                    length: float = JUNC_STUB_M) -> tuple[list[list[list[float]]], int]:
     """Linee grigie dell'incrocio. Rotatoria (vicina alla svolta): l'anello intero e i primi metri di ogni strada che
     ci entra o ne esce. Incrocio: il nodo comune a più strade più vicino alla svolta e i primi metri di ogni ramo."""
     p = (lat, lon)
@@ -124,7 +126,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
                     continue
                 for step in (1, -1):
                     if 0 <= j + step < len(nodes) and nodes[j + step] not in rnodes:
-                        st = _stub(geo, j, step)
+                        st = _stub(geo, j, step, length)
                         if st:
                             lines.append(st)
         return lines, nring
@@ -145,7 +147,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float, round_: bool = Fals
             if n != node:
                 continue
             for step in (1, -1):
-                st = _stub(geo, j, step)
+                st = _stub(geo, j, step, length)
                 if st:
                     lines.append(st)
     return lines, 0
@@ -619,11 +621,11 @@ class Pois:
 
     # ------------------------------------------------------------------ parcheggi
 
-    async def junction(self, lat: float, lon: float, round_: bool = False) -> dict:
+    async def junction(self, lat: float, lon: float, round_: bool = False, long_: bool = False) -> dict:
         """Strade che partono dall'incrocio (o dalla rotatoria) di una svolta, per disegnarne in grigio i primi metri
         accanto al percorso: rotatoria intera e uscite, oppure i rami dell'incrocio. Da OpenStreetMap (Overpass),
         con una cache: la stessa svolta non si richiede due volte."""
-        key = (round(lat, 5), round(lon, 5), bool(round_))
+        key = (round(lat, 5), round(lon, 5), bool(round_), bool(long_))
         hit = self._junc.get(key)
         if hit is not None:
             return hit
@@ -633,7 +635,7 @@ class Pois:
         except PoiError as err:
             return {"lines": [], "error": str(err)}  # niente rete o server carichi: semplicemente non si disegnano
         # prima le linee dell'anello della rotatoria (chiuse), poi i tratti delle strade che partono (aperti in fondo)
-        lines, nring = _junction_lines(els, lat, lon, round_)
+        lines, nring = _junction_lines(els, lat, lon, round_, JUNC_LONG_M if long_ else JUNC_STUB_M)
         res = {"lines": lines, "ring": nring}
         res["ways"] = sum(1 for e in els if e.get("type") == "way")
         self._junc[key] = res
@@ -641,20 +643,20 @@ class Pois:
             self._junc.pop(next(iter(self._junc)))
         return res
 
-    async def junctions(self, points: list[tuple[float, float, bool]]) -> list[dict]:
+    async def junctions(self, points: list[tuple[float, float, bool, bool]]) -> list[dict]:
         """Tutti gli incroci delle svolte di un percorso con UNA sola richiesta a Overpass (calcolato il percorso, in
         sottofondo): arrivati alla svolta le linee sono già pronte, anche se in quel momento Overpass è carico."""
-        keys = [(round(a, 5), round(b, 5), bool(r)) for a, b, r in points]
+        keys = [(round(a, 5), round(b, 5), bool(r), bool(lg)) for a, b, r, lg in points]
         todo = [(k, p) for k, p in zip(keys, points) if k not in self._junc]
         if todo:
-            parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b, _r) in todo)
+            parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b, _r, _lg) in todo)
             q = f"[out:json][timeout:40];({parts});out body geom;"
             try:
                 els = await self._overpass(q, timeout=45)
             except PoiError as err:
                 return [self._junc.get(k) or {"lines": [], "error": str(err)} for k in keys]
-            for k, (a, b, r) in todo:
-                lines, nring = _junction_lines(els, a, b, bool(r))
+            for k, (a, b, r, lg) in todo:
+                lines, nring = _junction_lines(els, a, b, bool(r), JUNC_LONG_M if lg else JUNC_STUB_M)
                 self._junc[k] = {"lines": lines, "ring": nring, "ways": None}
             while len(self._junc) > 600:
                 self._junc.pop(next(iter(self._junc)))
