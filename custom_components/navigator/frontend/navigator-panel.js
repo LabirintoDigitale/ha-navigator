@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.17.1";
+const PANEL_VERSION = "1.17.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2558,7 +2558,7 @@ class NavigatorPanel extends HTMLElement {
     $("addstop").addEventListener("click", () => { this._points.splice(this._points.length - 1, 0, null); this._renderPoints(true); });
     $("swap").addEventListener("click", () => { this._points.reverse(); this._afterPointsChange(); });
     $("clear").addEventListener("click", () => {
-      this._points = [this._homePoint(), null];
+      this._points = [this._mePoint(), null];
       this._excluded = [];
       this._blocked = [];
       this._result = null;
@@ -2600,7 +2600,7 @@ class NavigatorPanel extends HTMLElement {
       $("verwarn").innerHTML = `<div class="verwarn">Navigator non risponde: ${esc(err.message || err)}. Riavvia Home Assistant dopo l'installazione.</div>`;
       this._info = { favorites: [], recent: [], entities: [], home: { lat: home[0], lon: home[1], name: "Casa" } };
     }
-    if (!this._points[0]) this._points[0] = this._homePoint();
+    if (!this._points[0]) this._points[0] = this._mePoint();
     this._renderPoints();
     this._renderFavs();
     this._drawMarkers();
@@ -2618,6 +2618,13 @@ class NavigatorPanel extends HTMLElement {
     this._layer = key;
     this.$("map")?.classList.toggle("desert", key === "deserto");
     if (this._3d) this._set3dBase();
+  }
+
+  // partenza predefinita quando non c'è niente: la propria posizione. Le coordinate si aggiornano al momento del calcolo
+  // del percorso (vedi _compute); finché la posizione non è nota valgono quelle di casa
+  _mePoint() {
+    const at = this._me || this._homePoint();
+    return { name: "◎ La mia posizione", address: "", me: true, lat: at.lat, lon: at.lon };
   }
 
   _homePoint() {
@@ -3032,7 +3039,7 @@ class NavigatorPanel extends HTMLElement {
     const pt = { name: p.name, address: p.address || "", lat: p.lat, lon: p.lon };
     if (action === "dest") {
       this._points[this._points.length - 1] = pt;
-      if (!this._points[0]) this._points[0] = this._homePoint();
+      if (!this._points[0]) this._points[0] = this._mePoint();
     } else if (action === "start") {
       this._points[0] = pt;
     } else if (action === "stop") {
@@ -8676,7 +8683,17 @@ class NavigatorPanel extends HTMLElement {
   // ----------------------------------------------------------------- calcolo del percorso
 
   async _compute(fit = true, reroute = false) {
+    if (!this._points[0] && this._points[this._points.length - 1]) { // partenza vuota: la propria posizione
+      this._points[0] = this._mePoint();
+      this._renderPoints();
+    }
     if (!this._points.every((p) => p)) { this._msg("Inserisci partenza e destinazione"); return; }
+    // "La mia posizione" come partenza: si prende la posizione di adesso
+    if (!reroute && this._points[0]?.me) {
+      const pos = this._me || await this._locate(false);
+      if (pos) this._points[0] = { ...this._points[0], lat: pos.lat, lon: pos.lon };
+      else this._msg("Posizione non disponibile: la partenza resta l'ultima nota");
+    }
     const my = ++this._reqId;
     const btn = this.$("go");
     btn.disabled = true;
