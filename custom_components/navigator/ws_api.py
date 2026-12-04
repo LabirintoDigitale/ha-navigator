@@ -47,7 +47,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists,
-                    ws_music_folder, ws_log, ws_log_files, ws_settings):
+                    ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -568,6 +568,20 @@ async def ws_layout(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         if "data" in msg:
             return {"data": trips.set_layout(msg["profile"], msg["data"])}
         return {"data": trips.layouts.get(msg["profile"][:40], {})}
+
+    await _run(connection, msg["id"], go())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/junction",
+    vol.Required("lat"): vol.All(vol.Coerce(float), vol.Range(min=-90, max=90)),
+    vol.Required("lon"): vol.All(vol.Coerce(float), vol.Range(min=-180, max=180)),
+})
+@websocket_api.async_response
+async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Primi metri delle strade alternative all'incrocio/rotatoria di una svolta (linee grigie in guida)."""
+    async def go():
+        return await _data(hass).pois.junction(msg["lat"], msg["lon"])
 
     await _run(connection, msg["id"], go())
 

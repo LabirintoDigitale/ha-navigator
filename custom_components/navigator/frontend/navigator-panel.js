@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.18.2";
+const PANEL_VERSION = "1.19.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2184,6 +2184,7 @@ class NavigatorPanel extends HTMLElement {
     this._settings = { ...DEFAULT_SETTINGS };
     try { Object.assign(this._settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) { /* storage non disponibile */ }
     if (this._settings.autoZoom3d == null) this._settings.autoZoom3d = this._settings.autoZoom !== false; // prima c'era un solo interruttore
+    if (this._settings.junction == null) this._settings.junction = true; // strade alternative in grigio alle svolte
   }
 
   set hass(hass) {
@@ -2428,6 +2429,9 @@ class NavigatorPanel extends HTMLElement {
     this._navClock(null); // ora attuale nella croce anche senza guida
     this._carSide(false); // auto: tasto ☰ per il pannello di sinistra
     setTimeout(() => this._idleWatchSync(), 3000); // "Dove vai?": GPS anche senza guida (sul telefono)
+    // strade alternative all'incrocio della prossima svolta: grigie, SOTTO il percorso blu
+    this._map.createPane("junc").style.zIndex = 395;
+    this._juncLayer = L.layerGroup().addTo(this._map);
     this._routeLayer = L.layerGroup().addTo(this._map);
     this._markerLayer = L.layerGroup().addTo(this._map);
     this._poiLayer = L.layerGroup().addTo(this._map);
@@ -3722,6 +3726,7 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav) return;
     this._dl("guida: fine");
+    this._junctionSync(null); // via le strade grigie dell'incrocio
     this._tunnelExit();
     clearInterval(this._tunWatchT); this._tunWatchT = null;
     clearTimeout(this._rotUserT); this._rotUser = 0;
@@ -5626,6 +5631,7 @@ class NavigatorPanel extends HTMLElement {
     const feats = [];
     let i = 0;
     const lines = [];
+    this._juncLayer?.eachLayer((l) => lines.push(l)); // prima: in 3D restano sotto il percorso
     this._routeLayer.eachLayer((l) => lines.push(l));
     this._tripLayer?.eachLayer((l) => lines.push(l));
     this._liveLayer?.eachLayer((l) => lines.push(l));
@@ -8436,6 +8442,7 @@ class NavigatorPanel extends HTMLElement {
         })()}
         ${sw("autoZoom", "Zoom automatico in base alla velocità (mappa 2D)", "In guida: più vicino in città, più largo in autostrada. Dopo + o − resta il tuo zoom per 20 secondi")}
         ${sw("autoZoom3d", "Zoom automatico in base alla velocità (vista 3D)", "In guida la distanza dalla macchina cambia con la velocità, partendo da quella che hai scelto. Spento: la distanza resta sempre quella scelta")}
+        ${sw("junction", "Strade alternative alle svolte", "Negli ultimi 300 m prima di una svolta, in grigio i primi metri delle altre strade dell'incrocio (uscite della rotatoria, rami del bivio), sotto il percorso blu")}
         <label class="line"><span>Modalità notte</span><select data-s="nightMode">${NIGHT_MODES.map(([v, n]) => `<option value="${v}" ${(s.nightMode || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("autoDest", "Proponi la destinazione quando parti senza percorso", "Dopo 400 m senza un percorso impostato: i preferiti e le mete dei viaggi in archivio verso cui stai andando")}
         ${sw("wxAlert", "Avvisi meteo in guida", "Pioggia, neve, gelo, vento o nebbia a meno di 10 km davanti (meteo lungo il percorso, Open-Meteo)")}
@@ -8677,6 +8684,34 @@ class NavigatorPanel extends HTMLElement {
     return k;
   }
 
+  // In guida, avvicinandosi a una svolta (ultimi 300 m): in grigio i primi 20 m delle altre strade dell'incrocio (tutte
+  // le uscite della rotatoria, i rami del bivio), sotto il percorso blu, in 2D e in 3D. Passata la svolta spariscono.
+  // Le strade arrivano da OpenStreetMap (una richiesta per svolta, poi in memoria).
+  _junctionSync(j) {
+    const lay = this._juncLayer;
+    if (!lay) return;
+    const key = j ? `${j.key}` : null;
+    if (key === this._juncKey) return;
+    this._juncKey = key;
+    lay.clearLayers();
+    this._schedule3d?.();
+    if (!j || this._settings.junction === false) return;
+    const draw = (lines) => {
+      if (this._juncKey !== key) return;
+      lay.clearLayers();
+      for (const l of lines || []) {
+        if (l.length > 1) L.polyline(l, { pane: "junc", color: "#9e9e9e", weight: 7, opacity: 0.95, interactive: false, lineCap: "round" }).addTo(lay);
+      }
+      this._schedule3d?.();
+    };
+    const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;
+    const cache = (this._juncCache ||= new Map());
+    if (cache.has(ck)) { draw(cache.get(ck)); return; }
+    this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1] })
+      .then((r) => { cache.set(ck, r.lines || []); if (cache.size > 100) cache.delete(cache.keys().next().value); draw(r.lines); })
+      .catch(() => { /* integrazione vecchia o Overpass non raggiungibile: niente linee grigie */ });
+  }
+
   _renderNav() {
     const nav = this._nav;
     if (!nav) return;
@@ -8691,6 +8726,7 @@ class NavigatorPanel extends HTMLElement {
     const ms = rt.maneuvers;
     const k = this._curManeuver(rt);
     const along = nav.snap?.along ?? 0;
+    let junc = null; // svolta vicina di cui mostrare le strade alternative
     if (!nav.fix) {
       top.className = "navtop wait";
       top.innerHTML = `<span class="ic"><span class="loading"></span></span><div class="t">In attesa della posizione…</div>`;
@@ -8703,12 +8739,15 @@ class NavigatorPanel extends HTMLElement {
     } else {
       const next = ms[k + 1] || ms[k];
       const toNext = Math.max(0, rt._cum[next.begin] - along);
+      // svolte vere (destra/sinistra, uscite, bivi, rampe, rotatorie), negli ultimi 300 m prima della manovra
+      if (toNext <= 300 && next.type >= 9 && next.type <= 27 && next.type !== 25) junc = { key: next.begin, ll: rt.shape[next.begin] };
       top.className = "navtop";
       // corsie da tenere (dove sono mappate), entro 2 km dalla manovra
       const lanes = next.lanes && toNext < 2000
         ? `<div class="lanes" title="Corsie: quelle chiare sono quelle da tenere">${next.lanes.map((l) => `<span class="ln ${l.v ? "on" : ""}">${laneSvg(l.d)}</span>`).join("")}</div>` : "";
       top.innerHTML = `<span class="ic">${maneuverIcon(next)}</span><div class="nmain"><span class="d">${toNext < 15 ? "Ora" : fmtDist(toNext)}</span><span class="t">${esc(next.text)}</span>${lanes}</div>`;
     }
+    this._junctionSync(junc);
     // a destra della barra: il cartello del limite di velocità e il tasto per zittire SOLO la voce delle indicazioni
     let right = "";
     if (nav.limit) right += `<span class="lim" title="Limite di velocità">${nav.limit}</span>`;

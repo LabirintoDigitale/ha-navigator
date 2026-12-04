@@ -54,6 +54,90 @@ CAMERAS_MAX_AGE = 7 * 24 * 3600
 RETRY_AFTER = 900  # dopo un errore si riprova fra 15 minuti
 
 
+JUNC_ROADS = ("motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|"
+              "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link")
+JUNC_STUB_M = 20.0  # metri di ogni strada alternativa disegnati in grigio
+
+
+def _m(a: tuple, b: tuple) -> float:
+    import math
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742000 * math.asin(min(1, math.sqrt(h)))
+
+
+def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M) -> list[list[float]]:
+    """Tratto di strada lungo length metri che parte dal punto j e va nella direzione step (+1 o -1)."""
+    out = [[geo[j][0], geo[j][1]]]
+    left = length
+    k = j
+    while 0 <= k + step < len(geo) and left > 0:
+        a, b = geo[k], geo[k + step]
+        dd = _m(a, b)
+        if dd >= left:
+            t = left / dd if dd else 0
+            out.append([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+            break
+        out.append([b[0], b[1]])
+        left -= dd
+        k += step
+    return out if len(out) > 1 else []
+
+
+def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[float]]]:
+    """Linee grigie dell'incrocio. Rotatoria (vicina alla svolta): l'anello intero e i primi metri di ogni strada che
+    ci entra o ne esce. Incrocio: il nodo comune a più strade più vicino alla svolta e i primi metri di ogni ramo."""
+    p = (lat, lon)
+    ways = []
+    for e in els:
+        if e.get("type") != "way" or not e.get("geometry") or not e.get("nodes"):
+            continue
+        geo = [(g["lat"], g["lon"]) for g in e["geometry"] if g]
+        if len(geo) != len(e["nodes"]) or len(geo) < 2:
+            continue
+        ring = (e.get("tags") or {}).get("junction") in ("roundabout", "circular")
+        ways.append((e["nodes"], geo, ring))
+    lines: list[list[list[float]]] = []
+    rings = [w for w in ways if w[2] and min(_m(p, g) for g in w[1]) < 40]
+    if rings:
+        rnodes = {n for w in rings for n in w[0]}
+        for nodes, geo, _r in rings:
+            lines.append([[a, b] for a, b in geo])
+        for nodes, geo, ring in ways:
+            if ring:
+                continue
+            for j, n in enumerate(nodes):
+                if n not in rnodes:
+                    continue
+                for step in (1, -1):
+                    if 0 <= j + step < len(nodes) and nodes[j + step] not in rnodes:
+                        st = _stub(geo, j, step)
+                        if st:
+                            lines.append(st)
+        return lines
+    # incrocio normale: il nodo in comune fra più strade più vicino alla svolta (entro 35 m)
+    count: dict = {}
+    where: dict = {}
+    for nodes, geo, _r in ways:
+        for j, n in enumerate(nodes):
+            count[n] = count.get(n, 0) + (1 if 0 < j < len(nodes) - 1 else 0.5) * 2  # nodo interno = 2 rami, estremo = 1
+            where[n] = geo[j]
+    cand = [(n, _m(p, where[n])) for n, c in count.items() if c >= 3]
+    cand = [x for x in cand if x[1] < 35]
+    if not cand:
+        return lines
+    node = min(cand, key=lambda x: x[1])[0]
+    for nodes, geo, _r in ways:
+        for j, n in enumerate(nodes):
+            if n != node:
+                continue
+            for step in (1, -1):
+                st = _stub(geo, j, step)
+                if st:
+                    lines.append(st)
+    return lines
+
+
 class PoiError(Exception):
     """Errore comprensibile da mostrare all'utente."""
 
@@ -140,6 +224,7 @@ class Pois:
         self._prices: dict[str, list] | None = None
         self._prices_time = 0.0
         self._locks = {k: asyncio.Lock() for k in ("fuel", "prices", "cams", "overpass")}
+        self._junc: dict = {}  # incroci delle svolte già chiesti (linee grigie delle strade alternative)
         self._cache: dict[str, tuple[float, list]] = {}
         self._poi_tiles: OrderedDict[tuple[int, int], tuple[float, list]] = OrderedDict()
 
@@ -520,6 +605,25 @@ class Pois:
         return {"x": x, "y": y, "items": items}
 
     # ------------------------------------------------------------------ parcheggi
+
+    async def junction(self, lat: float, lon: float) -> dict:
+        """Strade che partono dall'incrocio (o dalla rotatoria) di una svolta, per disegnarne in grigio i primi metri
+        accanto al percorso: rotatoria intera e uscite, oppure i rami dell'incrocio. Da OpenStreetMap (Overpass),
+        con una cache: la stessa svolta non si richiede due volte."""
+        key = (round(lat, 5), round(lon, 5))
+        hit = self._junc.get(key)
+        if hit is not None:
+            return hit
+        q = (f'[out:json][timeout:10];way(around:70,{lat},{lon})[highway~"^({JUNC_ROADS})$"];out body geom;')
+        try:
+            els = await self._overpass_race(q, 10)
+        except PoiError:
+            return {"lines": []}  # niente rete o server carichi: semplicemente non si disegnano
+        res = {"lines": _junction_lines(els, lat, lon)}
+        self._junc[key] = res
+        while len(self._junc) > 300:
+            self._junc.pop(next(iter(self._junc)))
+        return res
 
     async def parking(self, lat: float, lon: float, radius: float) -> dict:
         key = f"p|{lat:.3f}|{lon:.3f}|{int(radius)}"
