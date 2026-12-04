@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.5";
+const PANEL_VERSION = "1.19.6";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -8707,26 +8707,42 @@ class NavigatorPanel extends HTMLElement {
             : `Strade alternative: nessun incrocio qui (${r.ways ?? "?"} strade vicine)`);
       }
     };
-    const draw = (lines) => {
+    const draw = (lines, ringN = 0) => {
       if (this._juncKey !== key) return;
       lay.clearLayers();
       // disegnate come una strada: bordi bianchi ai lati, asfalto grigio scuro e riga di mezzeria bianca (tratteggiata in 2D;
       // in 3D continua, così resta sotto il percorso blu)
       const ok = (lines || []).filter((l) => l.length > 1);
-      for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 13, opacity: 0.95, interactive: false, lineCap: "butt" }).addTo(lay);
+      // i bordi bianchi delle strade che partono finiscono qualche metro prima: in fondo la strada resta "aperta" (non
+      // chiusa da una curva bianca), così si capisce che continua
+      const open = (l) => {
+        const out = l.slice();
+        let left = 6;
+        while (out.length > 2 && left > 0) {
+          const d = distM(out[out.length - 2], out[out.length - 1]);
+          if (d > left) { const a = out[out.length - 2], b = out[out.length - 1], t = (d - left) / d; out[out.length - 1] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; break; }
+          out.pop(); left -= d;
+        }
+        if (out.length === 2 && left > 0) {
+          const [a, b] = out, d = distM(a, b);
+          if (d > left + 2) { const t = (d - left) / d; out[1] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+        }
+        return out;
+      };
+      ok.forEach((l, i) => L.polyline(i < (ringN || 0) ? l : open(l), { pane: "junc", color: "#ffffff", weight: 13, opacity: 0.95, interactive: false, lineCap: "butt" }).addTo(lay));
       for (const l of ok) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 9, opacity: 1, interactive: false, lineCap: "butt" }).addTo(lay);
       for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 1.5, opacity: 0.95, dashArray: "6 6", juncMid: true, interactive: false }).addTo(lay);
       this._schedule3d?.();
     };
     const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;
     const cache = (this._juncCache ||= new Map());
-    if (cache.has(ck)) { draw(cache.get(ck)); say({ lines: cache.get(ck) }); return; }
+    if (cache.has(ck)) { const c = cache.get(ck); draw(c.lines, c.ring); say(c); return; }
     this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1] })
       .then((r) => {
         this._dl(`incrocio ${ck}: ${r.error ? `Overpass non risponde` : `${r.ways ?? "?"} strade, ${(r.lines || []).length} linee grigie`}`);
-        if (!r.error) { cache.set(ck, r.lines || []); if (cache.size > 100) cache.delete(cache.keys().next().value); }
+        if (!r.error) { cache.set(ck, { lines: r.lines || [], ring: r.ring || 0, ways: r.ways }); if (cache.size > 100) cache.delete(cache.keys().next().value); }
         else setTimeout(() => { if (this._juncKey === key) { this._juncKey = null; } }, 15000); // si riprova fra 15 s
-        draw(r.lines);
+        draw(r.lines, r.ring);
         say(r);
       })
       .catch((err) => { if (j.verbose) this._msg(`Strade alternative non disponibili: ${err.message || err}`); });

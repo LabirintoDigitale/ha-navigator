@@ -84,7 +84,7 @@ def _stub(geo: list[tuple], j: int, step: int, length: float = JUNC_STUB_M) -> l
     return out if len(out) > 1 else []
 
 
-def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[float]]]:
+def _junction_lines(els: list[dict], lat: float, lon: float) -> tuple[list[list[list[float]]], int]:
     """Linee grigie dell'incrocio. Rotatoria (vicina alla svolta): l'anello intero e i primi metri di ogni strada che
     ci entra o ne esce. Incrocio: il nodo comune a più strade più vicino alla svolta e i primi metri di ogni ramo."""
     p = (lat, lon)
@@ -113,6 +113,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[f
                     grown = True
         for nodes, geo, _r in rings:
             lines.append([[a, b] for a, b in geo])
+        nring = len(lines)
         for nodes, geo, ring in ways:
             if ring:
                 continue
@@ -124,7 +125,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[f
                         st = _stub(geo, j, step)
                         if st:
                             lines.append(st)
-        return lines
+        return lines, nring
     # incrocio normale: il nodo in comune fra più strade più vicino alla svolta (entro 35 m)
     count: dict = {}
     where: dict = {}
@@ -135,7 +136,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[f
     cand = [(n, _m(p, where[n])) for n, c in count.items() if c >= 3]
     cand = [x for x in cand if x[1] < 35]
     if not cand:
-        return lines
+        return lines, 0
     node = min(cand, key=lambda x: x[1])[0]
     for nodes, geo, _r in ways:
         for j, n in enumerate(nodes):
@@ -145,7 +146,7 @@ def _junction_lines(els: list[dict], lat: float, lon: float) -> list[list[list[f
                 st = _stub(geo, j, step)
                 if st:
                     lines.append(st)
-    return lines
+    return lines, 0
 
 
 class PoiError(Exception):
@@ -629,7 +630,9 @@ class Pois:
             els = await self._overpass_race(q, 10)
         except PoiError as err:
             return {"lines": [], "error": str(err)}  # niente rete o server carichi: semplicemente non si disegnano
-        res = {"lines": _junction_lines(els, lat, lon)}
+        # prima le linee dell'anello della rotatoria (chiuse), poi i tratti delle strade che partono (aperti in fondo)
+        lines, nring = _junction_lines(els, lat, lon)
+        res = {"lines": lines, "ring": nring}
         res["ways"] = sum(1 for e in els if e.get("type") == "way")
         self._junc[key] = res
         while len(self._junc) > 300:
