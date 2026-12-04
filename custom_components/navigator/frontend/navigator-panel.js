@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.18.0";
+const PANEL_VERSION = "1.18.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2244,6 +2244,7 @@ class NavigatorPanel extends HTMLElement {
   disconnectedCallback() {
     this._hideHaToasts(false);
     clearInterval(this._phoneTick);
+    clearInterval(this._syncT);
     clearInterval(this._guidaT);
     try { this._playerUnsub?.(); } catch (e) { /* già chiuso */ }
     this._playerUnsub = null; this._playerOn = false;
@@ -8081,15 +8082,48 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // Impostazioni salvate anche in Home Assistant (per utente): un aggiornamento dell'app, una cache svuotata o un
-  // telefono nuovo non le fanno perdere. Restano solo su questo dispositivo quelle legate a lui (voce, Bluetooth).
+  // telefono nuovo non le fanno perdere. Oltre a quelle di ⚙ anche: posizioni e grandezze dei riquadri sulla mappa,
+  // add-on chiusi e blocco degli add-on, formato scelto di ogni add-on, casuale/ultima playlist della musica, veicolo,
+  // mezzo, strade da evitare e tipo di mappa. Restano solo sul dispositivo quelle legate a lui (voce, Bluetooth, fonte
+  // della posizione, ultimo punto della mappa).
   static get DEVICE_KEYS() { return ["voiceSel", "callRouteBy", "_t"]; }
+
+  static get SYNC_LS() { return /^navigator-panel-state-(layout|navtop-.*|dock|closed|shuf-.*|alast-.*|addon-.*|veh|carveh)$/; }
+
+  _settingsSnap() {
+    const data = {};
+    for (const [k, v] of Object.entries(this._settings)) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
+    const ls = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && NavigatorPanel.SYNC_LS.test(k)) ls[k] = localStorage.getItem(k);
+      }
+    } catch (e) { /* storage non disponibile */ }
+    let st = {};
+    try { const s0 = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); st = { mode: s0.mode, avoid: s0.avoid, layer: s0.layer }; } catch (e) { st = {}; }
+    return { ...data, __ls: ls, __st: st };
+  }
 
   async _settingsPush() {
     if (!this._hass?.connection) return;
-    const data = {};
-    for (const [k, v] of Object.entries(this._settings)) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
+    const data = this._settingsSnap();
+    this._syncHash = JSON.stringify(data);
     try { await this._hass.callWS({ type: "navigator/settings", data, t: this._settings._t || Date.now() }); }
     catch (e) { /* integrazione vecchia o non raggiungibile: resta la copia locale */ }
+  }
+
+  // ogni 30 s: se è cambiato qualcosa fuori da ⚙ (riquadri spostati, add-on, veicolo…) si salva anche in Home Assistant
+  _settingsWatch() {
+    clearInterval(this._syncT);
+    this._syncHash = JSON.stringify(this._settingsSnap());
+    this._syncT = setInterval(() => {
+      const h = JSON.stringify(this._settingsSnap());
+      if (h === this._syncHash) return;
+      this._settings._t = Date.now();
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* niente */ }
+      this._settingsPush();
+    }, 30000);
   }
 
   async _settingsPull() {
@@ -8097,20 +8131,31 @@ class NavigatorPanel extends HTMLElement {
     try { r = await this._hass.callWS({ type: "navigator/settings" }); } catch (e) { return; }
     const localT = this._settings._t || 0;
     if (r?.data && (r.t || 0) > localT) {
+      const before = JSON.stringify(this._settingsSnap());
+      const { __ls: ls, __st: st, ...data } = r.data;
       const keep = {};
       for (const k of NavigatorPanel.DEVICE_KEYS) if (k in this._settings) keep[k] = this._settings[k];
-      const before = JSON.stringify(this._settings);
-      Object.assign(this._settings, r.data, keep, { _t: r.t });
-      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* niente */ }
+      Object.assign(this._settings, data, keep, { _t: r.t });
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings));
+        for (const [k, v] of Object.entries(ls || {})) if (NavigatorPanel.SYNC_LS.test(k) && typeof v === "string") localStorage.setItem(k, v);
+        if (st && typeof st === "object") {
+          const s0 = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+          for (const k of ["mode", "avoid", "layer"]) if (st[k] != null) s0[k] = st[k];
+          localStorage.setItem(STORE_KEY, JSON.stringify(s0));
+        }
+      } catch (e) { /* storage non disponibile */ }
       this._dl?.("impostazioni riprese da Home Assistant");
-      // copia locale persa (aggiornamento, cache svuotata): si ricarica una volta, così tutto riparte con le proprie impostazioni
+      // diverse da quelle di qui: si ricarica una volta, così tutto (riquadri, mappa, add-on) riparte con queste
       let done = null;
       try { done = sessionStorage.getItem("navigator-settings-reload"); } catch (e) { /* niente */ }
-      if (!localT && before !== JSON.stringify(this._settings) && !done) {
+      if (before !== JSON.stringify(this._settingsSnap()) && !done) {
         try { sessionStorage.setItem("navigator-settings-reload", "1"); } catch (e) { /* niente */ }
         location.reload();
+        return;
       }
     } else if (localT > (r?.t || 0) || !r?.t) this._settingsPush(); // la copia di qui è più recente (o in Home Assistant non c'è)
+    this._settingsWatch();
   }
 
   // zittisce o riattiva SOLO la voce delle indicazioni di marcia; gli avvisi di velocità, autovelox e meteo restano

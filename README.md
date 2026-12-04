@@ -316,9 +316,11 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 
 ## Note
 
-- **Impostazioni salvate in Home Assistant**: le scelte fatte in ⚙ restano anche nel tuo utente di Home Assistant, così un
-  aggiornamento dell'app, una cache svuotata o un telefono nuovo non le fanno perdere (vale la modifica più recente). Restano
-  solo sul dispositivo la voce scelta e il Bluetooth per le chiamate.
+- **Impostazioni salvate in Home Assistant**: le scelte fatte in ⚙ (visualizzazione, audio, avvisi, 3D…), le posizioni e
+  grandezze dei riquadri sulla mappa, gli add-on chiusi e il formato scelto di ogni add-on, la musica (casuale, ultima
+  playlist), il veicolo, il mezzo, le strade da evitare e il tipo di mappa restano anche nel tuo utente di Home Assistant:
+  un aggiornamento dell'app, una cache svuotata o un telefono nuovo non le fanno perdere (vale la modifica più recente).
+  Restano solo sul dispositivo la voce scelta, il Bluetooth per le chiamate e la fonte della posizione.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro
   compare un grande tasto **↩ Naviga inverso**: rifà il percorso al contrario, da dove sei al punto di partenza (tappe
   comprese, in ordine inverso), e avvia subito la guida. **✕ Annulla** non lo propone più per quel percorso; se non tocchi
