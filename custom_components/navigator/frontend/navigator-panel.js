@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.17.2";
+const PANEL_VERSION = "1.17.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10409,8 +10409,12 @@ class NavigatorPanel extends HTMLElement {
       this._alog(`${a.id}: ${b.dataset.ph}${b.dataset.num ? ` ${b.dataset.num}` : ""} → ${ok ? "ok" : "non riuscito"}`);
       if (!ok) {
         b.classList.add("ko"); setTimeout(() => b.classList.remove("ko"), 1200);
-        if (b.dataset.ph !== "call") this._msg("Serve il permesso «Telefono» per NaviHA (menu ⋮ → Permessi per le chiamate)");
+        // il messaggio dei permessi solo se mancano davvero (prima compariva anche a chiamata già finita)
+        const st = this._phoneGet() || {};
+        if (b.dataset.ph !== "call" && (!st.perm || !st.answer) && !st.svc) this._msg("Serve il permesso «Telefono» per NaviHA (menu ⋮ → Permessi per le chiamate)");
+        else if (b.dataset.ph === "end" && st.state === "idle") this._msg("Nessuna chiamata in corso");
       }
+      setTimeout(() => el._phone?.(), 300); // stato aggiornato subito (es. cornetta rossa rimasta dopo la chiamata)
     });
     el._phone();
   }
