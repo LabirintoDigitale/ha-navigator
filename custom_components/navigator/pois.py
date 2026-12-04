@@ -617,9 +617,10 @@ class Pois:
         q = (f'[out:json][timeout:10];way(around:70,{lat},{lon})[highway~"^({JUNC_ROADS})$"];out body geom;')
         try:
             els = await self._overpass_race(q, 10)
-        except PoiError:
-            return {"lines": []}  # niente rete o server carichi: semplicemente non si disegnano
+        except PoiError as err:
+            return {"lines": [], "error": str(err)}  # niente rete o server carichi: semplicemente non si disegnano
         res = {"lines": _junction_lines(els, lat, lon)}
+        res["ways"] = sum(1 for e in els if e.get("type") == "way")
         self._junc[key] = res
         while len(self._junc) > 300:
             self._junc.pop(next(iter(self._junc)))

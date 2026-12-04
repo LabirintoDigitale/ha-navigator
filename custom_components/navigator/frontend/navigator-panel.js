@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.0";
+const PANEL_VERSION = "1.19.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -8708,7 +8708,12 @@ class NavigatorPanel extends HTMLElement {
     const cache = (this._juncCache ||= new Map());
     if (cache.has(ck)) { draw(cache.get(ck)); return; }
     this._hass.callWS({ type: "navigator/junction", lat: +j.ll[0], lon: +j.ll[1] })
-      .then((r) => { cache.set(ck, r.lines || []); if (cache.size > 100) cache.delete(cache.keys().next().value); draw(r.lines); })
+      .then((r) => {
+        this._dl(`incrocio ${ck}: ${r.error ? `Overpass non risponde` : `${r.ways ?? "?"} strade, ${(r.lines || []).length} linee grigie`}`);
+        if (!r.error) { cache.set(ck, r.lines || []); if (cache.size > 100) cache.delete(cache.keys().next().value); }
+        else setTimeout(() => { if (this._juncKey === key) { this._juncKey = null; } }, 15000); // si riprova fra 15 s
+        draw(r.lines);
+      })
       .catch(() => { /* integrazione vecchia o Overpass non raggiungibile: niente linee grigie */ });
   }
 

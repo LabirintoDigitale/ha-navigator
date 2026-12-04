@@ -581,7 +581,13 @@ async def ws_layout(hass: HomeAssistant, connection: websocket_api.ActiveConnect
 async def ws_junction(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     """Primi metri delle strade alternative all'incrocio/rotatoria di una svolta (linee grigie in guida)."""
     async def go():
-        return await _data(hass).pois.junction(msg["lat"], msg["lon"])
+        from . import debuglog
+
+        r = await _data(hass).pois.junction(msg["lat"], msg["lon"])
+        debuglog.log(hass, "incroci", f"{msg['lat']:.5f},{msg['lon']:.5f}: "
+                     + (f"Overpass non risponde ({r['error']})" if r.get("error")
+                        else f"{r.get('ways', '?')} strade vicine, {len(r.get('lines') or [])} linee grigie"))
+        return r
 
     await _run(connection, msg["id"], go())
 
