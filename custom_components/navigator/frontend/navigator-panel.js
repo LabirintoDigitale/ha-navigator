@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.2";
+const PANEL_VERSION = "1.19.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1460,7 +1460,7 @@ const STYLE = `
   .navtop .camrow .cd { font-size: 20px; min-width: 64px; text-align: right; }
   .navtop .camrow .cbar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(211,47,47,.2); }
   .navtop .camrow .cbar i { display: block; height: 100%; background: #d32f2f; transition: width .5s linear; }
-  .navtop.preview { background: #1f4e79; gap: 8px; padding: 8px 8px 8px 10px; }
+  .navtop.preview { background: #1f4e79; gap: 8px; padding: 8px 8px 8px 10px; z-index: 1003; } /* sopra le finestre degli add-on: i tasti ‹ › ✕ restano toccabili */
   .navtop .pv { background: rgba(255,255,255,.15); color: #fff; border: none; border-radius: 8px; min-width: 34px; height: 40px; font-size: 22px;
     padding: 0 6px; flex: none; cursor: pointer; }
   .navtop .pv:disabled { opacity: .3; cursor: default; }
@@ -8710,9 +8710,9 @@ class NavigatorPanel extends HTMLElement {
     const draw = (lines) => {
       if (this._juncKey !== key) return;
       lay.clearLayers();
-      for (const l of lines || []) {
-        if (l.length > 1) L.polyline(l, { pane: "junc", color: "#9e9e9e", weight: 7, opacity: 0.95, interactive: false, lineCap: "round" }).addTo(lay);
-      }
+      // bordo bianco e grigio scuro, come il percorso: si vedono anche sulla foto aerea e sulla mappa scura
+      for (const l of lines || []) if (l.length > 1) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 11, opacity: 0.9, interactive: false, lineCap: "round" }).addTo(lay);
+      for (const l of lines || []) if (l.length > 1) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 7, opacity: 1, interactive: false, lineCap: "round" }).addTo(lay);
       this._schedule3d?.();
     };
     const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;
