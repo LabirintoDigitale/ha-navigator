@@ -9,7 +9,7 @@
 
 
 DOMAIN = "navigator"
-VERSION = "1.17.3"
+VERSION = "1.18.0"
 # firma di origine del sorgente (marcatore anti-copia)
 BUILD_SIG = "ld-c6069ccbac69"
 

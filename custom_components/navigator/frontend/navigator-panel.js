@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.17.3";
+const PANEL_VERSION = "1.18.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2578,6 +2578,7 @@ class NavigatorPanel extends HTMLElement {
     try {
       this._info = await this._hass.callWS({ type: "navigator/info" });
       this._dlogSetup(!!this._info.debug_log);
+      this._settingsPull();
       if (this._info.version !== PANEL_VERSION) {
         // il pannello caricato è più vecchio del backend: la pagina (o la WebView dell'app) ha in cache il file vecchio.
         // Si ricarica una volta sola per ogni versione del backend, così riprende il pannello aggiornato senza intervento.
@@ -8073,7 +8074,43 @@ class NavigatorPanel extends HTMLElement {
         this._settings.carYOff = merged;
       }
     } catch (e) { /* niente */ }
+    this._settings._t = Date.now(); // ora dell'ultima modifica: fra questa copia e quella in Home Assistant vince la più recente
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* storage non disponibile */ }
+    clearTimeout(this._setSyncT);
+    this._setSyncT = setTimeout(() => this._settingsPush(), 3000);
+  }
+
+  // Impostazioni salvate anche in Home Assistant (per utente): un aggiornamento dell'app, una cache svuotata o un
+  // telefono nuovo non le fanno perdere. Restano solo su questo dispositivo quelle legate a lui (voce, Bluetooth).
+  static get DEVICE_KEYS() { return ["voiceSel", "callRouteBy", "_t"]; }
+
+  async _settingsPush() {
+    if (!this._hass?.connection) return;
+    const data = {};
+    for (const [k, v] of Object.entries(this._settings)) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
+    try { await this._hass.callWS({ type: "navigator/settings", data, t: this._settings._t || Date.now() }); }
+    catch (e) { /* integrazione vecchia o non raggiungibile: resta la copia locale */ }
+  }
+
+  async _settingsPull() {
+    let r = null;
+    try { r = await this._hass.callWS({ type: "navigator/settings" }); } catch (e) { return; }
+    const localT = this._settings._t || 0;
+    if (r?.data && (r.t || 0) > localT) {
+      const keep = {};
+      for (const k of NavigatorPanel.DEVICE_KEYS) if (k in this._settings) keep[k] = this._settings[k];
+      const before = JSON.stringify(this._settings);
+      Object.assign(this._settings, r.data, keep, { _t: r.t });
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* niente */ }
+      this._dl?.("impostazioni riprese da Home Assistant");
+      // copia locale persa (aggiornamento, cache svuotata): si ricarica una volta, così tutto riparte con le proprie impostazioni
+      let done = null;
+      try { done = sessionStorage.getItem("navigator-settings-reload"); } catch (e) { /* niente */ }
+      if (!localT && before !== JSON.stringify(this._settings) && !done) {
+        try { sessionStorage.setItem("navigator-settings-reload", "1"); } catch (e) { /* niente */ }
+        location.reload();
+      }
+    } else if (localT > (r?.t || 0) || !r?.t) this._settingsPush(); // la copia di qui è più recente (o in Home Assistant non c'è)
   }
 
   // zittisce o riattiva SOLO la voce delle indicazioni di marcia; gli avvisi di velocità, autovelox e meteo restano

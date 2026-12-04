@@ -697,12 +697,13 @@ class Trips:
         self.garage = garage
         self.selected = stored.get("selected", {})
         self.layouts = stored.get("layouts", {})  # posizioni dei riquadri della guida (es. "auto": schermo di Android Auto)
+        self.settings = stored.get("settings", {})  # impostazioni del pannello per utente (copia in Home Assistant)
         self.addons = ((await self._addon_store.async_load()) or {}).get("addons", [])
         # versioni fino alla 1.9.84: viaggi nel file JSON. Si copiano nel database e poi si tolgono dal file
         users = stored.get("users")
         if users:
             await self._run(self._db.import_many, users)
-            await self._store.async_save({"garage": self.garage, "selected": self.selected, "layouts": self.layouts})
+            await self._store.async_save(self._data())
         await self._run(self._db.purge_short)
 
     async def async_close(self) -> None:
@@ -710,8 +711,22 @@ class Trips:
             db, self._db = self._db, None
             await self._run(db.close)
 
+    def _data(self) -> dict:
+        return {"garage": self.garage, "selected": self.selected, "layouts": self.layouts, "settings": self.settings}
+
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"garage": self.garage, "selected": self.selected, "layouts": self.layouts}, 5)
+        self._store.async_delay_save(self._data, 5)
+
+    def set_settings(self, user_id: str, data: dict, t: float) -> dict:
+        """Impostazioni del pannello di un utente, salvate anche qui: un aggiornamento dell'app o una cache svuotata
+        non le fanno perdere. Vince la copia più recente (t, ora del salvataggio nel pannello)."""
+        cur = self.settings.get(user_id) or {}
+        if t >= (cur.get("t") or 0):
+            raw = json.dumps(data)
+            if len(raw) <= 200_000:  # tetto: le impostazioni sono piccole
+                self.settings[user_id] = {"t": t, "data": data}
+                self._save()
+        return self.settings.get(user_id) or {}
 
     async def addon_change(self, add: dict | None = None, remove: str | None = None, enable: str | None = None,
                            on: bool = True, where_id: str | None = None, where: str | None = None,

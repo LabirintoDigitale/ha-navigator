@@ -47,7 +47,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists,
-                    ws_music_folder, ws_log, ws_log_files):
+                    ws_music_folder, ws_log, ws_log_files, ws_settings):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -568,6 +568,24 @@ async def ws_layout(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         if "data" in msg:
             return {"data": trips.set_layout(msg["profile"], msg["data"])}
         return {"data": trips.layouts.get(msg["profile"][:40], {})}
+
+    await _run(connection, msg["id"], go())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/settings",
+    vol.Optional("data"): dict,
+    vol.Optional("t", default=0): vol.Coerce(float),
+})
+@websocket_api.async_response
+async def ws_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Impostazioni del pannello dell'utente collegato: le salva (con data) o le restituisce ({t, data})."""
+    async def go():
+        uid, _name = _user(connection)
+        trips = _data(hass).trips
+        if "data" in msg:
+            return trips.set_settings(uid, msg["data"], msg["t"])
+        return trips.settings.get(uid) or {}
 
     await _run(connection, msg["id"], go())
 
