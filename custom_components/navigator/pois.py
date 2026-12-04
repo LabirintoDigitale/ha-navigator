@@ -56,7 +56,7 @@ RETRY_AFTER = 900  # dopo un errore si riprova fra 15 minuti
 
 JUNC_ROADS = ("motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|"
               "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link")
-JUNC_STUB_M = 20.0  # metri di ogni strada alternativa disegnati in grigio
+JUNC_STUB_M = 50.0  # metri di ogni strada alternativa disegnati in grigio
 
 
 def _m(a: tuple, b: tuple) -> float:

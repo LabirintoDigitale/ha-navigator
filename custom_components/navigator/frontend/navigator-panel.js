@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.19.4";
+const PANEL_VERSION = "1.19.5";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5643,7 +5643,7 @@ class NavigatorPanel extends HTMLElement {
     lines.forEach((l) => {
       if (!(l instanceof L.Polyline)) return;
       const o = l.options;
-      feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.dashArray ? 1 : 0, a: o.arrows ? 1 : 0 },
+      feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.dashArray && !o.juncMid ? 1 : 0, a: o.arrows ? 1 : 0 },
         geometry: { type: "LineString", coordinates: l.getLatLngs().map((p) => [p.lng, p.lat]) } });
     });
     g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
@@ -8446,7 +8446,7 @@ class NavigatorPanel extends HTMLElement {
         })()}
         ${sw("autoZoom", "Zoom automatico in base alla velocità (mappa 2D)", "In guida: più vicino in città, più largo in autostrada. Dopo + o − resta il tuo zoom per 20 secondi")}
         ${sw("autoZoom3d", "Zoom automatico in base alla velocità (vista 3D)", "In guida la distanza dalla macchina cambia con la velocità, partendo da quella che hai scelto. Spento: la distanza resta sempre quella scelta")}
-        ${sw("junction", "Strade alternative alle svolte", "Negli ultimi 300 m prima di una svolta, in grigio i primi metri delle altre strade dell'incrocio (uscite della rotatoria, rami del bivio), sotto il percorso blu")}
+        ${sw("junction", "Strade alternative alle svolte", "Negli ultimi 300 m prima di una svolta, in grigio i primi 50 m delle altre strade dell'incrocio (uscite della rotatoria, rami del bivio), sotto il percorso blu")}
         <label class="line"><span>Modalità notte</span><select data-s="nightMode">${NIGHT_MODES.map(([v, n]) => `<option value="${v}" ${(s.nightMode || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("autoDest", "Proponi la destinazione quando parti senza percorso", "Dopo 400 m senza un percorso impostato: i preferiti e le mete dei viaggi in archivio verso cui stai andando")}
         ${sw("wxAlert", "Avvisi meteo in guida", "Pioggia, neve, gelo, vento o nebbia a meno di 10 km davanti (meteo lungo il percorso, Open-Meteo)")}
@@ -8710,9 +8710,12 @@ class NavigatorPanel extends HTMLElement {
     const draw = (lines) => {
       if (this._juncKey !== key) return;
       lay.clearLayers();
-      // bordo bianco e grigio scuro, come il percorso: si vedono anche sulla foto aerea e sulla mappa scura
-      for (const l of lines || []) if (l.length > 1) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 11, opacity: 0.9, interactive: false, lineCap: "round" }).addTo(lay);
-      for (const l of lines || []) if (l.length > 1) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 7, opacity: 1, interactive: false, lineCap: "round" }).addTo(lay);
+      // disegnate come una strada: bordi bianchi ai lati, asfalto grigio scuro e riga di mezzeria bianca (tratteggiata in 2D;
+      // in 3D continua, così resta sotto il percorso blu)
+      const ok = (lines || []).filter((l) => l.length > 1);
+      for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 13, opacity: 0.95, interactive: false, lineCap: "butt" }).addTo(lay);
+      for (const l of ok) L.polyline(l, { pane: "junc", color: "#5f6368", weight: 9, opacity: 1, interactive: false, lineCap: "butt" }).addTo(lay);
+      for (const l of ok) L.polyline(l, { pane: "junc", color: "#ffffff", weight: 1.5, opacity: 0.95, dashArray: "6 6", juncMid: true, interactive: false }).addTo(lay);
       this._schedule3d?.();
     };
     const ck = `${(+j.ll[0]).toFixed(5)},${(+j.ll[1]).toFixed(5)}`;

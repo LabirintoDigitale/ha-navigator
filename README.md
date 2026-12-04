@@ -322,7 +322,7 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   un aggiornamento dell'app, una cache svuotata o un telefono nuovo non le fanno perdere (vale la modifica più recente).
   Restano solo sul dispositivo la voce scelta, il Bluetooth per le chiamate e la fonte della posizione.
 - **Strade alternative alle svolte**: in guida, negli ultimi 300 m prima di una svolta, sulla mappa (2D e 3D) compaiono in
-  grigio i primi 20 m delle altre strade dell'incrocio: l'anello e tutte le uscite della rotatoria, i rami del bivio o
+  grigio i primi 50 m delle altre strade dell'incrocio (disegnate come strade, con bordi e mezzeria bianchi): l'anello e tutte le uscite della rotatoria, i rami del bivio o
   dell'incrocio, sotto il percorso blu; passata la svolta spariscono. Dati di OpenStreetMap (Overpass). Si spegne in ⚙.
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
