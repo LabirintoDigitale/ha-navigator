@@ -330,7 +330,9 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   che esattamente sul GPS; allontanandoti torna man mano sulla posizione vera. Si spegne in ⚙.
 - **Strada scavata nel 3D**: nella vista 3D il terreno lungo il percorso viene spianato (pendenza al massimo dell'8%): la
   strada non fa più su e giù seguendo il rilievo, come nella realtà con gallerie, trincee e ponti. Si spegne in ⚙.
-- **Musica senza rete**: mentre suona un brano l'app scarica in anticipo i 2 successivi della playlist (anche in casuale); senza
+- **Musica**: le liste di brani le gestisce NaviHA (ordine e casuale senza ripetizioni); la playlist "casuale" di Music Assistant
+  diventa un casuale su tutto l'archivio gestito da NaviHA, 3 brani alla volta senza ripetere quelli già sentiti. Mentre
+  suona un brano l'app scarica in anticipo i 2 successivi; senza
   copertura dati la finestra della musica lascia solo ▶/⏸ (il brano già scaricato continua).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.

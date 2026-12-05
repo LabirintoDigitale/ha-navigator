@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.23.0";
+const PANEL_VERSION = "1.24.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10697,6 +10697,65 @@ class NavigatorPanel extends HTMLElement {
         <button data-pstop="${esc(st.entity_id)}">⏹ Ferma</button></div>` : ""}</div>`;
   }
 
+  // ---------------------------------------------------------------- casuale su tutto l'archivio
+  // Lo gestisce NaviHA: chiede a Music Assistant 3 brani a caso alla volta (dalla libreria, in ordine casuale), salta
+  // quelli già sentiti (ricordati, fino a 2000) e li mette in coda; quando suona il penultimo ne chiede altri 3. Così
+  // ci sono sempre 2 brani pronti dopo quello attuale, che l'app scarica in anticipo. Finito l'archivio si ricomincia.
+  async _randStart(a, ent) {
+    let played = [];
+    try { played = JSON.parse(localStorage.getItem(`${STORE_KEY}-randplayed-${a.id}`) || "[]"); } catch (e) { played = []; }
+    this._rand = { aid: a.id, ent, queue: [], fetching: false, played: new Set(played) };
+    const ok = await this._randMore(true);
+    if (!ok) this._msg("Casuale: Music Assistant non ha dato brani dall'archivio");
+    return ok;
+  }
+
+  async _randMore(first = false) {
+    const R = this._rand;
+    if (!R || R.fetching) return false;
+    R.fetching = true;
+    try {
+      const entries = await this._hass.callWS({ type: "config_entries/get", domain: "music_assistant" });
+      const entry = entries?.find((e) => e.state === "loaded") || entries?.[0];
+      if (!entry) return false;
+      const r = await this._hass.callWS({ type: "call_service", domain: "music_assistant", service: "get_library",
+        service_data: { config_entry_id: entry.entry_id, media_type: "track", order_by: "random", limit: 15 }, return_response: true });
+      const all = (r?.response?.items || []).filter((it) => it.uri);
+      let pick = all.filter((it) => !R.played.has(it.uri) && !R.queue.some((q) => q.id === it.uri)).slice(0, 3);
+      if (!pick.length && all.length) { R.played.clear(); pick = all.slice(0, 3); } // sentito tutto: si ricomincia
+      if (!pick.length || this._rand !== R) return false;
+      const add = pick.map((it) => ({ id: it.uri, title: it.name || "" }));
+      R.queue.push(...add);
+      if (first) await this._hass.callService("media_player", "shuffle_set", { entity_id: R.ent, shuffle: false }).catch(() => { /* niente */ });
+      await this._hass.callService("music_assistant", "play_media", { entity_id: R.ent, media_id: add.map((x) => x.id), media_type: "track",
+        enqueue: first ? "replace" : "add" });
+      this._sendPlayerQueue(R.ent, R.queue.slice(-200));
+      this._alog?.(`casuale sull'archivio: +${add.length} (${add.map((x) => x.title).join(", ")})`);
+      return true;
+    } catch (err) {
+      this._alog?.(`casuale sull'archivio: errore ${err.message || err}`);
+      return false;
+    } finally { R.fetching = false; }
+  }
+
+  // a ogni cambio di brano: segna il brano come sentito e, se è il penultimo della coda, ne chiede altri 3
+  _randTick() {
+    const R = this._rand;
+    if (!R) return;
+    const st = this._maNavi(R.ent) || this._hass?.states?.[R.ent];
+    const nn = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9àèéìòù]+/g, "");
+    const t = nn(st?.attributes?.media_title);
+    if (!t) return;
+    const i = R.queue.findIndex((q) => nn(q.title) === t);
+    if (i < 0) return;
+    if (!R.played.has(R.queue[i].id)) {
+      R.played.add(R.queue[i].id);
+      const arr = [...R.played].slice(-2000);
+      try { localStorage.setItem(`${STORE_KEY}-randplayed-${R.aid}`, JSON.stringify(arr)); } catch (e) { /* niente */ }
+    }
+    if (i >= R.queue.length - 2) this._randMore();
+  }
+
   // ordine dei brani mandato a Music Assistant: anche a Home Assistant, che fa scaricare all'app i 2 dopo quello attuale
   _sendPlayerQueue(ent, items) {
     const nav = this._maNavi(ent);
@@ -11615,7 +11674,8 @@ class NavigatorPanel extends HTMLElement {
         if (!last) {
           try {
             const j = JSON.parse(localStorage.getItem(`${STORE_KEY}-alast-${a.id}`) || "null");
-            if (j?.uri) last = { title: j.title, play: () => this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: j.uri, media_type: j.mt || undefined }) };
+            if (j?.rand) last = { title: j.title, play: () => this._randStart(a, ent) }; // casuale sull'archivio
+            else if (j?.uri) last = { title: j.title, play: () => this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: j.uri, media_type: j.mt || undefined }) };
             else if (j?.id) last = { title: j.title, play: () => this._hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: j.id, media_content_type: j.type }) };
           } catch (e) { /* niente */ }
         }
@@ -11704,6 +11764,7 @@ class NavigatorPanel extends HTMLElement {
             for (let k = rest.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [rest[k], rest[j]] = [rest[j], rest[k]]; }
             order = [items[i], ...rest];
           } else order = items.slice(i);
+          this._rand = null; // brano scelto da una lista: niente più casuale sull'archivio
           const ids = order.slice(0, 200).map((x) => x.id);
           this._sendPlayerQueue(ent, order.slice(0, 200)); // stesso ordine a Home Assistant: scarica in anticipo i 2 dopo
           // il casuale di Music Assistant spento: deve suonare esattamente il nostro ordine, non rimescolarlo
@@ -11870,6 +11931,14 @@ class NavigatorPanel extends HTMLElement {
           // subito alla finestra, con la rotellina e il nome finché la musica non parte davvero
           box.remove();
           this._addonLoading(el, c.title || "");
+          // casuale su tutto l'archivio (playlist "random" di Music Assistant): lo gestisce NaviHA, 3 brani alla volta
+          if (!cycle && isPl && /random|casual/i.test(c.title || "")) {
+            el._last = { title: c.title, play: () => this._randStart(a, ent) };
+            try { localStorage.setItem(`${STORE_KEY}-alast-${a.id}`, JSON.stringify({ title: c.title, rand: true, cyc: false })); } catch (e) { /* niente */ }
+            if (!(await this._randStart(a, ent))) this._addonLoading(el, null);
+            return;
+          }
+          this._rand = null; // altra playlist o radio: il casuale sull'archivio finisce
           try {
             await play(c); this._alog(`${a.id}: avvio inviato`);
             if (!cycle) this._applyShuffle(a, ent);
@@ -11955,6 +12024,7 @@ class NavigatorPanel extends HTMLElement {
     if (this._addonHassT) return;
     this._addonHassT = setTimeout(() => {
       this._addonHassT = null;
+      try { this._randTick(); } catch (e) { /* niente */ }
       this.$?.("mapwrap")?.querySelectorAll(".addwin").forEach((el) => el._entityTick?.());
     }, 400);
   }
