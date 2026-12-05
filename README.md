@@ -326,6 +326,11 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   dell'incrocio, sotto il percorso blu; passata la svolta spariscono. Dati di OpenStreetMap (Overpass). Si spegne in ⚙.
 - **Tappe intermedie**: arrivato a una tappa, Navigator lo dice (voce e finestra) e compare il tasto **⏻ Esci**; se riparti la
   guida continua. Se chiudi l'app, alla riapertura il percorso da dove sei alle tappe rimaste è già pronto: basta **Parti**.
+- **Mezzo agganciato al percorso**: in guida, quando sei sulla strada, il mezzo sta sulla linea blu (un po' a destra) invece
+  che esattamente sul GPS; allontanandoti torna man mano sulla posizione vera. Si spegne in ⚙.
+- **Strada scavata nel 3D**: nella vista 3D il terreno lungo il percorso viene spianato (pendenza al massimo dell'8%): la
+  strada non fa più su e giù seguendo il rilievo, come nella realtà con gallerie, trincee e ponti. Si spegne in ⚙.
+- **Musica senza rete**: senza copertura dati la finestra della musica lascia solo ▶/⏸ (il brano già scaricato continua).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro

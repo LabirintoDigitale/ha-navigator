@@ -503,6 +503,24 @@ class MapServices:
         self._cache_put(key, limit)
         return limit or None
 
+    async def heights(self, line: list) -> list | None:
+        """Quota di ogni punto [[lat, lon], ...] (servizio delle quote di Valhalla), per spianare la strada nel 3D."""
+        pts = [p for p in line if isinstance(p, (list, tuple)) and len(p) >= 2][:ELEV_MAX_POINTS]
+        if len(pts) < 2:
+            return None
+        body = {"shape": [{"lat": round(float(p[0]), 5), "lon": round(float(p[1]), 5)} for p in pts], "range": False}
+        try:
+            async with self._session.post(f"{self.valhalla}/height", json=body, headers=self._headers,
+                                          timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                if resp.status >= 400:
+                    return None
+                data = await resp.json(content_type=None)
+        except Exception as err:  # noqa: BLE001 - un di più: se non risponde la strada resta come il terreno
+            _LOGGER.debug("Quote non disponibili: %s", err)
+            return None
+        h = (data or {}).get("height") or []
+        return h if len(h) == len(pts) else None
+
     async def elevation(self, line: list) -> dict | None:
         """Dislivello lungo una linea [[lat, lon], ...] dal servizio delle quote di Valhalla (None se non risponde)."""
         pts = [p for p in line if isinstance(p, (list, tuple)) and len(p) >= 2]

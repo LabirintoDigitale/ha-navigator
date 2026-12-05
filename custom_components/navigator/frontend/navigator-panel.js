@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.21.0";
+const PANEL_VERSION = "1.22.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -198,8 +198,13 @@ function loadMaplibre() {
         // 3D: i riquadri "navc://…" passano dalla memoria delle mappe del telefono
         try {
           window.maplibregl.addProtocol("navc", async (params, abort) => {
-            const buf = await tileFetch(params.url.replace(/^navc:\/\//, "https://"), abort?.signal);
+            const real = params.url.replace(/^navc:\/\//, "https://");
+            const carve = /[?&]carve=\d+/.test(real);
+            let buf = await tileFetch(real.replace(/[?&]carve=\d+/, ""), abort?.signal);
             if (!buf) throw new Error("riquadro non disponibile");
+            // quote del terreno della vista 3D: lungo il percorso la montagna viene "scavata" (vedi _carveTile)
+            const m = carve && window.__navDemCarve && real.match(/terrarium\/(\d+)\/(\d+)\/(\d+)/);
+            if (m) { try { buf = (await window.__navDemCarve(+m[1], +m[2], +m[3], buf)) || buf; } catch (e) { /* resta il terreno vero */ } }
             return { data: buf };
           });
         } catch (e) { /* versione senza protocolli: si usa la rete come prima */ }
@@ -1966,6 +1971,7 @@ const STYLE = `
   .addwin .abar button, .addwin .abl button { border: none; border-radius: 10px; background: rgba(0,0,0,.55); color: #fff;
     font-size: 18px; min-width: 50px; height: 46px; padding: 0 10px; cursor: pointer; display: flex; align-items: center;
     justify-content: center; backdrop-filter: blur(2px); }
+  .addwin .abar button[hidden], .addwin .abl button[hidden] { display: none !important; }
   .addwin .abar button svg, .addwin .abl button svg { display: block; width: 28px; height: 28px; }
   /* elenco (es. playlist) in alto a sinistra, allineato al primo tasto in basso; il titolo del brano parte dopo */
   .addwin .abl { position: absolute; left: 6px; top: 6px; display: flex; gap: 6px; z-index: 1; }
@@ -2185,6 +2191,8 @@ class NavigatorPanel extends HTMLElement {
     try { Object.assign(this._settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) { /* storage non disponibile */ }
     if (this._settings.autoZoom3d == null) this._settings.autoZoom3d = this._settings.autoZoom !== false; // prima c'era un solo interruttore
     if (this._settings.junction == null) this._settings.junction = true; // strade alternative in grigio alle svolte
+    if (this._settings.magnet == null) this._settings.magnet = true; // mezzo agganciato alla linea blu
+    if (this._settings.carve == null) this._settings.carve = true; // 3D: strada del percorso "scavata" nella montagna
   }
 
   set hass(hass) {
@@ -3887,6 +3895,17 @@ class NavigatorPanel extends HTMLElement {
       nav.dir = bearing(rt.shape[0], rt.shape[j]); // muso e mappa allineati all'inizio della linea
     } else {
       nav.disp = { lat: fix.lat, lon: fix.lon };
+      // calamita: sulla strada (entro i limiti del percorso) il mezzo si aggancia alla linea blu, un po' sulla destra
+      // (come gli altri navigatori). Il GPS e la linea non coincidono mai del tutto (imprecisione, linea semplificata,
+      // prospettiva 3D): vicino alla linea il mezzo ci sta sopra; allontanandosi torna man mano sul GPS vero
+      if (this._settings.magnet !== false && snap.dist < limit && rt.shape[snap.idx + 1]) {
+        const a = rt.shape[snap.idx], b = rt.shape[snap.idx + 1];
+        const pl = a[0] + (b[0] - a[0]) * snap.t, pn = a[1] + (b[1] - a[1]) * snap.t;
+        const br = (bearing(a, b) + 90) * Math.PI / 180, off = 2; // 2 m a destra del centro della linea
+        const lat = pl + (Math.cos(br) * off) / 110540, lon = pn + (Math.sin(br) * off) / (111320 * Math.cos(pl * Math.PI / 180));
+        const w = snap.dist <= 15 ? 1 : Math.max(0, 1 - (snap.dist - 15) / Math.max(1, limit - 15));
+        nav.disp = { lat: fix.lat + (lat - fix.lat) * w, lon: fix.lon + (lon - fix.lon) * w };
+      }
     }
     this._carGlide(prev, nav.disp, nav.dir ?? nav.heading ?? 0, now); // mezzo 3D fluido, sempre rivolto nel verso di marcia
     this._tileAhead(rt, snap.along);
@@ -4973,7 +4992,8 @@ class NavigatorPanel extends HTMLElement {
     this._g3 = g;
     this._g3markers = [];
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } });
+    this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -8484,6 +8504,8 @@ class NavigatorPanel extends HTMLElement {
         })()}
         ${sw("autoZoom", "Zoom automatico in base alla velocità (mappa 2D)", "In guida: più vicino in città, più largo in autostrada. Dopo + o − resta il tuo zoom per 20 secondi")}
         ${sw("autoZoom3d", "Zoom automatico in base alla velocità (vista 3D)", "In guida la distanza dalla macchina cambia con la velocità, partendo da quella che hai scelto. Spento: la distanza resta sempre quella scelta")}
+        ${sw("magnet", "Mezzo agganciato al percorso", "In guida il mezzo sta sulla linea blu (un po' a destra) quando sei sulla strada, invece che esattamente sul GPS, che non coincide mai del tutto con la linea")}
+        ${sw("carve", "Strada scavata nel 3D", "Nella vista 3D il terreno lungo il percorso viene spianato: la strada non fa su e giù seguendo il rilievo (gallerie, ponti, trincee)")}
         ${sw("junction", "Strade alternative alle svolte", "Negli ultimi 300 m prima di una svolta, in grigio i primi 50 m delle altre strade dell'incrocio (uscite della rotatoria, rami del bivio), sotto il percorso blu")}
         <label class="line"><span>Modalità notte</span><select data-s="nightMode">${NIGHT_MODES.map(([v, n]) => `<option value="${v}" ${(s.nightMode || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("autoDest", "Proponi la destinazione quando parti senza percorso", "Dopo 400 m senza un percorso impostato: i preferiti e le mete dei viaggi in archivio verso cui stai andando")}
@@ -8590,6 +8612,7 @@ class NavigatorPanel extends HTMLElement {
       if (el.dataset.s === "names3d") { this._apply3dSettings(); this._g3?.triggerRepaint(); }
       if (el.dataset.s === "b3d") { this._apply3dSettings(); this._openSettings(); } // compare o sparisce lo stile degli edifici
       if (el.dataset.s === "autoZoom3d") { this._g3key = null; this._sync3d(); }
+      if (el.dataset.s === "carve") { this._carveKey = null; this._carveSync(); }
       if (el.dataset.s === "voice" && el.checked) this._unlockAudio();
     }));
     wrap.querySelectorAll("select[data-s]").forEach((el) => el.addEventListener("change", () => {
@@ -8787,6 +8810,113 @@ class NavigatorPanel extends HTMLElement {
       .catch((err) => { if (j.verbose) this._msg(`Strade alternative non disponibili: ${err.message || err}`); });
   }
 
+  // ---------------------------------------------------------------- strada "scavata" nella vista 3D
+  // Il percorso nel 3D segue il rilievo del terreno, che ha punti ogni decine di metri: la strada sembrava un su e giù
+  // continuo, mentre nella realtà gallerie, trincee e ponti la tengono quasi dritta. Si prendono le quote lungo il
+  // percorso, si spianano (media su ±200 m e pendenza al massimo dell'8%) e nei riquadri delle quote della vista 3D il
+  // terreno lungo la strada viene portato a quella quota (pieno entro 12 m, sfumando fino a 45 m): la montagna è
+  // scavata, le valli riempite, e anche il mezzo segue la strada spianata.
+  async _carveSync() {
+    const g = this._g3;
+    const rt = this._result?.routes?.[this._sel];
+    const on = this._settings.carve !== false && !!rt && !!window.maplibregl?.addProtocol;
+    const key = on ? `${rt.shape.length}|${rt.shape[0]}|${rt.shape[rt.shape.length - 1]}` : "";
+    if (key === this._carveKey && (!g || this._carveApplied === this._carveN)) return;
+    if (key !== this._carveKey) {
+      this._carveKey = key;
+      this._carve = null;
+      if (on) {
+        // punti ogni S metri lungo il percorso (al massimo 1500), con la quota dal servizio di Valhalla
+        const r0 = this._geom(rt), total = r0._cum[r0._cum.length - 1];
+        const S = Math.max(40, total / 1400);
+        const pts = [];
+        for (let d = 0, i = 0; d <= total; d += S) {
+          while (i < r0.shape.length - 2 && r0._cum[i + 1] < d) i++;
+          const a = r0.shape[i], b = r0.shape[i + 1] || a, seg = (r0._cum[i + 1] ?? r0._cum[i]) - r0._cum[i];
+          const t = seg > 0 ? Math.min(1, (d - r0._cum[i]) / seg) : 0;
+          pts.push([+(a[0] + (b[0] - a[0]) * t).toFixed(6), +(a[1] + (b[1] - a[1]) * t).toFixed(6)]);
+        }
+        let hs = null;
+        try { hs = (await this._hass.callWS({ type: "navigator/heights", points: pts })).heights; } catch (e) { hs = null; }
+        if (this._carveKey !== key) return;
+        if (Array.isArray(hs) && hs.length === pts.length) {
+          const k = Math.max(1, Math.round(200 / S));
+          let sm = hs.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(hs.length - 1, i + k); j++) { sum += hs[j]; n++; } return sum / n; });
+          const dmax = S * 0.08; // pendenza massima 8%
+          for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
+          for (let i = sm.length - 2; i >= 0; i--) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
+          let s0 = Infinity, w0 = Infinity, n0 = -Infinity, e0 = -Infinity;
+          for (const [la, lo] of pts) { s0 = Math.min(s0, la); n0 = Math.max(n0, la); w0 = Math.min(w0, lo); e0 = Math.max(e0, lo); }
+          this._carve = { pts, h: sm, bbox: [s0 - 0.001, w0 - 0.001, n0 + 0.001, e0 + 0.001] };
+          this._dl?.(`strada scavata: ${pts.length} quote ogni ${Math.round(S)} m`);
+        }
+      }
+      this._carveN = (this._carveN || 0) + 1;
+    }
+    window.__navDemCarve = this._carve ? (z, x, y, buf) => this._carveTile(z, x, y, buf) : null;
+    // le quote del 3D si ricaricano (con o senza strada scavata)
+    const src = g?.getSource?.("dem");
+    if (src?.setTiles) {
+      src.setTiles([`${DEM_URL.replace(/^https:\/\//, "navc://")}?carve=${this._carve ? this._carveN : 0}`]);
+      this._carveApplied = this._carveN;
+    }
+  }
+
+  async _carveTile(z, x, y, buf) {
+    const P = this._carve;
+    if (!P || z < 11) return null;
+    const n = 2 ** z;
+    const lonOf = (xx) => (xx / n) * 360 - 180;
+    const latOf = (yy) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n))) * 180) / Math.PI;
+    const W = lonOf(x), E = lonOf(x + 1), N = latOf(y), Sx = latOf(y + 1);
+    const mg = 0.001; // margine (circa 100 m)
+    if (P.bbox[2] < Sx - mg || P.bbox[0] > N + mg || P.bbox[3] < W - mg || P.bbox[1] > E + mg) return null;
+    const segs = [];
+    for (let i = 0; i < P.pts.length - 1; i++) {
+      const a = P.pts[i], b = P.pts[i + 1];
+      if (Math.max(a[0], b[0]) < Sx - mg || Math.min(a[0], b[0]) > N + mg || Math.max(a[1], b[1]) < W - mg || Math.min(a[1], b[1]) > E + mg) continue;
+      segs.push(i);
+    }
+    if (!segs.length) return null;
+    const px = (la, lo) => {
+      const s = Math.sin((la * Math.PI) / 180);
+      return [(((lo + 180) / 360) * n - x) * 256, ((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n - y) * 256];
+    };
+    const mpp = (40075016.686 * Math.cos((((N + Sx) / 2) * Math.PI) / 180)) / (n * 256); // metri per pixel
+    const R = 45, IN = 12, rp = R / mpp;
+    const wgt = new Float32Array(65536), tgt = new Float32Array(65536);
+    for (const i of segs) {
+      const [x0, y0] = px(P.pts[i][0], P.pts[i][1]), [x1, y1] = px(P.pts[i + 1][0], P.pts[i + 1][1]);
+      const vx = x1 - x0, vy = y1 - y0, l2 = vx * vx + vy * vy;
+      const ax = Math.max(0, Math.floor(Math.min(x0, x1) - rp)), bx = Math.min(255, Math.ceil(Math.max(x0, x1) + rp));
+      const ay = Math.max(0, Math.floor(Math.min(y0, y1) - rp)), by = Math.min(255, Math.ceil(Math.max(y0, y1) + rp));
+      for (let yy = ay; yy <= by; yy++) for (let xx = ax; xx <= bx; xx++) {
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((xx + 0.5 - x0) * vx + (yy + 0.5 - y0) * vy) / l2)) : 0;
+        const dx = xx + 0.5 - (x0 + t * vx), dy = yy + 0.5 - (y0 + t * vy);
+        const d = Math.sqrt(dx * dx + dy * dy) * mpp;
+        if (d >= R) continue;
+        const w = d <= IN ? 1 : 0.5 * (1 + Math.cos((Math.PI * (d - IN)) / (R - IN)));
+        const k = yy * 256 + xx;
+        if (w > wgt[k]) { wgt[k] = w; tgt[k] = P.h[i] + (P.h[i + 1] - P.h[i]) * t; }
+      }
+    }
+    const bmp = await createImageBitmap(new Blob([buf]));
+    const cv = new OffscreenCanvas(256, 256);
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0);
+    const im = ctx.getImageData(0, 0, 256, 256), d8 = im.data;
+    for (let k = 0; k < 65536; k++) {
+      const w = wgt[k];
+      if (!w) continue;
+      const o = k * 4;
+      const raw = d8[o] * 256 + d8[o + 1] + d8[o + 2] / 256 - 32768;
+      const v = raw * (1 - w) + tgt[k] * w + 32768;
+      d8[o] = Math.floor(v / 256); d8[o + 1] = Math.floor(v) % 256; d8[o + 2] = Math.floor((v % 1) * 256);
+    }
+    ctx.putImageData(im, 0, 0);
+    return (await cv.convertToBlob({ type: "image/png" })).arrayBuffer();
+  }
+
   // calcolato il percorso: le strade alternative di tutte le svolte con una richiesta sola, in sottofondo (Overpass a
   // volte è lento o carico: così alla svolta sono già pronte). Se non risponde si riprova fra 30 s, fino a 3 volte.
   async _junctionPrefetch(tries = 0) {
@@ -8982,6 +9112,7 @@ class NavigatorPanel extends HTMLElement {
       this._result = r;
       this._sel = 0;
       setTimeout(() => this._junctionPrefetch(), 1500); // strade alternative di tutte le svolte, in sottofondo
+      setTimeout(() => this._carveSync(), 800); // strada spianata nel 3D
       if (this._info && r.recent) this._info.recent = r.recent;
       this._drawRoute();
       this._loadWeather();
@@ -10169,8 +10300,12 @@ class NavigatorPanel extends HTMLElement {
           if (el._loading && st?.state === "playing" && Date.now() - el._loading.t > 600) this._addonLoading(el, null);
           // tasto ▶: mentre suona mostra ⏸ (pausa), fermo o in pausa ▶
           const playing = ["playing", "buffering"].includes(st?.state);
+          // senza copertura dati restano solo ▶/⏸ (il brano già scaricato continua): successivo e stop nascosti, perché
+          // il brano dopo non arriverebbe e lo stop farebbe perdere quello caricato
+          const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
           el.querySelectorAll(".abar button, .abl button").forEach((btn) => {
             const bb = w.buttons?.[+btn.dataset.b];
+            if (bb && /\.(media_next_track|media_stop|media_previous_track)$/.test(bb.service || "")) btn.hidden = offline;
             if (!bb || !/\.media_play$/.test(bb.service || "")) return;
             const k = playing ? "pause" : "play";
             if (btn.dataset.pp === k) return;
@@ -11787,6 +11922,13 @@ class NavigatorPanel extends HTMLElement {
 
   // stato di Home Assistant cambiato: aggiorna gli add-on che mostrano un'entità (copertina e titolo del brano)
   _addonHass() {
+    if (!this._netHooked) { // rete che va e viene: le finestre (tasti della musica) si aggiornano subito
+      this._netHooked = true;
+      const tick = () => this.$?.("mapwrap")?.querySelectorAll(".addwin").forEach((el) => el._entityTick?.());
+      window.addEventListener("online", tick);
+      window.addEventListener("offline", tick);
+      try { this._hass?.connection?.addEventListener?.("disconnected", tick); this._hass?.connection?.addEventListener?.("ready", tick); } catch (e) { /* niente */ }
+    }
     if (this._addonHassT) return;
     this._addonHassT = setTimeout(() => {
       this._addonHassT = null;
