@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.0";
+const PANEL_VERSION = "1.24.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -11932,7 +11932,11 @@ class NavigatorPanel extends HTMLElement {
           box.remove();
           this._addonLoading(el, c.title || "");
           // casuale su tutto l'archivio (playlist "random" di Music Assistant): lo gestisce NaviHA, 3 brani alla volta
-          if (!cycle && isPl && /random|casual/i.test(c.title || "")) {
+          // (le playlist "a script" di Music Assistant, composte al momento: builtin://playlist/random_tracks, o un nome
+          // con random/casuale; non quelle casuali di un solo artista o album)
+          const k = `${c.uri || ""} ${c.media_content_id || ""}`.toLowerCase();
+          const randAll = /random_?tracks/.test(k) || (/random|casual/i.test(c.title || "") && !/artist|album|genre|genere/i.test(`${c.title || ""} ${k}`));
+          if (!cycle && isPl && randAll) {
             el._last = { title: c.title, play: () => this._randStart(a, ent) };
             try { localStorage.setItem(`${STORE_KEY}-alast-${a.id}`, JSON.stringify({ title: c.title, rand: true, cyc: false })); } catch (e) { /* niente */ }
             if (!(await this._randStart(a, ent))) this._addonLoading(el, null);
