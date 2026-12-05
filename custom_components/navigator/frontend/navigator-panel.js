@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.3";
+const PANEL_VERSION = "1.24.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -915,6 +915,8 @@ function tunnelSeason(d = new Date()) {
 
 // disegni dei "visitatori" della galleria (SVG: si vedono uguali su ogni telefono)
 const TF_BAT = `<svg viewBox="0 0 100 50"><path d="M50 17c-3 0-5 2-6 5-6-8-16-12-28-10 6 3 9 7 9 12-5-2-11-1-16 3 8 1 14 5 17 11 3-4 8-6 13-6 2 4 6 7 11 7s9-3 11-7c5 0 10 2 13 6 3-6 9-10 17-11-5-4-11-5-16-3 0-5 3-9 9-12-12-2-22 2-28 10-1-3-3-5-6-5z" fill="#221c17" stroke="#7a6650" stroke-width="1.3"/><path d="M46 19l-2-7 4 4M54 19l2-7-4 4" fill="#221c17" stroke="#7a6650" stroke-width="1"/><circle cx="46.8" cy="23.5" r="1.7" fill="#ffcc33"/><circle cx="53.2" cy="23.5" r="1.7" fill="#ffcc33"/></svg>`;
+// rallentamento dei "visitatori" della galleria (pipistrelli, Babbo Natale, zucche, fantasmi)
+const TF_SLOW = 2.5;
 const TF_SANTA = `<svg viewBox="0 0 120 90"><path d="M38 30h44l-4 14H42z" fill="#c62828" stroke="#7f1010" stroke-width="1.2"/><path d="M36 44c2 4 6 5 10 5h28c4 0 8-1 10-5" fill="none" stroke="#ffcf3f" stroke-width="2.6" stroke-linecap="round"/><path d="M39 30h42" stroke="#ffcf3f" stroke-width="2"/><ellipse cx="60" cy="27" rx="11" ry="9" fill="#d32f2f"/><circle cx="60" cy="15" r="6" fill="#f6c9a8"/><path d="M54 16c0 7 3 10 6 10s6-3 6-10c-2 2-4 3-6 3s-4-1-6-3z" fill="#fff"/><circle cx="58" cy="14" r=".9" fill="#222"/><circle cx="62" cy="14" r=".9" fill="#222"/><path d="M53 12c1-6 6-9 12-7l3 8z" fill="#d32f2f"/><circle cx="68.5" cy="13" r="2.3" fill="#fff"/><rect x="53" y="10.5" width="14" height="2.6" rx="1.3" fill="#fff"/><path d="M52 30L33 46M68 30L87 46" stroke="#5d3a1a" stroke-width="1.1"/><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1"><ellipse cx="33" cy="67" rx="10" ry="12"/><ellipse cx="87" cy="67" rx="10" ry="12"/><ellipse cx="33" cy="49" rx="6" ry="7"/><ellipse cx="87" cy="49" rx="6" ry="7"/></g><g stroke="#6d4520" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M29 44l-4-8m2 4l-5-1M37 44l4-8m-2 4l5-1M83 44l-4-8m2 4l-5-1M91 44l4-8m-2 4l5-1"/></g><circle cx="33" cy="54" r="5" fill="#ff2a2a" opacity=".35"/><circle cx="33" cy="54" r="2.5" fill="#ff2a2a"/><circle cx="87" cy="54" r="2" fill="#3b2412"/><g fill="#111"><circle cx="31" cy="48" r="1"/><circle cx="35" cy="48" r="1"/><circle cx="85" cy="48" r="1"/><circle cx="89" cy="48" r="1"/></g></svg>`;
 const TF_PUMPKIN = `<svg viewBox="0 0 60 56"><path d="M30 10c-2-5-1-8 3-9" stroke="#4e7a1e" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="30" cy="32" rx="27" ry="22" fill="#f57c00" stroke="#a84300" stroke-width="1.5"/><path d="M30 10c-9 0-12 10-12 22s3 22 12 22M30 10c9 0 12 10 12 22s-3 22-12 22" fill="none" stroke="#c75c00" stroke-width="1.4"/><path d="M16 27l6-7 6 7zM32 27l6-7 6 7z" fill="#ffe066"/><path d="M14 36c4 9 28 9 32 0l-4 2-3-3-3 3-3-3-3 3-3-3-3 3-3-3-3 3z" fill="#ffe066"/></svg>`;
 const TF_GHOST = `<svg viewBox="0 0 50 60"><path d="M25 3C12 3 5 13 5 26v30l6-5 6 5 8-5 8 5 6-5 6 5V26C45 13 38 3 25 3z" fill="#f4f6f8" fill-opacity=".92" stroke="#c9d1d8" stroke-width="1"/><ellipse cx="18" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="32" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="25" cy="38" rx="4" ry="5.5" fill="#222"/></svg>`;
@@ -2052,6 +2054,8 @@ const STYLE = `
   .addmenu.tall > .mt { flex: none; }
   .addmenu .mt { color: #ddd; font: 600 12px sans-serif; padding: 4px 6px; }
   .addmenu button[data-nav] { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+  .addmenu button[data-layer] { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+  .addmenu button[data-layer] svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   /* tondo con la lampadina: acceso (luce calda dietro un vetro smerigliato, come i tasti all'arrivo) = visibile */
   .addmenu button[data-nav] .bulb { width: 16px; height: 16px; border-radius: 50%; flex: none; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.1); color: rgba(255,255,255,.6); transition: box-shadow .3s, background .3s; }
@@ -2362,8 +2366,7 @@ class NavigatorPanel extends HTMLElement {
             <span class="clk tl" id="clkh" title="Ora attuale"></span><span class="clk tr" id="clkm"></span>
             <span class="clk bl" id="arrh" title="Arrivo"></span><span class="clk br" id="arrm"></span>
           </div>
-          <div class="ctl tr" id="ctltr"><select id="layer" hidden></select>
-            <button id="layerbox" class="layerbox" title="Cambia tipo di mappa"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg></button></div>
+          <div class="ctl tr" id="ctltr"><select id="layer" hidden></select></div>
           <div class="navtop" id="navtop" hidden></div>
           <div class="navbot" id="navbot" hidden></div>
           <div class="navpop" id="navpop" hidden></div>
@@ -2519,7 +2522,6 @@ class NavigatorPanel extends HTMLElement {
 
     // schermo intero e schermo sempre acceso
     $("fullbtn").addEventListener("click", () => this._toggleFull());
-    $("layerbox").addEventListener("click", () => this._cycleLayer());
     // debug: 20 tocchi di fila sulla versione (meno di 3 s tra uno e l'altro); vale fino alla prossima apertura del pannello
     let verTaps = 0, verAt = 0;
     $("verlbl").addEventListener("click", () => {
@@ -2533,7 +2535,6 @@ class NavigatorPanel extends HTMLElement {
         this._bgRetry(); // le pagine in sottofondo si riaprono, così il registro vede tutto dall'inizio
       } else if (verTaps >= 15) this._msg(`Ancora ${20 - verTaps} tocchi per il debug`);
     });
-    $("layerbox").title = `Mappa: ${LAYERS[this._layer]?.[0] || ""} (tocca per cambiare)`;
     $("sidebtn").addEventListener("click", () => this._carSide(!this.classList.contains("sideopen")));
     $("b3dbtn").addEventListener("click", () => this._toggle3d());
     $("editbtn").addEventListener("click", () => this._editMode(!this._editing));
@@ -4415,7 +4416,8 @@ class NavigatorPanel extends HTMLElement {
     el.className = `tf-v ${cls}`;
     el.innerHTML = svg;
     box.appendChild(el);
-    (this._tfList ||= []).push({ el, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000, t0: performance.now() + delay, z0: o.z0 || 30 });
+    // TF_SLOW: i visitatori vengono incontro con calma (prima sfrecciavano e quasi non si vedevano)
+    (this._tfList ||= []).push({ el, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
     if (this._tfRaf) return;
     const step = (now) => {
       this._tfRaf = 0;
@@ -4425,8 +4427,10 @@ class NavigatorPanel extends HTMLElement {
         const t = (now - v.t0) / v.dur;
         if (t < 0) continue;
         if (t >= 1 || !v.el.isConnected) { v.el.remove(); list.splice(i, 1); continue; }
-        const z = v.z0 + (1 - v.z0) * t; // distanza: da z0 fino a 1 ("addosso")
-        const k = 1 / z;
+        // grandezza: da lontano (1/z0) fino a "addosso" (1), crescendo in modo graduale per tutto il tragitto
+        // (la prospettiva vera, 1/distanza, li teneva minuscoli e poi li ingrandiva di colpo negli ultimi istanti)
+        const k0 = 1 / v.z0;
+        const k = k0 + (1 - k0) * t * t;
         v.el.style.transform = `translate(${(v.dx * k).toFixed(2)}vmin, ${(v.dy * k).toFixed(2)}vmin) scale(${(v.s1 * k).toFixed(3)})`;
         v.el.style.opacity = Math.max(0, Math.min(1, t / 0.08, (1 - k) / 0.2)).toFixed(2); // compare piano, sparisce solo quando ci è addosso
       }
@@ -9044,11 +9048,9 @@ class NavigatorPanel extends HTMLElement {
         <button data-n="near" title="Distributori, parcheggi e autovelox">🔎</button>
         <button data-n="3d" class="b3d" title="Vista 3D con rilievo ed edifici">3D</button>
         ${this._isCarScreen() ? `<button data-n="edit" title="Sposta i riquadri (tocca un riquadro, poi trascina)">✥</button>` : ""}
-        <button data-n="layer" class="layerbtn" title="Cambia tipo di mappa"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg></button>
         <button class="stop" data-n="stop" title="Ferma la navigazione">■ Ferma</button>
       </div>`;
     bot.querySelector('[data-n="center"]').addEventListener("click", () => this._recenter());
-    bot.querySelector('[data-n="layer"]').addEventListener("click", () => this._cycleLayer());
     bot.querySelector('[data-n="near"]').addEventListener("click", () => this._openNearby(this._nearCat || "fuel"));
     bot.querySelector('[data-n="stop"]').addEventListener("click", () => { this._stopNav(); this._exitOffer(); });
     bot.querySelector('[data-n="3d"]').addEventListener("click", () => this._toggle3d());
@@ -9075,9 +9077,9 @@ class NavigatorPanel extends HTMLElement {
     const next = keys[(keys.indexOf(this._layer) + 1) % keys.length];
     this._setLayer(next);
     const sel = this.$("layer"); if (sel) sel.value = next;
-    for (const btn of [this.$("navbot")?.querySelector('[data-n="layer"]'), this.$("layerbox")]) {
-      if (btn) btn.title = `Mappa: ${LAYERS[next][0]} (tocca per cambiare)`;
-    }
+    // voce del menu del riquadro della velocità, se è aperto
+    const item = this.$("addmenu")?.querySelector("[data-layer] .lname");
+    if (item) item.textContent = LAYERS[next][0];
     if (this.$("gattr")) this.$("gattr").innerHTML = LAYERS[next][3];
     this._msg(LAYERS[next][0]);
     this._saveState();
@@ -11133,7 +11135,9 @@ class NavigatorPanel extends HTMLElement {
     // acceso (luce, come i tasti all'arrivo) = visibile, spento = nascosto; in guida sempre acceso
     const nav = `<button data-nav class="${guida || !this._settings.hideCross ? "on" : ""}" ${guida ? "disabled" : ""}
       title="${guida ? "In guida è sempre visibile" : "Mostra o nascondi Navigator"}"><span class="bulb">${arrSvg("lampadina")}</span><span>Navigator</span></button>`;
-    menu.innerHTML = nav + (list.length
+    // prima voce: il tipo di mappa (stradale, topografica, satellite…); ogni tocco passa al successivo, il menu resta aperto
+    const layer = `<button data-layer title="Cambia tipo di mappa (tocca per il successivo)"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg><span>Mappa: <span class="lname">${esc(LAYERS[this._layer]?.[0] || "")}</span></span></button>`;
+    menu.innerHTML = layer + nav + (list.length
       ? `${list.map((a) => `<button data-a="${esc(a.id)}">${esc(a.window.title || a.name)}${a.enabled ? "" : " <small>(spento)</small>"}</button>`).join("")}`
       : `<div class="mt">🧩 ${(this._addons || []).length ? "Tutti gli add-on sono già sulla mappa" : "Nessun add-on: aggiungili da ⚙ → Add-on"}</div>`);
     // in fondo: esce dall'app NaviHA (come il tasto Indietro → Esci), solo nell'app
@@ -11148,6 +11152,7 @@ class NavigatorPanel extends HTMLElement {
         } catch (err) { /* ponte non disponibile */ }
       });
     }
+    menu.querySelector("[data-layer]").addEventListener("click", (e) => { e.stopPropagation(); this._cycleLayer(); });
     menu.querySelector("[data-nav]")?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (guida) return;
