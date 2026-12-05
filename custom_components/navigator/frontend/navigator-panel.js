@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.20.0";
+const PANEL_VERSION = "1.21.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -764,19 +764,19 @@ const LANG_BCP = { it: "it-IT", en: "en-US", de: "de-DE", fr: "fr-FR", es: "es-E
 const PHRASES = {
   it: { in: (d) => `Tra ${d}`, m: "metri", km: "chilometri", reroute: "Ricalcolo del percorso", newroute: "Nuovo percorso calcolato",
     camera: (d) => `Autovelox tra ${d}`, limit: (n) => `limite ${n}`,
-    arrived: "Sei arrivato a destinazione", test: "Questa è la voce di Navigator. Tra 200 metri, svolta a destra." },
+    arrived: "Sei arrivato a destinazione", stop: "Sei arrivato alla tappa", test: "Questa è la voce di Navigator. Tra 200 metri, svolta a destra." },
   en: { in: (d) => `In ${d}`, m: "meters", km: "kilometers", reroute: "Recalculating route", newroute: "New route calculated",
     camera: (d) => `Speed camera in ${d}`, limit: (n) => `limit ${n}`,
-    arrived: "You have arrived at your destination", test: "This is the Navigator voice. In 200 meters, turn right." },
+    arrived: "You have arrived at your destination", stop: "You have arrived at your stop", test: "This is the Navigator voice. In 200 meters, turn right." },
   de: { in: (d) => `In ${d}`, m: "Metern", km: "Kilometern", reroute: "Route wird neu berechnet", newroute: "Neue Route berechnet",
     camera: (d) => `Blitzer in ${d}`, limit: (n) => `Tempolimit ${n}`,
-    arrived: "Sie haben Ihr Ziel erreicht", test: "Das ist die Stimme von Navigator. In 200 Metern rechts abbiegen." },
+    arrived: "Sie haben Ihr Ziel erreicht", stop: "Sie haben Ihren Zwischenstopp erreicht", test: "Das ist die Stimme von Navigator. In 200 Metern rechts abbiegen." },
   fr: { in: (d) => `Dans ${d}`, m: "mètres", km: "kilomètres", reroute: "Recalcul de l'itinéraire", newroute: "Nouvel itinéraire calculé",
     camera: (d) => `Radar dans ${d}`, limit: (n) => `limite ${n}`,
-    arrived: "Vous êtes arrivé à destination", test: "Voici la voix de Navigator. Dans 200 mètres, tournez à droite." },
+    arrived: "Vous êtes arrivé à destination", stop: "Vous êtes arrivé à votre étape", test: "Voici la voix de Navigator. Dans 200 mètres, tournez à droite." },
   es: { in: (d) => `En ${d}`, m: "metros", km: "kilómetros", reroute: "Recalculando la ruta", newroute: "Nueva ruta calculada",
     camera: (d) => `Radar en ${d}`, limit: (n) => `límite ${n}`,
-    arrived: "Has llegado a tu destino", test: "Esta es la voz de Navigator. En 200 metros, gira a la derecha." },
+    arrived: "Has llegado a tu destino", stop: "Has llegado a tu parada", test: "Esta es la voz de Navigator. En 200 metros, gira a la derecha." },
 };
 
 function spokenDist(m, lang) {
@@ -2610,6 +2610,7 @@ class NavigatorPanel extends HTMLElement {
       this._info = { favorites: [], recent: [], entities: [], home: { lat: home[0], lon: home[1], name: "Casa" } };
     }
     if (!this._points[0]) this._points[0] = this._mePoint();
+    this._resumeTrip(); // fermati a una tappa e app chiusa: si riparte da qui verso le tappe rimaste
     this._renderPoints();
     this._renderFavs();
     this._drawMarkers();
@@ -3020,7 +3021,7 @@ class NavigatorPanel extends HTMLElement {
 
   // Guida finita (tasto Ferma o arrivo): nell'app NaviHA, al centro un grande "⏻ Esci" che chiude l'app e ferma tutto
   // (musica, lettore, posizione). Se non lo si tocca sparisce dopo 20 s. Non sullo schermo dell'auto.
-  _exitOffer() {
+  _exitOffer(duringNav = false) {
     if (!window.NaviHAApp?.exit || this.classList.contains("carscr")) return;
     const el = this.$("exitoff");
     if (!el) return;
@@ -3034,7 +3035,7 @@ class NavigatorPanel extends HTMLElement {
       left -= 1;
       const sp = el.querySelector(".cd span");
       if (sp) sp.textContent = String(left);
-      if (left <= 0 || this._nav) this._exitHide();
+      if (left <= 0 || (!duringNav && this._nav)) this._exitHide();
     }, 1000);
     el.querySelector(".go").onclick = () => {
       this._exitHide();
@@ -3694,6 +3695,7 @@ class NavigatorPanel extends HTMLElement {
     this._tripFrom = this._points[0]?.name || "";
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
+    try { localStorage.removeItem(`${STORE_KEY}-resume`); } catch (e) { /* niente */ } // guida partita: la ripresa è fatta
     // ricordato per la proposta "Naviga inverso" quando si riapre l'app vicino alla meta
     try {
       localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ at: Date.now(), mode: this._mode,
@@ -3902,6 +3904,7 @@ class NavigatorPanel extends HTMLElement {
       this._autoStop(dest);
       return;
     }
+    this._stopArrival(fix);
     if (!nav.arrived && (toDest < 35 || (snap.dist < limit && total - snap.along < 25))) {
       nav.arrived = true;
       this._renderNav();
@@ -9226,8 +9229,46 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // arrivati (entro 10 m): Ferma automatico; i tasti all'arrivo restano ancora 2 minuti (cancello, garage…)
+  // Tappe intermedie: arrivati entro 35 m da una tappa si avvisa (voce e finestra) e compare il tasto Esci; la guida
+  // continua se si riparte. Il resto del viaggio (le tappe dopo e la destinazione) resta ricordato: riaprendo l'app il
+  // percorso è già pronto da qui alle tappe rimaste, basta premere Parti.
+  _stopArrival(fix) {
+    const nav = this._nav;
+    if (!nav || this._points.length < 3) return;
+    for (let k = 1; k < this._points.length - 1; k++) {
+      const p = this._points[k];
+      if (!p || distM([fix.lat, fix.lon], [p.lat, p.lon]) > 35) continue;
+      const key = `${(+p.lat).toFixed(5)},${(+p.lon).toFixed(5)}`;
+      if ((nav.stopsDone ||= new Set()).has(key)) continue;
+      nav.stopsDone.add(key);
+      const rest = this._points.slice(k + 1).filter(Boolean).map((q) => ({ name: q.name || "", address: q.address || "", lat: q.lat, lon: q.lon }));
+      try { localStorage.setItem(`${STORE_KEY}-resume`, JSON.stringify({ at: Date.now(), mode: this._mode, points: rest })); } catch (e) { /* niente */ }
+      this._dl?.(`tappa raggiunta: ${p.name || key} (restano ${rest.length})`);
+      this._navPopup("ok", "📍", `Sei arrivato alla tappa <b>${esc(p.name || "")}</b><br>Riparti quando vuoi: il viaggio continua`, 8000);
+      if (!this._settings.muteGuide) this._speak(PHRASES[this._settings.lang].stop || PHRASES.it.stop, true);
+      this._exitOffer(true);
+      return;
+    }
+  }
+
+  // riaperta l'app dopo essersi fermati a una tappa: il percorso da qui alle tappe rimaste è già pronto (si preme Parti)
+  _resumeTrip() {
+    let r = null;
+    try { r = JSON.parse(localStorage.getItem(`${STORE_KEY}-resume`) || "null"); } catch (e) { r = null; }
+    if (!r?.points?.length || Date.now() - (r.at || 0) > 24 * 3600e3) return false;
+    this._points = [this._mePoint(), ...r.points];
+    if (r.mode && r.mode !== this._mode) { this._mode = r.mode; this._renderModes?.(); }
+    this._excluded = []; this._blocked = [];
+    this._saveState();
+    this._renderPoints();
+    setTimeout(() => this._msg(`Viaggio da riprendere verso ${r.points[r.points.length - 1].name || "la destinazione"}: premi Parti`), 1500);
+    this._dl?.("viaggio ripreso dopo una tappa");
+    return true;
+  }
+
   _autoStop(dest) {
     this._arrKeep = { until: Date.now() + 120000, dest };
+    try { localStorage.removeItem(`${STORE_KEY}-resume`); } catch (e) { /* niente */ } // arrivati in fondo: niente da riprendere
     this._stopNav();
     this._exitOffer();
     this._msg(`🏁 Arrivato${dest?.name ? ` a ${dest.name}` : ""}: guida fermata`);

@@ -324,6 +324,8 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 - **Strade alternative alle svolte**: in guida, negli ultimi 300 m prima di una svolta, sulla mappa (2D e 3D) compaiono in
   grigio i primi 50 m delle altre strade dell'incrocio (disegnate come strade, con bordi e mezzeria bianchi): l'anello e tutte le uscite della rotatoria, i rami del bivio o
   dell'incrocio, sotto il percorso blu; passata la svolta spariscono. Dati di OpenStreetMap (Overpass). Si spegne in ⚙.
+- **Tappe intermedie**: arrivato a una tappa, Navigator lo dice (voce e finestra) e compare il tasto **⏻ Esci**; se riparti la
+  guida continua. Se chiudi l'app, alla riapertura il percorso da dove sei alle tappe rimaste è già pronto: basta **Parti**.
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro
