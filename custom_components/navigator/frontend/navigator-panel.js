@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.2";
+const PANEL_VERSION = "1.24.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1808,11 +1808,17 @@ const STYLE = `
   .pitchctl button:disabled { opacity: .35; }
   .pitchctl svg { width: 22px; height: 22px; display: block; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.6;
     stroke-linecap: round; stroke-linejoin: round; }
-  .pitchctl .mid svg { width: 24px; height: 24px; stroke-width: 1.8; }
-  .pitchctl .mid.day svg { fill: #ffd54f; stroke: #ffd54f; }
-  .pitchctl .mid.day svg .base { fill: none; stroke: #fff; }
-  .pitchctl .mid.night svg { stroke: #9aa0a6; }
-  /* mappa piatta (2D): niente inclinazione, − lampadina + in fila */
+  /* giorno/notte: il logo di Navigator in un tondo. Giorno = acceso (luce calda dietro un vetro smerigliato,
+     come i tasti all'arrivo); notte = spento (logo chiaro e smorzato sul tondo scuro) */
+  .pitchctl .mid .lamp { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    margin: auto; background: rgba(255,255,255,.08); transition: box-shadow .3s, background .3s; }
+  .pitchctl .mid .lamp img { width: 26px; height: 26px; display: block; filter: invert(1) opacity(.45); transition: filter .3s; }
+  .pitchctl .mid.day .lamp { box-shadow: 0 0 10px 2px rgba(255,190,80,.6), 0 1px 3px rgba(0,0,0,.4);
+    background:
+      url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .38 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+      radial-gradient(circle at 50% 40%, #fff6d8 0, #ffd77a 22%, #f5a83a 48%, #8a5a1c 78%, #3c2a12 100%); }
+  .pitchctl .mid.day .lamp img { filter: drop-shadow(0 0 1px rgba(255,240,200,.8)); }
+  /* mappa piatta (2D): niente inclinazione, − logo giorno/notte + in fila */
   /* 2D: la stessa croce del 3D con l'orologio negli angoli, senza le frecce dell'inclinazione (anche fuori dalla guida) */
   .pitchctl.twod .up, .pitchctl.twod .down { visibility: hidden; }
   /* fuori dalla guida: in alto a sinistra, al posto dello zoom di Leaflet */
@@ -2046,13 +2052,10 @@ const STYLE = `
   .addmenu.tall > .mt { flex: none; }
   .addmenu .mt { color: #ddd; font: 600 12px sans-serif; padding: 4px 6px; }
   .addmenu button[data-nav] { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
-  /* tondo con il logo di Navigator: acceso (luce calda dietro un vetro smerigliato, come i tasti all'arrivo) = visibile,
-     spento = logo chiaro e smorzato sul tondo scuro */
-  .addmenu button[data-nav] .bulb { width: 24px; height: 24px; border-radius: 50%; flex: none; display: flex; align-items: center;
+  /* tondo con la lampadina: acceso (luce calda dietro un vetro smerigliato, come i tasti all'arrivo) = visibile */
+  .addmenu button[data-nav] .bulb { width: 16px; height: 16px; border-radius: 50%; flex: none; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.1); color: rgba(255,255,255,.6); transition: box-shadow .3s, background .3s; }
-  .addmenu button[data-nav] .bulb img { width: 20px; height: 20px; display: block; filter: invert(1) opacity(.45);
-    transition: filter .3s; }
-  .addmenu button[data-nav].on .bulb img { filter: drop-shadow(0 0 1px rgba(255,240,200,.8)); }
+  .addmenu button[data-nav] .bulb svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; }
   .addmenu button[data-nav].on .bulb { color: #3a2500; box-shadow: 0 0 8px 1px rgba(255,190,80,.6), 0 1px 3px rgba(0,0,0,.4);
     background:
       url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .38 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
@@ -4915,7 +4918,8 @@ class NavigatorPanel extends HTMLElement {
     b.dataset.n = String(n);
     b.className = `mid ${n ? "night" : "day"}`;
     b.title = n ? "Notte: tocca per il giorno (fino al prossimo tramonto/alba)" : "Giorno: tocca per la notte (fino al prossimo tramonto/alba)";
-    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 17.5h6M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2v.5h5V16c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/><path class="base" d="M10 20.5h4"/></svg>';
+    // il logo di Navigator: acceso di giorno, spento di notte (vedi .pitchctl .mid .lamp)
+    b.innerHTML = `<span class="lamp"><img src="${ICON}" alt=""></span>`;
   }
 
   // la lampadina cambia giorno/notte solo fino al prossimo tramonto o alba (da sun.sun), poi torna l'automatico
@@ -11128,7 +11132,7 @@ class NavigatorPanel extends HTMLElement {
     // in cima "Navigator" (la croce di ora e zoom): fuori dalla guida si mostra o si nasconde (resta ricordato)
     // acceso (luce, come i tasti all'arrivo) = visibile, spento = nascosto; in guida sempre acceso
     const nav = `<button data-nav class="${guida || !this._settings.hideCross ? "on" : ""}" ${guida ? "disabled" : ""}
-      title="${guida ? "In guida è sempre visibile" : "Mostra o nascondi Navigator"}"><span class="bulb"><img src="${ICON}" alt=""></span><span>Navigator</span></button>`;
+      title="${guida ? "In guida è sempre visibile" : "Mostra o nascondi Navigator"}"><span class="bulb">${arrSvg("lampadina")}</span><span>Navigator</span></button>`;
     menu.innerHTML = nav + (list.length
       ? `${list.map((a) => `<button data-a="${esc(a.id)}">${esc(a.window.title || a.name)}${a.enabled ? "" : " <small>(spento)</small>"}</button>`).join("")}`
       : `<div class="mt">🧩 ${(this._addons || []).length ? "Tutti gli add-on sono già sulla mappa" : "Nessun add-on: aggiungili da ⚙ → Add-on"}</div>`);
