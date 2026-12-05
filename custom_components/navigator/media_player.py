@@ -217,6 +217,32 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._sent = True
         self._starting = time.time()
         self._p.send(self._pid, {"cmd": "play", "url": url, **{k: v for k, v in self._meta.items() if v}})
+        if url.startswith("/api/navigator/file/"):
+            self.hass.async_create_task(self._prefetch_next())
+
+    async def _prefetch_next(self) -> None:
+        """I 2 brani dopo quello attuale nella playlist (nell'ordine che il pannello ha mandato a Music Assistant, anche
+        casuale): l'app li scarica in anticipo, così partono subito e suonano anche in galleria o senza rete."""
+        q = self._p.queues.get(self._pid) or []
+        want = self._p.norm(self._meta.get("title"))
+        if not q or not want:
+            return
+        idx = next((i for i, x in enumerate(q) if self._p.norm(x.get("title")) == want), None)
+        if idx is None:
+            idx = next((i for i, x in enumerate(q) if want in self._p.norm(x.get("title")) or
+                        (self._p.norm(x.get("title")) and self._p.norm(x.get("title")) in want)), None)
+        if idx is None:
+            self._dlog("brani successivi: %r non trovato nell'elenco della playlist", self._meta.get("title"))
+            return
+        urls, names = [], []
+        for x in q[idx + 1: idx + 3]:
+            real = await self.hass.async_add_executor_job(self._p.resolve_ref, x.get("id") or "", x.get("title") or "")
+            if real:
+                urls.append(self._p.file_path(real))
+                names.append(x.get("title"))
+        self._dlog("brani successivi da scaricare: %s", names or "nessuno trovato")
+        if urls:
+            self._p.send(self._pid, {"cmd": "prefetch", "urls": urls})
 
     @callback
     def _check_start(self) -> None:

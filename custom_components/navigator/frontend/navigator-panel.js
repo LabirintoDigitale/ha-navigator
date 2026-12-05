@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.22.0";
+const PANEL_VERSION = "1.23.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10697,6 +10697,16 @@ class NavigatorPanel extends HTMLElement {
         <button data-pstop="${esc(st.entity_id)}">⏹ Ferma</button></div>` : ""}</div>`;
   }
 
+  // ordine dei brani mandato a Music Assistant: anche a Home Assistant, che fa scaricare all'app i 2 dopo quello attuale
+  _sendPlayerQueue(ent, items) {
+    const nav = this._maNavi(ent);
+    const pid = nav?.attributes?.naviha_id;
+    if (!pid || !items?.length) return;
+    this._hass.callWS({ type: "navigator/player_queue", player_id: pid,
+      items: items.slice(0, 500).map((x) => ({ id: String(x.id || ""), title: String(x.title || "") })) })
+      .catch(() => { /* integrazione vecchia */ });
+  }
+
   // Lettore NaviHA dietro un lettore di Music Assistant (Music Assistant lo espone con lo stesso nome più un suffisso).
   // Music Assistant suona sui lettori di Home Assistant con un flusso continuo di tutta la coda e capisce a che brano
   // è da quanto flusso è stato scaricato: col file intero mandato al telefono crede di essere fermo al primo brano.
@@ -11695,6 +11705,7 @@ class NavigatorPanel extends HTMLElement {
             order = [items[i], ...rest];
           } else order = items.slice(i);
           const ids = order.slice(0, 200).map((x) => x.id);
+          this._sendPlayerQueue(ent, order.slice(0, 200)); // stesso ordine a Home Assistant: scarica in anticipo i 2 dopo
           // il casuale di Music Assistant spento: deve suonare esattamente il nostro ordine, non rimescolarlo
           return this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* niente */ })
             // "replace": la coda diventa esattamente il nostro elenco, che parte dal brano toccato
@@ -11859,7 +11870,19 @@ class NavigatorPanel extends HTMLElement {
           // subito alla finestra, con la rotellina e il nome finché la musica non parte davvero
           box.remove();
           this._addonLoading(el, c.title || "");
-          try { await play(c); this._alog(`${a.id}: avvio inviato`); if (!cycle) this._applyShuffle(a, ent); }
+          try {
+            await play(c); this._alog(`${a.id}: avvio inviato`);
+            if (!cycle) this._applyShuffle(a, ent);
+            // playlist in ordine: i suoi brani a Home Assistant, per scaricare in anticipo i 2 successivi
+            let sh = "0";
+            try { sh = localStorage.getItem(`${STORE_KEY}-shuf-${a.id}`) || "0"; } catch (e) { /* niente */ }
+            if (!cycle && sh !== "1" && (c.media_content_id || c.uri)) {
+              this._hass.callWS({ type: "media_player/browse_media", entity_id: ent, media_content_id: c.media_content_id || c.uri,
+                media_content_type: c.media_content_type || c.mt || "playlist" })
+                .then((node) => this._sendPlayerQueue(ent, (node.children || []).filter((x) => x.can_play).map((x) => ({ id: x.media_content_id, title: x.title }))))
+                .catch(() => { /* elenco non leggibile: niente anticipo */ });
+            }
+          }
           catch (err) {
             this._addonLoading(el, null);
             this._alog(`${a.id}: avvio ERRORE ${err.message || err.code || err}`);

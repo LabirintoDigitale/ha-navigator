@@ -31,6 +31,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
 SIGNAL = "navigator_player_changed"
+AUDIO_EXT = (".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".alac", ".aiff", ".ape")
 STREAMS_MAX = 40
 
 
@@ -43,6 +44,9 @@ class Players:
         self.states: dict[str, dict[str, Any]] = {}  # id -> ultimo stato mandato dall'app
         self.streams: dict[str, str] = {}  # codice -> indirizzo vero del flusso
         self.files: dict[str, str] = {}  # codice -> percorso vero del file (musica del NAS)
+        self._salt = secrets.token_hex(8)
+        self.queues: dict[str, list[dict]] = {}  # lettore -> brani nell'ordine mandato a Music Assistant [{id, title}]
+        self._fidx: tuple[float, list] | None = None
         self.add_entities: Callable | None = None
         self.entities: dict[str, Any] = {}
         self._seq = 0
@@ -236,12 +240,55 @@ class Players:
         return cur if os.path.isfile(cur) else None
 
     def file_path(self, abspath: str) -> str:
-        """Indirizzo per servire un file locale: un codice casuale al posto del percorso vero."""
-        code = secrets.token_hex(16)
+        """Indirizzo per servire un file locale: un codice al posto del percorso vero. Sempre lo stesso per lo stesso file
+        (finché Home Assistant non si riavvia): così il brano scaricato in anticipo dall'app si ritrova nella sua memoria
+        quando parte davvero."""
+        import hashlib
+
+        code = hashlib.sha256((self._salt + abspath).encode()).hexdigest()[:32]
+        self.files.pop(code, None)
         self.files[code] = abspath
         while len(self.files) > STREAMS_MAX:
             self.files.pop(next(iter(self.files)))
         return f"/api/navigator/file/{code}"
+
+    # --- brani successivi della playlist, scaricati in anticipo dall'app ---
+    @staticmethod
+    def norm(t: str) -> str:
+        return "".join(ch for ch in str(t or "").lower() if ch.isalnum())
+
+    def _file_index(self) -> list[tuple[str, str]]:
+        """Elenco dei file audio delle cartelle della musica (percorso, nome normalizzato), ricordato 30 minuti."""
+        now = time.time()
+        if self._fidx and now - self._fidx[0] < 1800:
+            return self._fidx[1]
+        out: list[tuple[str, str]] = []
+        for root in self.music_roots():
+            for dirpath, _dirs, files in os.walk(root):
+                for f in files:
+                    if f.lower().endswith(AUDIO_EXT):
+                        out.append((os.path.join(dirpath, f), self.norm(os.path.splitext(f)[0])))
+                        if len(out) > 200_000:
+                            break
+        self._fidx = (now, out)
+        return out
+
+    def resolve_ref(self, ref: str, title: str) -> str | None:
+        """File di un brano della playlist: dal suo indirizzo di Music Assistant se contiene il percorso
+        (es. "filesystem_smb--abc://track/Artista/Album/brano.mp3"), altrimenti cercando il titolo fra i nomi dei file."""
+        from urllib.parse import unquote
+
+        if "://track/" in ref and not ref.startswith("library://"):
+            got = self.resolve_file(unquote(ref.split("://track/", 1)[1]))
+            if got:
+                return got
+        want = self.norm(title)
+        if len(want) < 3:
+            return None
+        hits = [p for p, n in self._file_index() if want in n]
+        if not hits:
+            return None
+        return min(hits, key=len)  # il nome più corto che lo contiene: il più simile
 
 
 # --- Nota di licenza: codice protetto, PolyForm Strict 1.0.0 (© LabirintoDigitale) — vedi LICENSE. ---
