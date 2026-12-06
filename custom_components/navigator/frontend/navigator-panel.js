@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.5";
+const PANEL_VERSION = "1.24.6";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2057,6 +2057,9 @@ const STYLE = `
   .addmenu .mt { color: #ddd; font: 600 12px sans-serif; padding: 4px 6px; }
   .addmenu button[data-nav] { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
   .addmenu button[data-layer] { font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+  .addmenu button[data-sub] { font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .addmenu button[data-sub] .chev { font-size: 20px; line-height: 1; opacity: .8; }
+  .addmenu button.back { font-weight: 700; margin-bottom: 4px; }
   .addmenu button[data-layer] svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   /* tondo con la lampadina: acceso (luce calda dietro un vetro smerigliato, come i tasti all'arrivo) = visibile */
   .addmenu button[data-nav] .bulb { width: 16px; height: 16px; border-radius: 50%; flex: none; display: flex; align-items: center;
@@ -11168,9 +11171,20 @@ class NavigatorPanel extends HTMLElement {
       title="${guida ? "In guida è sempre visibile" : "Mostra o nascondi Navigator"}"><span class="bulb">${arrSvg("lampadina")}</span><span>Navigator</span></button>`;
     // prima voce: il tipo di mappa (stradale, topografica, satellite…); ogni tocco passa al successivo, il menu resta aperto
     const layer = `<button data-layer title="Cambia tipo di mappa (tocca per il successivo)"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg><span>Mappa: <span class="lname">${esc(LAYERS[this._layer]?.[0] || "")}</span></span></button>`;
-    menu.innerHTML = layer + nav + (list.length
-      ? `${list.map((a) => `<button data-a="${esc(a.id)}">${esc(a.window.title || a.name)}${a.enabled ? "" : " <small>(spento)</small>"}</button>`).join("")}`
-      : `<div class="mt">🧩 ${(this._addons || []).length ? "Tutti gli add-on sono già sulla mappa" : "Nessun add-on: aggiungili da ⚙ → Add-on"}</div>`);
+    // il Telefono resta qui; gli altri add-on da riattivare stanno nel sottomenu "Add-on"
+    const isPhone = (a) => a.window?.kind === "phone";
+    const phones = list.filter(isPhone), others = list.filter((a) => !isPhone(a));
+    const addBtn = (a) => `<button data-a="${esc(a.id)}">${esc(a.window.title || a.name)}${a.enabled ? "" : " <small>(spento)</small>"}</button>`;
+    const nOther = (this._addons || []).filter((a) => !isPhone(a)).length;
+    const sub = `<button data-sub title="Add-on da riattivare"><span>🧩 Add-on${others.length ? ` (${others.length})` : ""}</span><span class="chev">›</span></button>`;
+    menu.innerHTML = layer + nav + phones.map(addBtn).join("") + sub;
+    // sottomenu: "‹ Indietro" e l'elenco degli add-on chiusi o spenti (Telefono escluso)
+    const openSub = () => {
+      menu.innerHTML = `<button data-back class="back">‹ Indietro</button>` + (others.length ? others.map(addBtn).join("")
+        : `<div class="mt">🧩 ${nOther ? "Tutti gli add-on sono già sulla mappa" : "Nessun add-on: aggiungili da ⚙ → Add-on"}</div>`);
+      menu.querySelector("[data-back]").addEventListener("click", (e) => { e.stopPropagation(); menu.remove(); this._addonMenu(); });
+      bindAdd();
+    };
     // in fondo: esce dall'app NaviHA (come il tasto Indietro → Esci), solo nell'app
     if (window.NaviHAApp?.confirmExit || window.NaviHAApp?.exit) {
       menu.insertAdjacentHTML("beforeend", `<button data-out class="out" title="Esci da NaviHA"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg></button>`);
@@ -11184,6 +11198,7 @@ class NavigatorPanel extends HTMLElement {
       });
     }
     menu.querySelector("[data-layer]").addEventListener("click", (e) => { e.stopPropagation(); this._cycleLayer(); });
+    menu.querySelector("[data-sub]").addEventListener("click", (e) => { e.stopPropagation(); openSub(); });
     menu.querySelector("[data-nav]")?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (guida) return;
@@ -11201,7 +11216,7 @@ class NavigatorPanel extends HTMLElement {
     else menu.style.maxHeight = `${wrap.clientHeight - (br.bottom - wr.top) - 14}px`;
     menu.style.overflowY = "auto";
     wrap.appendChild(menu);
-    menu.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", async (e) => {
+    const bindAdd = () => menu.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", async (e) => {
       e.stopPropagation();
       const a = (this._addons || []).find((x) => x.id === b.dataset.a);
       menu.remove();
@@ -11211,6 +11226,7 @@ class NavigatorPanel extends HTMLElement {
         try { await this._addonCall({ enable: a.id, on: true }); } catch (err) { this._msg(err.message || String(err)); }
       } else this._renderAddons();
     }));
+    bindAdd();
     // tocco altrove: si chiude
     const off = (e) => {
       if (e.composedPath().includes(menu) || e.composedPath().includes(box)) return;
