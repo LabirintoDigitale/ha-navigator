@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.6";
+const PANEL_VERSION = "1.24.7";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1455,10 +1455,11 @@ const STYLE = `
   .navtop.dragging { cursor: grabbing; opacity: .92; box-shadow: 0 6px 20px rgba(0,0,0,.5); user-select: none; transition: none; }
   .navtop { flex-wrap: wrap; }
   .navtop .navright { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
-  .navtop .navmute { background: rgba(255,255,255,.18); color: #fff; border: none; border-radius: 10px;
-    width: 42px; height: 42px; font-size: 20px; flex: none; cursor: pointer; }
-  .navtop .lim { width: 40px; height: 40px; border-radius: 50%; border: 5px solid #d32f2f; background: #fff; color: #111;
-    display: inline-flex; align-items: center; justify-content: center; font: 700 16px sans-serif; flex: none; box-sizing: border-box; }
+  /* volume e cartello del limite alti come tutta la barra verde (come l'icona della manovra) */
+  .navtop .navmute { background: rgba(255,255,255,.18); color: #fff; border: none; border-radius: 12px;
+    width: 56px; height: 56px; margin: -5px 0; font-size: 32px; line-height: 1; padding: 0; flex: none; cursor: pointer; }
+  .navtop .lim { width: 56px; height: 56px; margin: -5px 0; border-radius: 50%; border: 7px solid #d32f2f; background: #fff; color: #111;
+    display: inline-flex; align-items: center; justify-content: center; font: 800 22px sans-serif; flex: none; box-sizing: border-box; }
   .navtop .camrow { flex: 1 0 100%; display: flex; align-items: center; gap: 8px; background: #fff; color: #b71c1c; border-radius: 8px;
     padding: 4px 8px; font-weight: 700; font-size: 16px; position: relative; overflow: hidden; }
   .navtop .camrow .cico { font-size: 20px; }
@@ -1845,7 +1846,7 @@ const STYLE = `
   .addwin.moved { right: auto; }
   /* modalità spostamento (auto): riquadro scelto svuotato come la sagoma del trascinamento sul telefono */
   .mapwrap.editing .pitchctl:not(.addock .pitchctl), .mapwrap.editing .spdbox, .mapwrap.editing .addwin:not(.addock .addwin), .mapwrap.editing .navtop:not(.docked),
-  .mapwrap.editing .navbot, .mapwrap.editing .addock { outline: 2px dashed rgba(255,255,255,.7); outline-offset: 2px; }
+  .mapwrap.editing .navbot, .mapwrap.editing .addock.bot { outline: 2px dashed rgba(255,255,255,.7); outline-offset: 2px; }
   .mapwrap.editing .editsel { outline: 3px solid #1a73e8; background: rgba(26,115,232,.22) !important; }
   .mapwrap.editing .editsel > * { visibility: hidden; }
   .editsz { position: absolute; z-index: 1101; display: flex; align-items: center; gap: 2px; border: none; border-radius: 10px;
@@ -7705,12 +7706,6 @@ class NavigatorPanel extends HTMLElement {
     this._editSel = el;
     if (!el) { this.$("editsz")?.remove(); return; }
     if (el.id === "navtop" || el.id === "navbot") { el.classList.add("editsel"); this.$("editsz")?.remove(); return; } // niente ⤢ per le barre
-    if (el.id === "addock") { // blocco degli add-on: si sposta (niente ⤢, la grandezza la decide lo spazio)
-      el.classList.add("editsel");
-      el.style.left = `${el.offsetLeft}px`; el.style.top = `${el.offsetTop}px`;
-      this.$("editsz")?.remove();
-      return;
-    }
     el.classList.add("editsel", "moved");
     el.style.right = "auto";
     el.style.left = `${el.offsetLeft}px`; el.style.top = `${el.offsetTop}px`;
@@ -7762,7 +7757,10 @@ class NavigatorPanel extends HTMLElement {
     wrap.addEventListener("pointerdown", (e) => {
       if (!stop(e)) return;
       const m = movable(e.target);
-      if (m && (m.id === "addock" || (m.id === "navtop" ? !m.classList.contains("docked") : !m.closest(".addock")))) this._editPick(m);
+      // blocco degli add-on: è attaccato alla barra in basso (orizzontale), toccandolo si sposta lei; in verticale sta
+      // attaccato alla barra verde e non si sposta
+      const pick = m?.id === "addock" ? (m.classList.contains("bot") ? this.$("navbot") : null) : m;
+      if (pick && (pick.id === "navtop" ? !pick.classList.contains("docked") : !pick.closest(".addock"))) this._editPick(pick);
       const el = this._editSel;
       // barra verde: solo su e giù (resta larga quanto lo schermo)
       const vert = el && (el.id === "navtop" || el.id === "navbot");
@@ -7776,6 +7774,7 @@ class NavigatorPanel extends HTMLElement {
       if (el.id === "navtop" || el.id === "navbot") {
         const y = Math.max(4, Math.min(wrap.clientHeight - el.offsetHeight - 4, down.t + e.clientY - down.y));
         el.classList.add("moved"); el.style.setProperty(el.id === "navtop" ? "--nty" : "--nby", `${y}px`);
+        if (el.id === "navbot") this._syncDock(); // il blocco degli add-on segue la barra
         return;
       }
       const x = Math.max(4, Math.min(wrap.clientWidth - el.offsetWidth - 4, down.l + e.clientX - down.x));
@@ -7796,12 +7795,7 @@ class NavigatorPanel extends HTMLElement {
         this._syncDock();
         return;
       }
-      if (el.id === "addock") { // blocco degli add-on: posizione libera, rimessa da _syncDock
-        (this._layout ||= {}).addock = this._posOf(el.offsetLeft, el.offsetTop, el, wrap);
-        this._saveLayout();
-        this._syncDock();
-        return;
-      }
+
       const key = el.id.startsWith("addon-") ? `addon:${el.id.slice(6)}` : el.id;
       (this._layout ||= {})[key] = this._posOf(el.offsetLeft, el.offsetTop, el, wrap);
       this._saveLayout();
@@ -11355,9 +11349,11 @@ class NavigatorPanel extends HTMLElement {
       let y0 = top.offsetTop + top.offsetHeight + 8;
       const sb = this.$("spdbox");
       if (sb && !sb.hidden && sb.offsetLeft < bot.offsetLeft + 300 && sb.offsetTop + sb.offsetHeight > y0 - 8) y0 = sb.offsetTop + sb.offsetHeight + 8;
-      // barra in basso spostata a mano o blocco spostato: il blocco non è più attaccato alla barra (altezza fino in fondo)
-      const botMoved = bot.classList.contains("moved"), dockPos = this._layout?.addock;
-      const y1 = botMoved || dockPos ? wrap.clientHeight - 8 : bot.offsetTop + bot.offsetHeight;
+      // il blocco resta sempre attaccato alla barra in basso, anche se spostata: barra nella metà bassa → il blocco sale
+      // da sopra fino al fondo della barra (come prima); barra spostata in alto → il blocco scende da lei fino in fondo
+      const botUp = bot.offsetTop + bot.offsetHeight / 2 < wrap.clientHeight / 2;
+      if (botUp) y0 = bot.offsetTop;
+      const y1 = botUp ? wrap.clientHeight - 8 : bot.offsetTop + bot.offsetHeight;
       Object.assign(dock.style, { top: `${y0}px`, bottom: "", left: `${bot.offsetLeft}px`, width: "", maxHeight: "" });
       list.style.maxHeight = "";
       const H = Math.max(80, y1 - y0 - 8); // altezza dell'immagine (dentro i bordi del riquadro)
@@ -11382,15 +11378,7 @@ class NavigatorPanel extends HTMLElement {
         this._addonMarker(w, W0 / H0);
       }
       dock.style.height = `${H + 8}px`;
-      bot.style.paddingLeft = botMoved || dockPos ? "" : `${dock.offsetWidth + 14}px`;
-    }
-    // posizione scelta a mano (modalità ✥) per il blocco: vale al posto di quella automatica
-    const dpos = this._layout?.addock;
-    if (dpos && !this._dragging) {
-      const [px, py] = this._posXY(dpos, dock, wrap);
-      dock.style.left = `${Math.max(4, Math.min(wrap.clientWidth - dock.offsetWidth - 4, px))}px`;
-      dock.style.top = `${Math.max(4, Math.min(wrap.clientHeight - dock.offsetHeight - 4, py))}px`;
-      dock.style.bottom = "";
+      bot.style.paddingLeft = `${dock.offsetWidth + 14}px`;
     }
   }
 
