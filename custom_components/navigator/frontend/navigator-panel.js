@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.9";
+const PANEL_VERSION = "1.24.10";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10336,7 +10336,9 @@ class NavigatorPanel extends HTMLElement {
           if (el._lastSt !== sk) { el._lastSt = sk; this._alog(`${a.id}: lettore ${eid}: ${st ? `stato "${st.state}"` : "non esiste in Home Assistant"}`); }
           if (el._loading && st?.state === "playing" && Date.now() - el._loading.t > 600) this._addonLoading(el, null);
           // tasto ▶: mentre suona mostra ⏸ (pausa), fermo o in pausa ▶
-          const playing = ["playing", "buffering"].includes(st?.state);
+          let stv = st?.state;
+          try { if (st?.attributes?.naviha_id && st.attributes.naviha_id === window.NaviHAApp?.playerId?.() && this._appPlayer?.state) stv = this._appPlayer.state; } catch (e) { /* niente */ }
+          const playing = ["playing", "buffering"].includes(stv);
           // senza copertura dati restano solo ▶/⏸ (il brano già scaricato continua): successivo e stop nascosti, perché
           // il brano dopo non arriverebbe e lo stop farebbe perdere quello caricato
           const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
@@ -10667,7 +10669,12 @@ class NavigatorPanel extends HTMLElement {
     if (!this._navHook) {
       this._navHook = true;
       window.__navihaPlayer = (j) => {
-        try { const s = typeof j === "string" ? JSON.parse(j) : j; this._appPlayer = s; this._navBufShow(s); } catch (e) { /* niente */ }
+        try {
+          const s = typeof j === "string" ? JSON.parse(j) : j;
+          const changed = s?.state !== this._appPlayer?.state;
+          this._appPlayer = s; this._navBufShow(s);
+          if (changed) this._addonHass(); // ▶/⏸ della finestra della musica subito giusto (anche senza rete)
+        } catch (e) { /* niente */ }
         try { if (this._playerOn && this._navPid && typeof A.playerNative !== "function") { // vecchia app: inoltra a HA
           const s = typeof j === "string" ? JSON.parse(j) : j, m = { type: "navigator/player_state", player_id: this._navPid };
           for (const k of ["state", "volume", "position", "duration"]) if (s[k] != null) m[k] = s[k];
@@ -11706,9 +11713,20 @@ class NavigatorPanel extends HTMLElement {
       if (ent) this._alog(`${a.id}: ${ent} prima del comando: ${stNow ?? "assente"}${nav ? ` (lettore ${nav.entity_id})` : ""}`);
       // con un lettore NaviHA pausa e ripresa vanno direttamente al lettore (Music Assistant lo crede fermo); lo stop va
       // anche al lettore, oltre che a Music Assistant
-      if (nav && /\.media_play$/.test(b.service) && ["playing", "buffering", "paused"].includes(nav.state)) {
-        const svc2 = nav.state === "paused" ? "media_play" : "media_pause";
-        this._alog(`${a.id}: lettore NaviHA ${nav.state} → ${svc2}`);
+      // il lettore NaviHA di QUESTO telefono: pausa e ripresa direttamente all'app, subito e anche senza rete (prima
+      // passavano da Home Assistant: senza copertura il tasto non faceva niente); lo stato è quello vero dell'app
+      const A = window.NaviHAApp;
+      let mine = false;
+      try { mine = !!nav && typeof A?.playerId === "function" && A.playerId() === nav.attributes?.naviha_id; } catch (e) { mine = false; }
+      const navSt = mine && this._appPlayer?.state ? this._appPlayer.state : nav?.state;
+      if (nav && /\.media_play$/.test(b.service) && ["playing", "buffering", "paused"].includes(navSt)) {
+        const svc2 = navSt === "paused" ? "media_play" : "media_pause";
+        this._alog(`${a.id}: lettore NaviHA ${navSt} → ${svc2}${mine ? " (diretto all'app)" : ""}`);
+        if (mine) {
+          try { A.mediaCmd(JSON.stringify({ cmd: navSt === "paused" ? "resume" : "pause", seq: `pnl-${Date.now()}` })); } catch (e) { /* app vecchia */ }
+          this._hass.callService("media_player", svc2, { entity_id: nav.entity_id }).catch(() => { /* senza rete: basta l'app */ });
+          return;
+        }
         try { await this._hass.callService("media_player", svc2, { entity_id: nav.entity_id }); }
         catch (err) { this._msg(`${a.name}: ${err.message || err}`); }
         return;
