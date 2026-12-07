@@ -245,8 +245,8 @@ class NaviHAPlayer(MediaPlayerEntity):
             else:
                 self._dlog("brano successivo %r (%s): file non trovato nelle cartelle della musica", x.get("title"), x.get("id"))
         self._dlog("brani successivi da scaricare: %s", names or "nessuno trovato")
-        if urls:
-            self._p.send(self._pid, {"cmd": "prefetch", "urls": urls})
+        if urls:  # con i titoli: senza rete l'app li mostra quando li fa partire da sola
+            self._p.send(self._pid, {"cmd": "prefetch", "urls": urls, "titles": names})
 
     @callback
     def _check_start(self) -> None:

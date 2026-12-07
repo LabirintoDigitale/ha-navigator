@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.11";
+const PANEL_VERSION = "1.24.12";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10331,7 +10331,19 @@ class NavigatorPanel extends HTMLElement {
         if (local) { img.src = local; return; }
         if (u0.startsWith("entity:")) { // copertina (e titolo) presi da un'entità, es. il lettore della musica
           const eid = this._addonFill(u0.slice(7), this._addonVarsA(a));
-          const st = this._maNavi(eid) || this._hass?.states?.[eid];
+          let st = this._maNavi(eid) || this._hass?.states?.[eid];
+          // lettore NaviHA di questo telefono senza rete (o col brano fatto partire dall'app da sola): titolo, artista e
+          // copertina dall'app e dalle copertine scaricate in anticipo, non dallo stato vecchio di Home Assistant
+          try {
+            const ap = this._appPlayer;
+            const nn = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9àèéìòù]+/g, "");
+            const offl = !window.navigator.onLine || this._hass?.connection?.connected === false;
+            if (st?.attributes?.naviha_id && st.attributes.naviha_id === window.NaviHAApp?.playerId?.() && ap?.title
+                && (offl || nn(ap.title) !== nn(st.attributes.media_title))) {
+              st = { ...st, state: ap.state || st.state, attributes: { ...st.attributes, media_title: ap.title, media_artist: ap.artist || "",
+                entity_picture: this._covers?.get(nn(ap.title)) || "" } };
+            }
+          } catch (e) { /* niente */ }
           const sk = `${eid}=${st ? st.state : "assente"}`;
           if (el._lastSt !== sk) { el._lastSt = sk; this._alog(`${a.id}: lettore ${eid}: ${st ? `stato "${st.state}"` : "non esiste in Home Assistant"}`); }
           if (el._loading && st?.state === "playing" && Date.now() - el._loading.t > 600) this._addonLoading(el, null);
@@ -10802,11 +10814,39 @@ class NavigatorPanel extends HTMLElement {
     if (i >= R.queue.length - 2) this._randMore();
   }
 
+  // copertine dei brani in coda scaricate in anticipo (con la rete) e tenute in memoria: senza rete, quando l'app fa
+  // partire da sola il brano dopo, la finestra della musica mostra comunque titolo e copertina
+  async _coverPrefetch() {
+    if (!this._pq?.length || !window.navigator.onLine || this._covBusy) return;
+    const nn = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9àèéìòù]+/g, "");
+    const cur = nn(this._appPlayer?.title);
+    let i = cur ? this._pq.findIndex((x) => nn(x.title) === cur) : -1;
+    const next = this._pq.slice(Math.max(0, i), Math.max(0, i) + 4).filter((x) => x.thumb && !(this._covers ||= new Map()).has(nn(x.title)));
+    if (!next.length) return;
+    this._covBusy = true;
+    try {
+      for (const x of next) {
+        try {
+          let path = x.thumb;
+          if (/^https?:/i.test(path) && !path.startsWith(location.origin)) path = `/api/navigator/image?url=${encodeURIComponent(path)}`;
+          else if (path.startsWith(location.origin)) path = path.slice(location.origin.length);
+          const signed = path.startsWith("/") ? (await this._hass.callWS({ type: "auth/sign_path", path, expires: 300 })).path : path;
+          const blob = await (await fetch(signed)).blob();
+          if (!blob.size || blob.size > 2_000_000) continue;
+          const url = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(blob); });
+          this._covers.set(nn(x.title), url);
+          while (this._covers.size > 20) this._covers.delete(this._covers.keys().next().value);
+        } catch (e) { /* copertina non scaricabile: si resta senza */ }
+      }
+    } finally { this._covBusy = false; }
+  }
+
   // ordine dei brani mandato a Music Assistant: anche a Home Assistant, che fa scaricare all'app i 2 dopo quello attuale
   _sendPlayerQueue(ent, items) {
     const nav = this._maNavi(ent);
     const pid = nav?.attributes?.naviha_id;
     if (!pid || !items?.length) return;
+    this._pq = items.slice(0, 500).map((x) => ({ title: String(x.title || ""), thumb: x.thumb || x.thumbnail || "" })); // per le copertine
     this._hass.callWS({ type: "navigator/player_queue", player_id: pid,
       items: items.slice(0, 500).map((x) => ({ id: String(x.id || ""), title: String(x.title || "") })) })
       .catch(() => { /* integrazione vecchia */ });
@@ -12031,7 +12071,7 @@ class NavigatorPanel extends HTMLElement {
               try {
                 const node = await this._hass.callWS({ type: "media_player/browse_media", entity_id: ent, media_content_id: c.media_content_id || c.uri,
                   media_content_type: c.media_content_type || c.mt || "playlist" });
-                const tr = (node.children || []).filter((x) => x.can_play && x.media_content_id).map((x) => ({ id: x.media_content_id, title: x.title }));
+                const tr = (node.children || []).filter((x) => x.can_play && x.media_content_id).map((x) => ({ id: x.media_content_id, title: x.title, thumb: x.thumbnail || "" }));
                 if (tr.length) {
                   const order = tr.slice();
                   if (sh === "1") for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
@@ -12123,6 +12163,7 @@ class NavigatorPanel extends HTMLElement {
     this._addonHassT = setTimeout(() => {
       this._addonHassT = null;
       try { this._randTick(); } catch (e) { /* niente */ }
+      this._coverPrefetch();
       this.$?.("mapwrap")?.querySelectorAll(".addwin").forEach((el) => el._entityTick?.());
     }, 400);
   }
