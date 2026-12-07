@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.14";
+const PANEL_VERSION = "1.24.15";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -686,7 +686,9 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true };
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
+  brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
 const FUEL_BRANDS = ["Agip Eni", "Api-Ip", "Q8", "Esso", "Tamoil", "Shell", "Retitalia", "Beyfin", "Costantin", "Europam", "Pompe bianche"];
 const BRAND_COLORS = { "agip eni": "#f7c600", "eni": "#f7c600", "api-ip": "#0057a8", "ip": "#0057a8", "q8": "#0a3a7a", "esso": "#d71920",
@@ -2063,6 +2065,13 @@ const STYLE = `
   .addmenu button[data-sub] { font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .addmenu button[data-sub] .chev { font-size: 20px; line-height: 1; opacity: .8; }
   .addmenu button.back { font-weight: 700; margin-bottom: 4px; }
+  .addmenu button[data-bright] { font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .addmenu .brow { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 10px; color: #fff; }
+  .addmenu .brow.on { background: rgba(255,200,90,.18); }
+  .addmenu .brow .bn { flex: 1; font: 700 14px sans-serif; } .addmenu .brow .bn small { font-weight: 400; opacity: .8; }
+  .addmenu .brow b { min-width: 46px; text-align: center; font: 700 15px sans-serif; }
+  .addmenu .brow button { width: 40px; height: 40px; flex: none; font: 700 22px sans-serif; padding: 0; text-align: center; border-radius: 10px;
+    background: rgba(255,255,255,.14); }
   .addmenu button[data-layer] svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   /* tondo con la lampadina: acceso (luce calda dietro un vetro smerigliato, come i tasti all'arrivo) = visibile */
   .addmenu button[data-nav] .bulb { width: 16px; height: 16px; border-radius: 50%; flex: none; display: flex; align-items: center;
@@ -4923,7 +4932,24 @@ class NavigatorPanel extends HTMLElement {
     this._clkT = setTimeout(() => { const c = this._clkRem; if (this._nav && c) this._navClock(Math.max(0, c.rem - (Date.now() - c.at) / 1000)); }, 20000);
   }
 
+  // luminosità dello schermo dell'autoradio (app NaviHA Bridge, tramite NaviHA): livello del giorno o della notte secondo
+  // la modalità giorno/notte di Navigator. Si rimanda ogni 30 s, così uno schermo acceso dopo la prende comunque.
+  _applyBright(force = false) {
+    const app = window.NaviHAApp;
+    if (!app?.screenBright) return;
+    const s = this._settings;
+    const v = Math.max(5, Math.min(100, Math.round(+(this._isNight() ? s.brightNight : s.brightDay) || 100)));
+    if (!force && v === this._brightSent && Date.now() - (this._brightAt || 0) < 30000) return;
+    try { app.screenBright(v); } catch (e) { return; }
+    this._brightSent = v; this._brightAt = Date.now();
+  }
+
+  _screenState() {
+    try { return JSON.parse(window.NaviHAApp?.screenState?.() || "null"); } catch (e) { return null; }
+  }
+
   _syncNightBtn() {
+    this._applyBright();
     const b = this.$("nightbtn");
     if (!b) return;
     const n = this._isNight();
@@ -8088,7 +8114,7 @@ class NavigatorPanel extends HTMLElement {
         ph.title = idle ? "GPS del telefono in pausa: si usa quello dell'auto" : "GPS del telefono";
       }
     };
-    this._netT = setInterval(() => { upd(); gps(); }, 1500);
+    this._netT = setInterval(() => { upd(); gps(); this._applyBright(); }, 1500);
     upd(); gps();
   }
 
@@ -11242,7 +11268,9 @@ class NavigatorPanel extends HTMLElement {
     const addBtn = (a) => `<button data-a="${esc(a.id)}">${esc(a.window.title || a.name)}${a.enabled ? "" : " <small>(spento)</small>"}</button>`;
     const nOther = (this._addons || []).filter((a) => !isPhone(a)).length;
     const sub = `<button data-sub title="Add-on da riattivare"><span>🧩 Add-on${others.length ? ` (${others.length})` : ""}</span><span class="chev">›</span></button>`;
-    menu.innerHTML = layer + nav + phones.map(addBtn).join("") + sub;
+    // luminosità dell'autoradio: solo nell'app NaviHA (serve l'app NaviHA Bridge sull'autoradio)
+    const bright = window.NaviHAApp?.screenState ? `<button data-bright title="Luminosità dello schermo dell'autoradio"><span>☀ Luminosità</span><span class="chev">›</span></button>` : "";
+    menu.innerHTML = layer + nav + bright + phones.map(addBtn).join("") + sub;
     // sottomenu: "‹ Indietro" e l'elenco degli add-on chiusi o spenti (Telefono escluso)
     const openSub = () => {
       menu.innerHTML = `<button data-back class="back">‹ Indietro</button>` + (others.length ? others.map(addBtn).join("")
@@ -11264,6 +11292,33 @@ class NavigatorPanel extends HTMLElement {
     }
     menu.querySelector("[data-layer]").addEventListener("click", (e) => { e.stopPropagation(); this._cycleLayer(); });
     menu.querySelector("[data-sub]").addEventListener("click", (e) => { e.stopPropagation(); openSub(); });
+    // sottomenu Luminosità: stato dello schermo e i due livelli (giorno, notte); − e + a passi di 10
+    const openBright = () => {
+      const st = this._screenState() || {};
+      const night = this._isNight(), sv = this._settings;
+      const info = !st.connected
+        ? "📺 Nessuno schermo collegato: installa NaviHA Bridge sull'autoradio (stessa rete Wi-Fi)"
+        : `📺 ${esc(st.name || "Schermo")}${st.bright ? (st.bv >= 0 ? ` · ora ${st.bv}%` : "") : " · consenti la luminosità in NaviHA Bridge"}`;
+      const row = (k, ico, name) => {
+        const v = Math.round(+sv[k] || (k === "brightDay" ? 100 : 40));
+        const on = (k === "brightNight") === night;
+        return `<div class="brow${on ? " on" : ""}"><span class="bn">${ico} ${name}${on ? " <small>(ora)</small>" : ""}</span>
+          <button data-bk="${k}" data-d="-10">−</button><b>${v}%</b><button data-bk="${k}" data-d="10">+</button></div>`;
+      };
+      menu.innerHTML = `<button data-back class="back">‹ Indietro</button><div class="mt">${info}</div>`
+        + row("brightDay", "☀", "Giorno") + row("brightNight", "🌙", "Notte");
+      menu.querySelector("[data-back]").addEventListener("click", (e) => { e.stopPropagation(); menu.remove(); this._addonMenu(); });
+      menu.querySelectorAll("[data-bk]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const k = b.dataset.bk;
+        const cur = Math.round(+this._settings[k] || (k === "brightDay" ? 100 : 40));
+        this._settings[k] = Math.max(5, Math.min(100, (cur <= 10 && +b.dataset.d < 0 ? 5 : cur + +b.dataset.d)));
+        this._saveSettings();
+        this._applyBright(true);
+        openBright();
+      }));
+    };
+    menu.querySelector("[data-bright]")?.addEventListener("click", (e) => { e.stopPropagation(); openBright(); });
     menu.querySelector("[data-nav]")?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (guida) return;
