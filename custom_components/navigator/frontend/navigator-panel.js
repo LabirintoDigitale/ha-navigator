@@ -10708,7 +10708,9 @@ class NavigatorPanel extends HTMLElement {
       if (!on || !at.parentElement?._media) { b?.remove(); return; }
       if (!b) { b = document.createElement("span"); b.className = "abuf"; at.appendChild(b); }
       const ahead = s.bufAhead != null ? ` · ${Math.round(s.bufAhead)}s` : "";
-      b.textContent = `⬇ ${s.buffered}%${ahead}${s.state === "buffering" ? " ·carico" : ""}`;
+      // brani dopo questo già scaricati in anticipo: pronti/in coda (es. "coda 2/2")
+      const q = s.queue > 0 ? ` · coda ${s.queueReady ?? 0}/${s.queue}` : "";
+      b.textContent = `⬇ ${s.buffered}%${ahead}${q}${s.state === "buffering" ? " ·carico" : ""}`;
     });
     // nel log: solo quando cambia di almeno 5% o cambia stato (così non intasa)
     if (s && (this._bufLog == null || Math.abs((s.buffered || 0) - this._bufLog) >= 5 || (s.state || "") !== this._bufLogSt)) {
