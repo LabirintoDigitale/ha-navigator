@@ -282,13 +282,19 @@ class Players:
             got = self.resolve_file(unquote(ref.split("://track/", 1)[1]))
             if got:
                 return got
-        want = self.norm(title)
-        if len(want) < 3:
-            return None
-        hits = [p for p, n in self._file_index() if want in n]
-        if not hits:
-            return None
-        return min(hits, key=len)  # il nome più corto che lo contiene: il più simile
+        # il titolo come lo dà l'elenco può essere "Artista - Titolo" o avere aggiunte fra parentesi: si prova anche così
+        import re as _re
+
+        base = _re.sub(r"[\(\[].*?[\)\]]", "", title or "")
+        variants = [title, base] + [p for p in _re.split(r"\s+[-–—]\s+", base) if p]
+        idx = self._file_index()
+        for v in sorted({self.norm(x) for x in variants if x}, key=len, reverse=True):
+            if len(v) < 3:
+                continue
+            hits = [p for p, n in idx if v in n]
+            if hits:
+                return min(hits, key=len)  # il nome più corto che lo contiene: il più simile
+        return None
 
 
 # --- Nota di licenza: codice protetto, PolyForm Strict 1.0.0 (© LabirintoDigitale) — vedi LICENSE. ---

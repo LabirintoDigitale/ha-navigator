@@ -226,6 +226,8 @@ class NaviHAPlayer(MediaPlayerEntity):
         q = self._p.queues.get(self._pid) or []
         want = self._p.norm(self._meta.get("title"))
         if not q or not want:
+            self._dlog("brani successivi: %s", "nessun elenco di brani dal pannello (scegli un brano o una playlist "
+                       "dall'elenco della musica)" if not q else "titolo del brano attuale sconosciuto")
             return
         idx = next((i for i, x in enumerate(q) if self._p.norm(x.get("title")) == want), None)
         if idx is None:
@@ -240,6 +242,8 @@ class NaviHAPlayer(MediaPlayerEntity):
             if real:
                 urls.append(self._p.file_path(real))
                 names.append(x.get("title"))
+            else:
+                self._dlog("brano successivo %r (%s): file non trovato nelle cartelle della musica", x.get("title"), x.get("id"))
         self._dlog("brani successivi da scaricare: %s", names or "nessuno trovato")
         if urls:
             self._p.send(self._pid, {"cmd": "prefetch", "urls": urls})

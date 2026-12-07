@@ -836,6 +836,10 @@ def ws_player_queue(hass: HomeAssistant, connection: websocket_api.ActiveConnect
     players = getattr(getattr(data, "runtime_data", None), "players", None)
     if players is not None:
         players.queues[msg["player_id"]] = msg["items"]
+        from . import debuglog
+
+        debuglog.log(hass, f"lettore {msg['player_id']}", f"elenco dei brani dal pannello: {len(msg['items'])} "
+                     f"(primi: {', '.join(repr(i['title']) for i in msg['items'][:3])})")
     connection.send_result(msg["id"], {"ok": True})
 
 
