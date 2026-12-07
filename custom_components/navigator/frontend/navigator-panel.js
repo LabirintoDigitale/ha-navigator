@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.10";
+const PANEL_VERSION = "1.24.11";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -12021,17 +12021,34 @@ class NavigatorPanel extends HTMLElement {
           }
           this._rand = null; // altra playlist o radio: il casuale sull'archivio finisce
           try {
-            await play(c); this._alog(`${a.id}: avvio inviato`);
-            if (!cycle) this._applyShuffle(a, ent);
-            // playlist in ordine: i suoi brani a Home Assistant, per scaricare in anticipo i 2 successivi
+            // playlist: la gestisce NaviHA. Si leggono i suoi brani, si mettono in ordine o mescolati (casuale di NaviHA,
+            // senza ripetizioni) e si manda a Music Assistant esattamente quella coda (il suo casuale resta spento);
+            // lo stesso ordine va a Home Assistant, che fa scaricare all'app i 2 brani dopo quello attuale
             let sh = "0";
             try { sh = localStorage.getItem(`${STORE_KEY}-shuf-${a.id}`) || "0"; } catch (e) { /* niente */ }
-            if (!cycle && sh !== "1" && (c.media_content_id || c.uri)) {
-              this._hass.callWS({ type: "media_player/browse_media", entity_id: ent, media_content_id: c.media_content_id || c.uri,
-                media_content_type: c.media_content_type || c.mt || "playlist" })
-                .then((node) => this._sendPlayerQueue(ent, (node.children || []).filter((x) => x.can_play).map((x) => ({ id: x.media_content_id, title: x.title }))))
-                .catch(() => { /* elenco non leggibile: niente anticipo */ });
+            let done = false;
+            if (!cycle && isPl && (c.media_content_id || c.uri)) {
+              try {
+                const node = await this._hass.callWS({ type: "media_player/browse_media", entity_id: ent, media_content_id: c.media_content_id || c.uri,
+                  media_content_type: c.media_content_type || c.mt || "playlist" });
+                const tr = (node.children || []).filter((x) => x.can_play && x.media_content_id).map((x) => ({ id: x.media_content_id, title: x.title }));
+                if (tr.length) {
+                  const order = tr.slice();
+                  if (sh === "1") for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+                  await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: false }).catch(() => { /* niente */ });
+                  await this._hass.callService("music_assistant", "play_media", { entity_id: ent, media_id: order.slice(0, 200).map((x) => x.id), media_type: "track", enqueue: "replace" });
+                  this._sendPlayerQueue(ent, order.slice(0, 200));
+                  // come play(): ultima voce partita (▶ col lettore fermo la rifà) e niente ciclo delle radio
+                  el._cyc = null;
+                  el._last = { title: c.title, play: () => play(c) };
+                  try { localStorage.setItem(`${STORE_KEY}-alast-${a.id}`, JSON.stringify({ title: c.title, uri: c.uri || "", mt: c.mt || "", id: c.media_content_id || "", type: c.media_content_type || "", cyc: false })); } catch (e) { /* niente */ }
+                  this._alog(`${a.id}: playlist "${c.title}" gestita da NaviHA: ${order.length} brani${sh === "1" ? " mescolati" : ""}`);
+                  done = true;
+                }
+              } catch (e) { this._alog(`${a.id}: playlist letta male (${e.message || e}), parte come prima`); }
             }
+            if (!done) { await play(c); if (!cycle) this._applyShuffle(a, ent); }
+            this._alog(`${a.id}: avvio inviato`);
           }
           catch (err) {
             this._addonLoading(el, null);
