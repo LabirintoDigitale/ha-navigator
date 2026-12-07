@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.17";
+const PANEL_VERSION = "1.24.18";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1526,6 +1526,12 @@ const STYLE = `
   .adpop.big .adi { font-size: 20px; padding: 12px 10px; }
   .adpop.big .adi .vs { width: 44px; height: 44px; flex: none; }
   .adpop.big .adi .vs svg { width: 44px; height: 44px; }
+  /* schermo dell'auto: a tutta altezza (dentro i margini di Android Auto), elenco che riempie lo spazio */
+  .adpop.tall { top: calc(10px + var(--nvt, 0px)); bottom: calc(10px + var(--nvb, 0px)); transform: none; max-width: 640px;
+    display: flex; flex-direction: column; }
+  .adpop.tall .adl { flex: 1; min-height: 0; max-height: none; }
+  .adpop.tall .adi { font-size: 24px; padding: 16px 12px; }
+  .adpop.tall .adi small { font-size: 17px; }
   .adpop .adh { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 15px; }
   .adpop .adh span { flex: 1; }
   .adpop .adh button { border: none; background: var(--secondary-background-color, #eee); color: var(--primary-text-color, #212121); width: 36px; height: 32px;
@@ -3093,6 +3099,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _autoDestHide() {
+    clearTimeout(this._ad?.hideT);
     const el = this.$("adpop");
     if (el) el.hidden = true;
   }
@@ -3117,12 +3124,22 @@ class NavigatorPanel extends HTMLElement {
       el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => this._autoDestGo(ad.list[+it.dataset.i]); });
       el.querySelector(".adi.sel")?.scrollIntoView({ block: "nearest" });
     };
+    // sparisce da solo dopo 20 s (come ✕: fino alla prossima sosta); toccando ▲▼ il tempo riparte
+    const arm = () => {
+      clearTimeout(ad.hideT);
+      ad.hideT = setTimeout(() => { if (this._ad === ad) { ad.closed = true; el.hidden = true; } }, 20000);
+    };
     const move = (d) => {
       ad.sel = (ad.sel + d + ad.list.length) % ad.list.length;
       ad.selKey = `${ad.list[ad.sel].lat},${ad.list[ad.sel].lon}`;
       draw();
+      arm();
     };
     draw();
+    // schermo dell'auto: a tutta altezza, voci grandi da toccare col dito
+    const car = this._isCarScreen();
+    el.classList.toggle("big", car); el.classList.toggle("tall", car);
+    if (el.hidden || !ad.hideT) arm();
     el.hidden = false;
   }
 
