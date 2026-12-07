@@ -917,6 +917,8 @@ function tunnelSeason(d = new Date()) {
 const TF_BAT = `<svg viewBox="0 0 100 50"><path d="M50 17c-3 0-5 2-6 5-6-8-16-12-28-10 6 3 9 7 9 12-5-2-11-1-16 3 8 1 14 5 17 11 3-4 8-6 13-6 2 4 6 7 11 7s9-3 11-7c5 0 10 2 13 6 3-6 9-10 17-11-5-4-11-5-16-3 0-5 3-9 9-12-12-2-22 2-28 10-1-3-3-5-6-5z" fill="#221c17" stroke="#7a6650" stroke-width="1.3"/><path d="M46 19l-2-7 4 4M54 19l2-7-4 4" fill="#221c17" stroke="#7a6650" stroke-width="1"/><circle cx="46.8" cy="23.5" r="1.7" fill="#ffcc33"/><circle cx="53.2" cy="23.5" r="1.7" fill="#ffcc33"/></svg>`;
 // rallentamento dei "visitatori" della galleria (pipistrelli, Babbo Natale, zucche, fantasmi)
 const TF_SLOW = 2.5;
+// tasti all'arrivo senza navigazione: compaiono dopo essere stati oltre questa distanza da Casa (metri)
+const ARR_ARM_M = 100;
 const TF_SANTA = `<svg viewBox="0 0 120 90"><path d="M38 30h44l-4 14H42z" fill="#c62828" stroke="#7f1010" stroke-width="1.2"/><path d="M36 44c2 4 6 5 10 5h28c4 0 8-1 10-5" fill="none" stroke="#ffcf3f" stroke-width="2.6" stroke-linecap="round"/><path d="M39 30h42" stroke="#ffcf3f" stroke-width="2"/><ellipse cx="60" cy="27" rx="11" ry="9" fill="#d32f2f"/><circle cx="60" cy="15" r="6" fill="#f6c9a8"/><path d="M54 16c0 7 3 10 6 10s6-3 6-10c-2 2-4 3-6 3s-4-1-6-3z" fill="#fff"/><circle cx="58" cy="14" r=".9" fill="#222"/><circle cx="62" cy="14" r=".9" fill="#222"/><path d="M53 12c1-6 6-9 12-7l3 8z" fill="#d32f2f"/><circle cx="68.5" cy="13" r="2.3" fill="#fff"/><rect x="53" y="10.5" width="14" height="2.6" rx="1.3" fill="#fff"/><path d="M52 30L33 46M68 30L87 46" stroke="#5d3a1a" stroke-width="1.1"/><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1"><ellipse cx="33" cy="67" rx="10" ry="12"/><ellipse cx="87" cy="67" rx="10" ry="12"/><ellipse cx="33" cy="49" rx="6" ry="7"/><ellipse cx="87" cy="49" rx="6" ry="7"/></g><g stroke="#6d4520" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M29 44l-4-8m2 4l-5-1M37 44l4-8m-2 4l5-1M83 44l-4-8m2 4l-5-1M91 44l4-8m-2 4l5-1"/></g><circle cx="33" cy="54" r="5" fill="#ff2a2a" opacity=".35"/><circle cx="33" cy="54" r="2.5" fill="#ff2a2a"/><circle cx="87" cy="54" r="2" fill="#3b2412"/><g fill="#111"><circle cx="31" cy="48" r="1"/><circle cx="35" cy="48" r="1"/><circle cx="85" cy="48" r="1"/><circle cx="89" cy="48" r="1"/></g></svg>`;
 const TF_PUMPKIN = `<svg viewBox="0 0 60 56"><path d="M30 10c-2-5-1-8 3-9" stroke="#4e7a1e" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="30" cy="32" rx="27" ry="22" fill="#f57c00" stroke="#a84300" stroke-width="1.5"/><path d="M30 10c-9 0-12 10-12 22s3 22 12 22M30 10c9 0 12 10 12 22s-3 22-12 22" fill="none" stroke="#c75c00" stroke-width="1.4"/><path d="M16 27l6-7 6 7zM32 27l6-7 6 7z" fill="#ffe066"/><path d="M14 36c4 9 28 9 32 0l-4 2-3-3-3 3-3-3-3 3-3-3-3 3-3-3-3 3z" fill="#ffe066"/></svg>`;
 const TF_GHOST = `<svg viewBox="0 0 50 60"><path d="M25 3C12 3 5 13 5 26v30l6-5 6 5 8-5 8 5 6-5 6 5V26C45 13 38 3 25 3z" fill="#f4f6f8" fill-opacity=".92" stroke="#c9d1d8" stroke-width="1"/><ellipse cx="18" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="32" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="25" cy="38" rx="4" ry="5.5" fill="#222"/></svg>`;
@@ -8602,7 +8604,7 @@ class NavigatorPanel extends HTMLElement {
             .sort((a, b) => (a.attributes.friendly_name || a.entity_id).localeCompare(b.attributes.friendly_name || b.entity_id))
             .map((st) => `<option value="${esc(st.entity_id)}">${ARR_ICONS[st.entity_id.split(".")[0]] || ""} ${esc(st.attributes.friendly_name || st.entity_id)}</option>`).join("")}</select></div>
         ${sw("arrHomeOnly", "Solo arrivando a Casa", "Spento: i tasti compaiono arrivando a qualsiasi destinazione")}
-        ${sw("arrNoNav", "Anche senza navigazione", "Avvicinandoti a Casa (alla distanza qui sotto) compaiono anche se non stai navigando: serve il GPS del telefono (app NaviHA o Companion) con Navigator aperto")}
+        ${sw("arrNoNav", "Anche senza navigazione", "Vicino a Casa, dalla distanza qui sotto fino a 100 m, compaiono anche se non stai navigando (basta essere stati oltre 100 m da casa): serve il GPS del telefono (app NaviHA o Companion) con Navigator aperto")}
         <label class="line"><span>Compaiono a</span><select data-s="arrDist">${[200, 300, 500, 1000, 2000].map((m) =>
           `<option value="${m}" ${(+s.arrDist || 500) === m ? "selected" : ""}>${m < 1000 ? `${m} m` : `${m / 1000} km`} dall'arrivo</option>`).join("")}</select></label>
         ${(s.arrEntities || []).length ? '<button data-arrtest>👁 Visualizza i tasti sulla mappa</button>' : ""}
@@ -9355,11 +9357,12 @@ class NavigatorPanel extends HTMLElement {
       const h = this._homePoint();
       near = distM([dest.lat, dest.lon], [h.lat, h.lon]) < 250;
     }
-    // anche senza navigazione (opzione): avvicinandosi a Casa, alla stessa distanza. Solo arrivando da lontano (non
-    // stando a casa); arrivati (entro 60 m) restano ancora 2 minuti, poi spariscono fino al prossimo rientro
+    // anche senza navigazione (opzione): vicino a Casa, dalla distanza scelta fino a 100 m. Basta essere stati oltre 100 m
+    // da casa (prima serviva la distanza scelta + 300 m: partendo a 200 m con 500 m impostati non comparivano mai);
+    // arrivati (entro 60 m) restano ancora 2 minuti, poi spariscono fino a quando ci si allontana di nuovo
     if (!nav && !keep && s.arrNoNav && ids.length && this._me && this._fixAt && Date.now() - this._fixAt < 120000) {
       const h = this._homePoint(), d = distM([this._me.lat, this._me.lon], [h.lat, h.lon]), lim = +s.arrDist || 500;
-      if (d > lim + 300) { this._arrFar = true; this._arrHomeAt = 0; }
+      if (d > ARR_ARM_M) { this._arrFar = true; this._arrHomeAt = 0; }
       if (this._arrFar && d < 60 && !this._arrHomeAt) this._arrHomeAt = Date.now();
       if (this._arrHomeAt && Date.now() - this._arrHomeAt > 120000) this._arrFar = false;
       if (this._arrFar && d < lim) near = true;
