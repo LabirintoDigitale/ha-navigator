@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.15";
+const PANEL_VERSION = "1.24.16";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9379,16 +9379,39 @@ class NavigatorPanel extends HTMLElement {
     const keep = !nav && this._arrKeep && Date.now() < this._arrKeep.until ? this._arrKeep : null; // dopo il Ferma automatico
     const dest = keep ? keep.dest : this._points[this._points.length - 1];
     const ids = (s.arrEntities || []).filter((id) => this._hass.states[id]);
-    let near = !!(ids.length && dest) && (keep ? true : !!nav?.fix && distM([nav.fix.lat, nav.fix.lon], [dest.lat, dest.lon]) < (+s.arrDist || 500));
+    const lim = +s.arrDist || 500;
+    const why = []; // motivi, per il registro di debug
+    if (!ids.length) why.push((s.arrEntities || []).length ? "le entità scelte non esistono" : "nessun tasto scelto su questo schermo");
+    const hp = this._homePoint();
+    const dFix = nav?.fix && dest ? Math.round(distM([nav.fix.lat, nav.fix.lon], [dest.lat, dest.lon])) : null;
+    let near = !!(ids.length && dest) && (keep ? true : dFix != null && dFix < lim);
+    if (nav && !keep) {
+      if (!dest) why.push("nessuna destinazione");
+      else if (dFix == null) why.push("nessuna posizione GPS in guida");
+      else why.push(`a ${dFix} m dall'arrivo (compaiono entro ${lim} m)`);
+    }
     if (near && s.arrHomeOnly) {
-      const h = this._homePoint();
-      near = distM([dest.lat, dest.lon], [h.lat, h.lon]) < 250;
+      const dHome = Math.round(distM([dest.lat, dest.lon], [hp.lat, hp.lon]));
+      near = dHome < 250;
+      if (!near) why.push(`destinazione a ${dHome} m da Casa ("Solo arrivando a Casa": serve entro 250 m)`);
+    }
+    // in guida con "Solo arrivando a Casa": anche se la destinazione è un punto vicino (es. la frazione, non la casa),
+    // contano la propria posizione entro la distanza scelta da Casa
+    if (!near && !keep && nav?.fix && ids.length && s.arrHomeOnly) {
+      const dMe = Math.round(distM([nav.fix.lat, nav.fix.lon], [hp.lat, hp.lon]));
+      if (dMe < lim) near = true;
+      else why.push(`a ${dMe} m da Casa`);
     }
     // anche senza navigazione (opzione): vicino a Casa, dalla distanza scelta fino a 100 m. Basta essere stati oltre 100 m
     // da casa (prima serviva la distanza scelta + 300 m: partendo a 200 m con 500 m impostati non comparivano mai);
     // arrivati (entro 60 m) restano ancora 2 minuti, poi spariscono fino a quando ci si allontana di nuovo
+    if (!nav && !keep && !s.arrNoNav) why.push("senza guida (\"Anche senza navigazione\" è spento)");
+    if (!nav && !keep && s.arrNoNav && !(this._me && this._fixAt && Date.now() - this._fixAt < 120000)) {
+      why.push(`senza guida: nessuna posizione recente dal GPS di questo dispositivo (fonte: ${this._meSource()})`);
+    }
     if (!nav && !keep && s.arrNoNav && ids.length && this._me && this._fixAt && Date.now() - this._fixAt < 120000) {
-      const h = this._homePoint(), d = distM([this._me.lat, this._me.lon], [h.lat, h.lon]), lim = +s.arrDist || 500;
+      const h = hp, d = distM([this._me.lat, this._me.lon], [h.lat, h.lon]);
+      why.push(`senza guida: a ${Math.round(d)} m da Casa${this._arrFar ? "" : " (non ancora oltre 100 m)"}`);
       if (d > ARR_ARM_M) { this._arrFar = true; this._arrHomeAt = 0; }
       if (this._arrFar && d < 60 && !this._arrHomeAt) this._arrHomeAt = Date.now();
       if (this._arrHomeAt && Date.now() - this._arrHomeAt > 120000) this._arrFar = false;
@@ -9397,6 +9420,13 @@ class NavigatorPanel extends HTMLElement {
     // "Nascondi": restano nascosti finché non si arriva di nuovo vicino (dopo essersi allontanati)
     if (!near) this._arrHidden = false;
     const show = ids.length && ((near && !this._arrHidden) || this._arrTest);
+    if (near && this._arrHidden) why.push("nascosti con Nascondi");
+    // registro di debug: una riga quando cambia qualcosa (distanze a passi di 250 m, per non riempirlo)
+    const dk = `${show ? 1 : 0}|${why.map((w) => w.replace(/\d+ m/g, (m) => `${Math.round(parseInt(m) / 250)}`)).join(";")}`;
+    if (dk !== this._arrDbgK) {
+      this._arrDbgK = dk;
+      this._dl?.(`tasti all'arrivo: ${show ? "VISIBILI" : "nascosti"}${why.length ? ` — ${why.join("; ")}` : ""}${keep ? " (dopo l'arrivo)" : ""} [${this._isCarScreen() ? "auto" : "telefono"}, ${ids.length} tasti]`);
+    }
     const key = show ? `${ids.join(",")}|${this._arrTest ? 1 : 0}|${ids.map((id) => this._hass.states[id]?.state).join(",")}` : "";
     if (box.dataset.k === key) return;
     box.dataset.k = key;
