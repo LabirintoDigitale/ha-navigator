@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.16";
+const PANEL_VERSION = "1.24.17";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2235,7 +2235,8 @@ class NavigatorPanel extends HTMLElement {
     // punto blu legato a una persona o a un dispositivo: segue le sue posizioni nuove
     const ms = this._me?.src && this._me.src !== "gps" ? hass.states?.[this._me.src] : null;
     if (ms && ms.last_updated !== this._me.upd && ms.attributes.latitude != null && this._markerLayer) {
-      this._meTurn(ms.attributes.latitude, ms.attributes.longitude);
+      const at = ms.attributes; // tracker con direzione e velocità (es. app Companion): la punta segue la marcia
+      this._meTurn(at.latitude, at.longitude, at.course ?? at.bearing ?? at.heading ?? null, at.speed ?? null);
       this._me = { lat: ms.attributes.latitude, lon: ms.attributes.longitude, src: this._me.src, upd: ms.last_updated };
       this._drawMarkers();
       this._meKeepInView();
@@ -2899,7 +2900,7 @@ class NavigatorPanel extends HTMLElement {
         if (this._nav) return;
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
         this._fixAt = Date.now(); // subito: i tasti all'arrivo (qui sotto) guardano se il GPS è recente
-        this._meTurn(lat, lon);
+        this._meTurn(lat, lon, pos.coords.heading, pos.coords.speed);
         this._me = { lat, lon, src: "gps" };
         this._drawMarkers();
         this._meKeepInView();
@@ -5773,10 +5774,23 @@ class NavigatorPanel extends HTMLElement {
 
   // il veicolo: disegnato sul piano della mappa, così si inclina con la vista e gira con la direzione di marcia
   // direzione della posizione seguita prima di partire: dallo spostamento rispetto alla posizione di prima (oltre 15 m)
-  _meTurn(lat, lon) {
-    if (this._me && lat != null && lon != null && distM([this._me.lat, this._me.lon], [lat, lon]) > 15) {
-      this._meDir = bearing([this._me.lat, this._me.lon], [lat, lon]);
+  // direzione del mezzo fuori dalla guida (la punta va dove si sta andando, niente "granchio"):
+  // - in movimento la direzione di marcia data dal GPS (heading, sopra ~5 km/h);
+  // - altrimenti dallo spostamento accumulato: ogni 12 m da dove si era (prima si guardava solo la distanza tra due
+  //   posizioni di fila, > 15 m: con una posizione al secondo sotto i 54 km/h la direzione non cambiava quasi mai)
+  _meTurn(lat, lon, heading = null, speed = null) {
+    if (lat == null || lon == null) return;
+    if (heading != null && Number.isFinite(+heading) && speed != null && +speed > 1.5) {
+      this._meDir = ((+heading % 360) + 360) % 360;
+      this._meAnchor = { lat, lon };
+      return;
     }
+    const a = this._meAnchor || (this._me ? { lat: this._me.lat, lon: this._me.lon } : null);
+    if (!a) { this._meAnchor = { lat, lon }; return; }
+    if (distM([a.lat, a.lon], [lat, lon]) > 12) {
+      this._meDir = bearing([a.lat, a.lon], [lat, lon]);
+      this._meAnchor = { lat, lon };
+    } else if (!this._meAnchor) this._meAnchor = a;
   }
 
   // Fuori dalla navigazione la mappa non seguiva il mezzo: spostandosi usciva dal centro fino a sparire e non si
