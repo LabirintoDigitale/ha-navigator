@@ -2889,6 +2889,7 @@ class NavigatorPanel extends HTMLElement {
       this._idleWatch = window.navigator.geolocation.watchPosition((pos) => {
         if (this._nav) return;
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
+        this._fixAt = Date.now(); // subito: i tasti all'arrivo (qui sotto) guardano se il GPS è recente
         this._meTurn(lat, lon);
         this._me = { lat, lon, src: "gps" };
         this._drawMarkers();
