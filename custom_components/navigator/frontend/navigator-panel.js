@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.12";
+const PANEL_VERSION = "1.24.13";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10340,8 +10340,12 @@ class NavigatorPanel extends HTMLElement {
             const offl = !window.navigator.onLine || this._hass?.connection?.connected === false;
             if (st?.attributes?.naviha_id && st.attributes.naviha_id === window.NaviHAApp?.playerId?.() && ap?.title
                 && (offl || nn(ap.title) !== nn(st.attributes.media_title))) {
-              st = { ...st, state: ap.state || st.state, attributes: { ...st.attributes, media_title: ap.title, media_artist: ap.artist || "",
-                entity_picture: this._covers?.get(nn(ap.title)) || "" } };
+              // copertina: quella scaricata in anticipo; se è ancora lo stesso brano di Home Assistant resta quella già
+              // mostrata (prima senza rete spariva anche la copertina del brano in corso)
+              const same = nn(ap.title) === nn(st.attributes.media_title);
+              st = { ...st, state: ap.state || st.state, attributes: { ...st.attributes, media_title: ap.title,
+                media_artist: ap.artist || (same ? st.attributes.media_artist : "") || "",
+                entity_picture: this._covers?.get(nn(ap.title)) || (same ? st.attributes.entity_picture : "") || "" } };
             }
           } catch (e) { /* niente */ }
           const sk = `${eid}=${st ? st.state : "assente"}`;
@@ -10817,8 +10821,22 @@ class NavigatorPanel extends HTMLElement {
   // copertine dei brani in coda scaricate in anticipo (con la rete) e tenute in memoria: senza rete, quando l'app fa
   // partire da sola il brano dopo, la finestra della musica mostra comunque titolo e copertina
   async _coverPrefetch() {
-    if (!this._pq?.length || !window.navigator.onLine || this._covBusy) return;
+    if (!window.navigator.onLine || this._covBusy) return;
     const nn = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9àèéìòù]+/g, "");
+    // anche la copertina del brano in corso (quella che manda Home Assistant), così resta pure quando la rete se ne va
+    try {
+      const me = Object.values(this._hass?.states || {}).find((x) => x.attributes?.naviha_id && x.attributes.naviha_id === window.NaviHAApp?.playerId?.());
+      const t = nn(me?.attributes?.media_title), pic = me?.attributes?.entity_picture;
+      if (t && pic && !(this._covers ||= new Map()).has(t) && this._covCur !== t) {
+        this._covCur = t;
+        const blob = await (await fetch(pic)).blob();
+        if (blob.size && blob.size < 2_000_000) {
+          const url = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(blob); });
+          this._covers.set(t, url);
+        }
+      }
+    } catch (e) { /* niente */ }
+    if (!this._pq?.length) return;
     const cur = nn(this._appPlayer?.title);
     let i = cur ? this._pq.findIndex((x) => nn(x.title) === cur) : -1;
     const next = this._pq.slice(Math.max(0, i), Math.max(0, i) + 4).filter((x) => x.thumb && !(this._covers ||= new Map()).has(nn(x.title)));
