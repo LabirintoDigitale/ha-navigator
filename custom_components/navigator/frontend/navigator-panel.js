@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.36";
+const PANEL_VERSION = "1.24.37";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10479,11 +10479,42 @@ class NavigatorPanel extends HTMLElement {
       if (["playing", "buffering"].includes(this._hass.states?.[ent]?.state) || ["playing", "buffering", "paused"].includes(nav.state)) {
         this._alog(`${a.id}: apertura, la musica è già in corso`); return;
       }
-      const el = this.$(`addon-${a.id}`);
+      const el = this.$(`addon-${a.id}`) || document.createElement("div");
       this._alog(`${a.id}: apertura → riparte l'ultima playlist "${j.title}"`);
-      if (el) this._addonLoading(el, j.title || "");
-      try { await this._addonButton(a, el || document.createElement("div"), pb); }
-      catch (e) { if (el) this._addonLoading(el, null); }
+      this._addonLoading(el, j.title || "");
+      // come toccare la playlist nell'elenco (non come ▶, che riprendeva la vecchia coda di Music Assistant e restava
+      // "in attesa"): brani letti, ordine (casuale di NaviHA se scelto), coda a Music Assistant e a Home Assistant
+      const lb = (a.window.buttons || []).find((x) => x.list);
+      const bent = lb?.list?.browse ? this._addonFill(lb.list.browse, this._addonVarsA(a)) : ent; // lo stesso lettore dell'elenco
+      try {
+        if (j.rand) { if (!(await this._randStart(a, bent))) this._addonLoading(el, null); return; }
+        const id = j.id || j.uri;
+        let tr = [];
+        if (!j.cyc) {
+          try {
+            const node = await this._hass.callWS({ type: "media_player/browse_media", entity_id: bent, media_content_id: id,
+              media_content_type: j.type || j.mt || "playlist" });
+            tr = (node.children || []).filter((x) => x.can_play && x.media_content_id).map((x) => ({ id: x.media_content_id, title: x.title, thumb: x.thumbnail || "" }));
+          } catch (e) { this._alog(`${a.id}: apertura, playlist non letta (${e.message || e}): parte intera`); }
+        }
+        if (tr.length) {
+          let sh = "0";
+          try { sh = localStorage.getItem(`${STORE_KEY}-shuf-${a.id}`) || "0"; } catch (e) { /* niente */ }
+          const order = tr.slice();
+          if (sh === "1") for (let k = order.length - 1; k > 0; k--) { const r = Math.floor(Math.random() * (k + 1)); [order[k], order[r]] = [order[r], order[k]]; }
+          await this._hass.callService("media_player", "shuffle_set", { entity_id: bent, shuffle: false }).catch(() => { /* niente */ });
+          await this._hass.callService("music_assistant", "play_media", { entity_id: bent, media_id: order.slice(0, 200).map((x) => x.id), media_type: "track", enqueue: "replace" });
+          this._sendPlayerQueue(bent, order.slice(0, 200));
+          this._alog(`${a.id}: apertura, playlist "${j.title}": ${order.length} brani${sh === "1" ? " mescolati" : ""}`);
+        } else if (j.uri) {
+          await this._hass.callService("music_assistant", "play_media", { entity_id: bent, media_id: j.uri, media_type: j.mt || undefined, enqueue: "replace" });
+        } else {
+          await this._hass.callService("media_player", "play_media", { entity_id: bent, media_content_id: j.id, media_content_type: j.type });
+        }
+      } catch (e) {
+        this._addonLoading(el, null);
+        this._alog(`${a.id}: apertura, ripartenza ERRORE ${e.message || e.code || e}`);
+      }
       return;
     }
   }
