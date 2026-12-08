@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.37";
+const PANEL_VERSION = "1.24.38";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -12294,6 +12294,16 @@ class NavigatorPanel extends HTMLElement {
         }
         try { await this._hass.callService("media_player", svc2, { entity_id: nav.entity_id }); }
         catch (err) { this._msg(`${a.name}: ${err.message || err}`); }
+        return;
+      }
+      // ■ con un lettore NaviHA: si ferma come una pausa. Così il brano resta in finestra con la copertina, la coda
+      // resta e i brani già scaricati in anticipo pure; ▶ riparte subito dal punto in cui era (prima lo stop svuotava
+      // tutto: finestra "in attesa", niente brano e niente scaricato in anticipo)
+      if (nav && /\.media_stop$/.test(b.service) && ["playing", "buffering", "paused"].includes(navSt)) {
+        this._alog(`${a.id}: ■ su lettore NaviHA → pausa (resta il brano)${mine ? " (diretto all'app)" : ""}`);
+        if (mine) { try { A.mediaCmd(JSON.stringify({ cmd: "pause", seq: `pnl-${Date.now()}` })); } catch (e) { /* app vecchia */ } }
+        this._hass.callService("media_player", "media_pause", { entity_id: nav.entity_id }).catch(() => { /* niente */ });
+        if (ent !== nav.entity_id) this._hass.callService("media_player", "media_pause", { entity_id: ent }).catch(() => { /* niente */ });
         return;
       }
       if (nav && /\.media_stop$/.test(b.service)) this._hass.callService("media_player", "media_stop", { entity_id: nav.entity_id }).catch(() => { /* niente */ });
