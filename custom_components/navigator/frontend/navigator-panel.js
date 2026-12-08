@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.22";
+const PANEL_VERSION = "1.24.23";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -996,7 +996,11 @@ function wxIcon(kind) {
     case "fog": return cl('<g stroke="#b6c0ca" stroke-width="2" stroke-linecap="round"><line x1="5.5" y1="20" x2="16" y2="20"/><line x1="8" y1="23" x2="18.5" y2="23"/></g>');
     case "wind": return wrap('<g fill="none" stroke="#8fa0b0" stroke-width="2" stroke-linecap="round"><path d="M3 9h11a2.6 2.6 0 1 0-2.6-2.6"/><path d="M3 14h15a2.6 2.6 0 1 1-2.6 2.6"/></g>');
     case "ice": return wrap('<g stroke="#49c7ff" stroke-width="2" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="21"/><line x1="4" y1="7.5" x2="20" y2="16.5"/><line x1="20" y1="7.5" x2="4" y2="16.5"/></g>');
-    case "cold": return wrap('<path d="M12 4a1 1 0 0 1 1 1v9.3a3.2 3.2 0 1 1-2 0V5a1 1 0 0 1 1-1z" fill="#8fd0ff" stroke="#4a7fb0" stroke-width="1"/>');
+    // freddo: termometro blu con in cima un cristallo di ghiaccio (si capisce subito che è "gelo", non un segnaposto)
+    case "cold": return wrap('<g stroke="#2f8fe0" stroke-width="1.3" stroke-linecap="round" fill="none"><path d="M12 .9v7.2M8.9 2.7l6.2 3.6M15.1 2.7L8.9 6.3"/>'
+      + '<path d="M10.9 1.4L12 2.4l1.1-1M10.9 7.6l1.1-1 1.1 1M8.7 4.1l1.4.4-.3 1.4M15.3 4.1l-1.4.4.3 1.4" stroke-width="1"/></g>'
+      + '<path d="M12 10a1 1 0 0 1 1 1v4.6a3 3 0 1 1-2 0V11a1 1 0 0 1 1-1z" fill="#8fd0ff" stroke="#4a7fb0" stroke-width="1"/>'
+      + '<circle cx="12" cy="18.3" r="1.6" fill="#2f8fe0"/>');
     default: return cl('');
   }
 }

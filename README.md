@@ -12,7 +12,7 @@ Cerca un indirizzo o un'attività, imposta partenza, tappe e destinazione e calc
 Fino a **tre itinerari alternativi** con durata, km e orario di arrivo, anche con **tappe** tra partenza e arrivo; le **tratte a
 pagamento** in arancione, da togliere tutte o una per una. Anche in 3D si vedono tutti insieme sul rilievo: quello scelto in blu,
 con le frecce del verso di marcia, le alternative più chiare (si sceglie dall'elenco, nella mappa 2D anche toccando la linea), e sulla croce già l'ora di
-arrivo prevista. I **termometri blu** lungo la strada sono gli avvisi del **meteo lungo il percorso**: lì, quando ci passerai, è
+arrivo prevista. I **termometri blu** lungo la strada (con il cristallo di ghiaccio in cima, dalla versione 1.24.23) sono gli avvisi del **meteo lungo il percorso**: lì, quando ci passerai, è
 prevista una temperatura bassa.
 
 <table align="center"><tr>
