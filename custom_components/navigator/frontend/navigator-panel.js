@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.31";
+const PANEL_VERSION = "1.24.32";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3089,13 +3089,10 @@ class NavigatorPanel extends HTMLElement {
       if (sp) sp.textContent = String(left);
       if (left <= 0) this._revoffHide();
     }, 1000);
-    el.querySelector(".no").onclick = () => { // annullata: per questo percorso non la si propone più
-      try { localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ ...r, off: true })); } catch (e) { /* niente */ }
-      this._dl("naviga inverso annullato");
-      this._revoffHide();
-    };
-    el.querySelector(".go").onclick = async () => {
-      this._revoffHide();
+    // il percorso al contrario si prepara SUBITO (da qui al punto di partenza): anche se la proposta sparisce, il tasto
+    // Parti fa il ritorno. Prima restava caricato il viaggio di prima e Parti riportava alla meta appena lasciata.
+    const prevPts = this._points.slice();
+    const loadBack = async () => {
       const here = this._me || me;
       // al contrario: le tappe in ordine inverso, la partenza è dove sei adesso
       const back = pts.slice(0, -1).reverse();
@@ -3104,6 +3101,23 @@ class NavigatorPanel extends HTMLElement {
       this._excluded = []; this._blocked = [];
       this._afterPointsChange(false);
       await this._compute(true);
+    };
+    const ready = loadBack().catch(() => { /* percorso non calcolato: lo rifà il tasto */ });
+    el.querySelector(".no").onclick = () => { // annullata: per questo percorso non la si propone più e torna quello di prima
+      try { localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ ...r, off: true })); } catch (e) { /* niente */ }
+      this._dl("naviga inverso annullato: torna il percorso di prima");
+      this._revoffHide();
+      ready.then(() => {
+        if (this._nav) return;
+        this._points = prevPts;
+        this._afterPointsChange(false);
+        this._compute(true);
+      });
+    };
+    el.querySelector(".go").onclick = async () => {
+      this._revoffHide();
+      await ready;
+      await loadBack(); // dalla posizione di adesso
       if (this._result && !this._nav) this._startNav(this._meSource() || "gps");
     };
   }
@@ -9938,9 +9952,11 @@ class NavigatorPanel extends HTMLElement {
       if (!p.warn?.length || to < 0 || to > 10000 || nav.wxSaid.has(p.along)) continue;
       nav.wxSaid.add(p.along);
       const w = p.warn[0];
-      this._navPopup("warn", `<span class="wxi" style="width:40px;height:40px">${wxIcon(w.kind)}</span>`, `${esc(w.txt)} tra ${fmtDist(to)}${p.temp != null ? `<br><b>${Math.round(p.temp)} °C</b>` : ""}`, 6000);
+      this._navPopup("warn", `<span class="wxi" style="width:40px;height:40px">${wxIcon(w.kind)}</span>`, `${esc(w.txt)} ${to < 300 ? "in questa zona" : `tra ${fmtDist(to)}`}${p.temp != null ? `<br><b>${Math.round(p.temp)} °C</b>` : ""}`, 6000);
       const say = w.kind === "chill" ? "possibile ghiaccio" : w.txt.toLowerCase();
-      this._speak(`Attenzione: ${say} tra ${fmtDist(to).replace("km", "chilometri").replace(" m", " metri")}`);
+      // già lì (meno di 300 m): "qui", non "tra 0 metri"
+      this._speak(to < 300 ? `Attenzione: ${say} in questa zona`
+        : `Attenzione: ${say} tra ${fmtDist(to).replace("km", "chilometri").replace(" m", " metri")}`);
       break;
     }
   }
