@@ -9,9 +9,15 @@ Cerca un indirizzo o un'attività, imposta partenza, tappe e destinazione e calc
 ## In breve
 
 ### 🗺️ Percorsi senza sorprese
-Fino a tre alternative con durata, km e orario di arrivo; le **tratte a pagamento** in arancione, da togliere tutte o una per una.
+Fino a **tre itinerari alternativi** con durata, km e orario di arrivo, anche con **tappe** tra partenza e arrivo; le **tratte a
+pagamento** in arancione, da togliere tutte o una per una. Anche in 3D si vedono tutti insieme sul rilievo: quello scelto in blu,
+con le frecce del verso di marcia, le alternative più chiare (si sceglie dall'elenco, nella mappa 2D anche toccando la linea), e sulla croce già l'ora di
+arrivo prevista.
 
-<p align="center"><img src="docs/images/screenshots/percorso.jpg" alt="Percorso con alternative e tratte a pagamento" width="640"></p>
+<table align="center"><tr>
+<td align="center" valign="top"><img src="docs/images/screenshots/percorso.jpg" alt="Percorso con alternative e tratte a pagamento" width="460"><br><sub>Alternative e pedaggi</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/alternative-3d.jpg" alt="Più itinerari in 3D sul rilievo: quello scelto in blu con le frecce, le alternative più chiare, una tappa e l'arrivo" width="200"><br><sub>Più itinerari in 3D, con una tappa</sub></td>
+</tr></table>
 
 ### 🏔️ Guida in 3D, con il paesaggio vero
 Col tasto **3D** la mappa si inclina: **rilievo del terreno**, **edifici**, e sopra ogni città o paese il suo **nome a grandi
