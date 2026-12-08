@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.38";
+const PANEL_VERSION = "1.24.39";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -8891,7 +8891,7 @@ class NavigatorPanel extends HTMLElement {
           ${FUEL_KINDS.map(([k, n]) => `<span class="chip ${s.fuelKind === k ? "on" : ""}" data-fkind="${k}">${esc(n)}</span>`).join("")}</div>
       </div>
       ${(this._addons || []).some((a) => (a.window?.buttons || []).some((b) => /\.media_play$/.test(b?.service || ""))) ? `<div class="grp"><h3>Musica</h3>
-        ${sw("musicAuto", "Riparte l'ultima playlist all'apertura", "Nell'app NaviHA: aprendo Navigator, se il lettore di questo telefono è fermo, riparte da sola l'ultima playlist (o radio) scelta. È ricordata per ogni utente in Home Assistant")}
+        ${sw("musicAuto", "Riparte l'ultima playlist all'apertura", "Nell'app NaviHA: aprendo Navigator, se il lettore di questo telefono è fermo, riparte da sola l'ultima playlist (o radio) scelta. Se l'ultima volta l'avevi fermata, la prepara in pausa: brano in finestra con la copertina e i successivi già scaricati, ▶ la fa partire subito. È ricordata per ogni utente in Home Assistant")}
       </div>` : ""}
       ${this._addonsHtml()}
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
@@ -10453,6 +10453,28 @@ class NavigatorPanel extends HTMLElement {
   // Apertura dell'app NaviHA: se il lettore di QUESTO telefono è fermo, riparte l'ultima playlist (o radio) scelta,
   // ricordata per utente anche in Home Assistant. Nella finestra della musica il cerchio che gira finché non suona.
   // Una volta per apertura e non due (le pagine del telefono e dell'auto si aprono insieme: parte solo la prima).
+  // ultima scelta sulla musica (suona / fermata): all'apertura dell'app decide se far suonare o solo preparare
+  _musIntent(v) {
+    try { localStorage.setItem(`${STORE_KEY}-musintent`, v); } catch (e) { /* niente */ }
+  }
+
+  // musica preparata ma in pausa: appena l'app comincia a caricare il brano lo si mette in pausa (prima che suoni)
+  _musHoldPaused(a, el, nav, A) {
+    const t0 = Date.now();
+    const tick = () => {
+      const st = this._appPlayer?.state;
+      if (st === "buffering" || st === "playing") {
+        try { A.mediaCmd(JSON.stringify({ cmd: "pause", seq: `pnl-${Date.now()}` })); } catch (e) { /* app vecchia */ }
+        this._hass.callService("media_player", "media_pause", { entity_id: nav.entity_id }).catch(() => { /* niente */ });
+        this._addonLoading(el, null);
+        this._alog(`${a.id}: apertura, brano pronto in pausa`);
+        return;
+      }
+      if (Date.now() - t0 < 30000) setTimeout(tick, 120); else this._addonLoading(el, null);
+    };
+    setTimeout(tick, 120);
+  }
+
   async _musicAutoStart() {
     if (this._musAutoDone || this._settings.musicAuto === false) return;
     const A = window.NaviHAApp;
@@ -10476,11 +10498,16 @@ class NavigatorPanel extends HTMLElement {
       let mine = false;
       try { mine = !!nav && A.playerId() === nav.attributes?.naviha_id; } catch (e) { mine = false; }
       if (!mine) { this._alog(`${a.id}: apertura, il lettore non è quello di questo telefono: niente ripartenza`); continue; }
-      if (["playing", "buffering"].includes(this._hass.states?.[ent]?.state) || ["playing", "buffering", "paused"].includes(nav.state)) {
-        this._alog(`${a.id}: apertura, la musica è già in corso`); return;
-      }
+      // stato VERO del lettore dell'app (quello in Home Assistant può essere rimasto quello di prima della chiusura)
+      const ap = this._appPlayer?.state;
+      if (["playing", "buffering", "paused"].includes(ap)) { this._alog(`${a.id}: apertura, la musica è già caricata (${ap})`); return; }
+      // l'ultima volta l'avevi fermata (■ o pausa): si prepara tutto (brano in finestra con la copertina, brani dopo
+      // scaricati in anticipo) ma resta in pausa; ▶ la fa partire subito
+      let ready = false;
+      try { ready = localStorage.getItem(`${STORE_KEY}-musintent`) === "pause"; } catch (e) { ready = false; }
       const el = this.$(`addon-${a.id}`) || document.createElement("div");
-      this._alog(`${a.id}: apertura → riparte l'ultima playlist "${j.title}"`);
+      this._alog(`${a.id}: apertura → ${ready ? "preparo in pausa" : "riparte"} l'ultima playlist "${j.title}"`);
+      if (ready) this._musHoldPaused(a, el, nav, A);
       this._addonLoading(el, j.title || "");
       // come toccare la playlist nell'elenco (non come ▶, che riprendeva la vecchia coda di Music Assistant e restava
       // "in attesa"): brani letti, ordine (casuale di NaviHA se scelto), coda a Music Assistant e a Home Assistant
@@ -12286,6 +12313,7 @@ class NavigatorPanel extends HTMLElement {
       const navSt = mine && this._appPlayer?.state ? this._appPlayer.state : nav?.state;
       if (nav && /\.media_play$/.test(b.service) && ["playing", "buffering", "paused"].includes(navSt)) {
         const svc2 = navSt === "paused" ? "media_play" : "media_pause";
+        this._musIntent(svc2 === "media_pause" ? "pause" : "play");
         this._alog(`${a.id}: lettore NaviHA ${navSt} → ${svc2}${mine ? " (diretto all'app)" : ""}`);
         if (mine) {
           try { A.mediaCmd(JSON.stringify({ cmd: navSt === "paused" ? "resume" : "pause", seq: `pnl-${Date.now()}` })); } catch (e) { /* app vecchia */ }
@@ -12301,6 +12329,7 @@ class NavigatorPanel extends HTMLElement {
       // tutto: finestra "in attesa", niente brano e niente scaricato in anticipo)
       if (nav && /\.media_stop$/.test(b.service) && ["playing", "buffering", "paused"].includes(navSt)) {
         this._alog(`${a.id}: ■ su lettore NaviHA → pausa (resta il brano)${mine ? " (diretto all'app)" : ""}`);
+        this._musIntent("pause");
         if (mine) { try { A.mediaCmd(JSON.stringify({ cmd: "pause", seq: `pnl-${Date.now()}` })); } catch (e) { /* app vecchia */ } }
         this._hass.callService("media_player", "media_pause", { entity_id: nav.entity_id }).catch(() => { /* niente */ });
         if (ent !== nav.entity_id) this._hass.callService("media_player", "media_pause", { entity_id: ent }).catch(() => { /* niente */ });
@@ -12333,6 +12362,7 @@ class NavigatorPanel extends HTMLElement {
         }
         if (last) {
           this._alog(`${a.id}: lettore fermo → riparte l'ultima scelta "${last.title}"`);
+          this._musIntent("play");
           try { await last.play(); this._msg(`▶ ${last.title}`); } catch (err) { this._alog(`${a.id}: ripartenza ERRORE ${err.message || err.code || err}`); this._msg(`${a.name}: ${err.message || err}`); }
           if (ent) setTimeout(() => this._alog(`${a.id}: ${ent} 3 s dopo: ${this._hass.states?.[ent]?.state ?? "assente"}`), 3000);
           return;
@@ -12442,6 +12472,7 @@ class NavigatorPanel extends HTMLElement {
       const i = +b.dataset.i;
       box.remove();
       this._addonLoading(el, items[i].title || "");
+      this._musIntent("play");
       try { await play(i); } catch (err) { this._addonLoading(el, null); this._msg(`${a.name}: ${err.message || err}`); }
     }));
   }
@@ -12583,6 +12614,7 @@ class NavigatorPanel extends HTMLElement {
           // subito alla finestra, con la rotellina e il nome finché la musica non parte davvero
           box.remove();
           this._addonLoading(el, c.title || "");
+          this._musIntent("play");
           // casuale su tutto l'archivio (playlist "random" di Music Assistant): lo gestisce NaviHA, 3 brani alla volta
           // (le playlist "a script" di Music Assistant, composte al momento: builtin://playlist/random_tracks, o un nome
           // con random/casuale; non quelle casuali di un solo artista o album)
