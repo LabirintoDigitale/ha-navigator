@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.33";
+const PANEL_VERSION = "1.24.34";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1830,6 +1830,15 @@ const STYLE = `
       radial-gradient(circle at 50% 40%, #fff6d8 0, #ffd77a 22%, #f5a83a 48%, #8a5a1c 78%, #3c2a12 100%); }
   .arrsq.on .n { color: #2b1b00; text-shadow: 0 1px 0 rgba(255,240,200,.6); }
   .arrsq.big { width: 128px; height: 128px; border-radius: 20px; } .arrsq.big .i { font-size: 52px; } .arrsq.big .n { font-size: 17px; }
+  /* cornice al neon gialla, staccata dal tasto, che si accende e si spegne piano: i tasti all'arrivo si notano subito */
+  .arrsq::after { content: ""; position: absolute; inset: -8px; border-radius: 21px; border: 3px solid #ffe14d; pointer-events: none;
+    animation: arrNeon 2.6s ease-in-out infinite; }
+  .arrsq.big::after { inset: -10px; border-radius: 29px; }
+  .arrsq.dragging-src::after { animation: none; }
+  @keyframes arrNeon {
+    0%, 100% { opacity: .12; border-color: #8a7a2a; box-shadow: none; }
+    50% { opacity: 1; border-color: #ffe14d;
+      box-shadow: 0 0 6px 1px rgba(255,214,0,.9), 0 0 18px 4px rgba(255,196,0,.55), inset 0 0 6px 1px rgba(255,214,0,.7); } }
   .arrask { position: absolute; z-index: 1020; left: 50%; top: 40%; transform: translate(-50%, -50%); background: var(--card-background-color, #fff);
     color: var(--primary-text-color, #212121); border-radius: 14px; padding: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.45); min-width: 240px; text-align: center; }
   .arrask .acts { display: flex; gap: 8px; margin-top: 12px; justify-content: center; }
