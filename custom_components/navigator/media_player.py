@@ -81,6 +81,9 @@ class NaviHAPlayer(MediaPlayerEntity):
         self._played = False  # il brano attuale ha suonato davvero (per riconoscerne la fine)
         self._stopped = False  # fermato apposta (stop): a fine brano non si passa al successivo
         self._nplay = 0  # quante play_media sono arrivate (per sapere se Music Assistant è già passato avanti)
+        self._offline: dict[str, float] = {}  # brani che l'app ha suonato da sola senza rete -> ora (da non ripetere)
+        self._skips = 0  # brani di fila saltati perché già suonati senza rete
+        self._refill_t = 0.0  # ultima ricarica della coda chiesta dall'app
         self._attr_unique_id = f"player_{pid}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "navigator")})
 
@@ -212,6 +215,16 @@ class NaviHAPlayer(MediaPlayerEntity):
                                 self._meta.get("title"))
         except asyncio.CancelledError:
             return
+        if url in self._offline and time.time() - self._offline[url] < 3 * 3600 and self._skips < 12 \
+                and self._active_ma:
+            # l'app l'ha già suonato da sola in galleria: Music Assistant era rimasto indietro, si passa oltre
+            self._offline.pop(url, None)
+            self._skips += 1
+            self._dlog("%r già suonato senza rete, salto al successivo", self._meta.get("title"))
+            await self.hass.services.async_call(
+                "media_player", "media_next_track", {"entity_id": self._active_ma}, blocking=False)
+            return
+        self._skips = 0
         self._dlog("all'app %r → %s", self._meta.get("title"),
                         "file" if url.startswith("/api/navigator/file/") else "stream")
         self._sent = True
@@ -220,11 +233,29 @@ class NaviHAPlayer(MediaPlayerEntity):
         if url.startswith("/api/navigator/file/"):
             self.hass.async_create_task(self._prefetch_next())
 
-    async def _prefetch_next(self) -> None:
-        """I 2 brani dopo quello attuale nella playlist (nell'ordine che il pannello ha mandato a Music Assistant, anche
-        casuale): l'app li scarica in anticipo, così partono subito e suonano anche in galleria o senza rete."""
+    @callback
+    def app_sync(self, title: str, ready: int, paths: list[str]) -> None:
+        """Notizie dall'app (a ogni ricollegamento e quando cambia qualcosa): i brani suonati da sola senza rete si
+        ricordano per saltarli; se è andata avanti da sola (titolo diverso da quello mandato) e ha pochi brani pronti,
+        appena torna la rete le si manda subito la coda dopo il brano che sta suonando, prima della galleria seguente."""
+        now = time.time()
+        for p in paths:
+            if p not in self._offline:
+                self._offline[p] = now
+        for p in [k for k, t in self._offline.items() if now - t > 3 * 3600]:
+            self._offline.pop(p, None)
+        mine = self._p.norm(self._meta.get("title"))
+        if title and self._p.norm(title) != mine and ready < 3 and now - self._refill_t > 45:
+            self._refill_t = now
+            self._dlog("l'app è andata avanti da sola fino a %r (%d brani pronti): ricarico la coda", title, ready)
+            self.hass.async_create_task(self._prefetch_next(title))
+
+    async def _prefetch_next(self, title: str | None = None) -> None:
+        """I 4 brani dopo quello attuale nella playlist (nell'ordine che il pannello ha mandato a Music Assistant, anche
+        casuale): l'app li scarica in anticipo, così partono subito e suonano anche in gallerie lunghe o senza rete
+        (4 brani: circa 15 minuti). Si saltano quelli che l'app ha già suonato da sola."""
         q = self._p.queues.get(self._pid) or []
-        want = self._p.norm(self._meta.get("title"))
+        want = self._p.norm(title or self._meta.get("title"))
         if not q or not want:
             self._dlog("brani successivi: %s", "nessun elenco di brani dal pannello (scegli un brano o una playlist "
                        "dall'elenco della musica)" if not q else "titolo del brano attuale sconosciuto")
@@ -237,10 +268,15 @@ class NaviHAPlayer(MediaPlayerEntity):
             self._dlog("brani successivi: %r non trovato nell'elenco della playlist", self._meta.get("title"))
             return
         urls, names = [], []
-        for x in q[idx + 1: idx + 3]:
+        for x in q[idx + 1: idx + 13]:
+            if len(urls) >= 4:
+                break
             real = await self.hass.async_add_executor_job(self._p.resolve_ref, x.get("id") or "", x.get("title") or "")
             if real:
-                urls.append(self._p.file_path(real))
+                fp = self._p.file_path(real)
+                if fp in self._offline:
+                    continue
+                urls.append(fp)
                 names.append(x.get("title"))
             else:
                 self._dlog("brano successivo %r (%s): file non trovato nelle cartelle della musica", x.get("title"), x.get("id"))

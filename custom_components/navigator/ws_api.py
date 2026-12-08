@@ -46,7 +46,7 @@ def async_setup(hass: HomeAssistant) -> None:
     for handler in (ws_info, ws_search, ws_reverse, ws_route, ws_place_save, ws_place_delete, ws_recent_clear, ws_nearby,
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
-                    ws_player_register, ws_player_subscribe, ws_player_state, ws_playlists, ws_player_queue,
+                    ws_player_register, ws_player_subscribe, ws_player_state, ws_player_sync, ws_playlists, ws_player_queue,
                     ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction, ws_junctions, ws_heights):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
@@ -855,6 +855,22 @@ def ws_player_queue(hass: HomeAssistant, connection: websocket_api.ActiveConnect
 def ws_player_state(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     st = {k: msg[k] for k in ("state", "volume", "position", "duration") if k in msg}
     _data(hass).players.set_state(msg["player_id"], st)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/player_sync",
+    vol.Required("player_id"): _PID,
+    vol.Optional("title"): vol.All(str, vol.Length(max=300)),
+    vol.Optional("queue_ready"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+    vol.Optional("paths"): vol.All([vol.All(str, vol.Length(max=1000))], vol.Length(max=50)),
+})
+@callback
+def ws_player_sync(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Dall'app: brano che sta suonando, brani pronti in coda e brani suonati da sola senza rete (galleria)."""
+    ent = _data(hass).players.entities.get(msg["player_id"])
+    if ent is not None and hasattr(ent, "app_sync"):
+        ent.app_sync(msg.get("title") or "", msg.get("queue_ready") or 0, msg.get("paths") or [])
     connection.send_result(msg["id"])
 
 

@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.26";
+const PANEL_VERSION = "1.24.27";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4221,7 +4221,14 @@ class NavigatorPanel extends HTMLElement {
 
   _tunnelEnter(rt, [a, b], along, t0 = Date.now()) {
     const nav = this._nav;
-    const v = Math.max(0, nav.speed || 0);
+    // velocità della stima: quella d'ingresso, ma non molto sotto quella prevista dal percorso per quel tratto.
+    // Spesso si entra rallentati (un bivio o una curva subito prima): con la sola velocità d'ingresso la stima restava
+    // indietro di oltre un chilometro in una galleria di 3 km e all'uscita la vista saltava avanti di colpo.
+    const v0 = Math.max(0, nav.speed || 0);
+    const exp = this._tunnelExpSpeed(rt, a, b);
+    const v = exp ? Math.max(v0, exp * 0.85) : v0;
+    this._dl(`galleria: dentro (${Math.round(b - a)} m) · ingresso ${Math.round(v0 * 3.6)} km/h · previsti `
+      + `${exp ? Math.round(exp * 3.6) : "?"} km/h · stima a ${Math.round(v * 3.6)} km/h`);
     // la stima parte dall'ultima posizione buona (e dal suo momento): il mezzo è già andato avanti nel frattempo.
     // Durata massima: il tempo per attraversarla con un buon margine (prima era almeno 90 s e la vista restava ferma)
     nav.tun = { rt, start: a, end: b, along0: along, t0, since: Date.now(), speed: v,
@@ -4231,7 +4238,29 @@ class NavigatorPanel extends HTMLElement {
     this._tunnelStep();
   }
 
+  // velocità prevista dal percorso (m/s) nel tratto della galleria: dalle manovre che lo coprono (tempo e lunghezza)
+  _tunnelExpSpeed(rt, a, b) {
+    let len = 0;
+    let time = 0;
+    for (const m of rt.maneuvers || []) {
+      const s0 = rt._cum[m.begin] ?? 0;
+      const s1 = rt._cum[Math.min(m.end ?? m.begin, rt._cum.length - 1)] ?? s0;
+      const ov = Math.min(s1, b) - Math.max(s0, a);
+      if (ov <= 0 || !(m.time > 0) || !(s1 > s0)) continue;
+      len += ov;
+      time += m.time * (ov / (s1 - s0));
+    }
+    const v = time > 0 ? len / time : 0;
+    return v > 3 && v < 40 ? v : 0; // fra ~10 e ~145 km/h, altrimenti non affidabile
+  }
+
   _tunnelExit() {
+    const t0 = this._nav?.tun;
+    if (t0) {
+      const est = Math.min(t0.end, t0.along0 + (t0.speed * (Date.now() - t0.t0)) / 1000);
+      this._dl(`galleria: fuori dopo ${Math.round((Date.now() - t0.since) / 1000)} s · stima a ${Math.round(est - t0.start)} m `
+        + `di ${Math.round(t0.end - t0.start)}`);
+    }
     clearInterval(this._tunTick);
     this._tunTick = null;
     if (this._nav) {
