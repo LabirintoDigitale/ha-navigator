@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.23";
+const PANEL_VERSION = "1.24.24";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9678,10 +9678,32 @@ class NavigatorPanel extends HTMLElement {
     const temps = wx.items.map((p) => p.temp).filter((t) => t != null);
     const warns = wx.items.flatMap((p) => (p.warn || []).map((w) => ({ ...w, p })));
     const range = temps.length ? `${Math.round(Math.min(...temps))}–${Math.round(Math.max(...temps))} °C` : "";
-    const list = warns.slice(0, 8).map(({ kind, txt, p }) => `<li><span class="wxi">${wxIcon(kind)}</span> <b>${esc(txt)}</b> · km ${Math.round(p.along / 1000)} · ${fmtClock(p.t)}${
-      p.temp != null ? ` · ${Math.round(p.temp)} °C` : ""}</li>`).join("");
+    // avvisi raggruppati in tratti (punti di fila con lo stesso avviso), su TUTTA la lunghezza del viaggio: prima si
+    // elencavano solo i primi 8 punti (~80-100 km) e il resto del percorso non compariva
+    const runs = [];
+    const open = new Map(); // tipo di avviso → tratto in corso
+    wx.items.forEach((p, k) => {
+      const kinds = new Set((p.warn || []).map((w) => w.kind));
+      for (const [kind, run] of open) if (!kinds.has(kind)) open.delete(kind); // tratto finito
+      for (const w of p.warn || []) {
+        const run = open.get(w.kind);
+        if (run && run.last === k - 1) { run.last = k; run.pts.push(p); continue; }
+        const nr = { kind: w.kind, txt: w.txt, last: k, pts: [p] };
+        open.set(w.kind, nr); runs.push(nr);
+      }
+    });
+    const rng = (a, b, f) => (a === b ? f(a) : `${f(a)}–${f(b)}`);
+    const list = runs.map(({ kind, txt, pts }) => {
+      const a = pts[0], b = pts[pts.length - 1];
+      const tt = pts.map((x) => x.temp).filter((t) => t != null).map(Math.round);
+      const lo = Math.min(...tt), hi = Math.max(...tt), deg = (t) => String(t).replace("-", "−");
+      const temp = tt.length ? ` · ${lo === hi ? `${deg(lo)} °C` : `da ${deg(lo)} a ${deg(hi)} °C`}` : "";
+      return `<li><span class="wxi">${wxIcon(kind)}</span> <b>${esc(txt)}</b> · km ${rng(Math.round(a.along / 1000), Math.round(b.along / 1000), String)}`
+        + ` · ${rng(a.t, b.t, fmtClock)}${temp}</li>`;
+    }).join("");
     return `<div class="sec"><h3>Meteo lungo il percorso <span class="muted" style="text-transform:none">Open-Meteo</span></h3>
-      <div>${warns.length ? `⚠ ${warns.length} ${warns.length === 1 ? "avviso" : "avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}</div>
+      <div>${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto con avvisi" : "tratti con avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}${
+        wx.items.length ? ` · ${Math.round(wx.items[wx.items.length - 1].along / 1000)} km controllati` : ""}</div>
       ${list ? `<ul class="wxlist">${list}</ul>` : ""}
       <div class="muted" style="font-size:11px;margin-top:4px">All'ora in cui passerai, partendo adesso.</div></div>`;
   }
