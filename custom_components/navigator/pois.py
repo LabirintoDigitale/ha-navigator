@@ -865,7 +865,7 @@ def _osm_fuels(tags: dict) -> list[dict]:
 # ---------------------------------------------------------------------- punti di interesse: categorie
 
 _POI_AMENITY = ["pharmacy", "hospital", "clinic", "restaurant", "fast_food", "cafe", "bar", "pub", "atm", "bank",
-                "charging_station", "fuel", "police", "post_office", "school", "place_of_worship"]
+                "charging_station", "fuel", "police", "post_office", "school", "place_of_worship", "parking"]
 _POI_SHOP = ["supermarket", "car_repair", "tyres", "tobacco"]
 _POI_TOURISM = ["hotel", "motel", "guest_house", "hostel"]
 _POI_KINDS = {
@@ -875,7 +875,7 @@ _POI_KINDS = {
     ("amenity", "atm"): "banca", ("amenity", "bank"): "banca",
     ("amenity", "charging_station"): "ricarica", ("amenity", "fuel"): "carburante",
     ("amenity", "police"): "polizia", ("amenity", "post_office"): "posta",
-    ("amenity", "school"): "scuola", ("amenity", "place_of_worship"): "chiesa",
+    ("amenity", "school"): "scuola", ("amenity", "place_of_worship"): "chiesa", ("amenity", "parking"): "parcheggio",
     ("shop", "tobacco"): "tabacchi", ("shop", "supermarket"): "supermercato", ("shop", "car_repair"): "officina", ("shop", "tyres"): "officina",
     ("tourism", "hotel"): "hotel", ("tourism", "motel"): "hotel", ("tourism", "guest_house"): "hotel",
     ("tourism", "hostel"): "hotel",
@@ -883,6 +883,8 @@ _POI_KINDS = {
 
 
 def _poi_kind(tags: dict) -> str | None:
+    if tags.get("amenity") == "parking" and tags.get("access", "") in ("private", "no", "customers", "permit"):
+        return None  # parcheggi privati o riservati ai clienti: non servono
     for key in ("amenity", "shop", "tourism"):
         kind = _POI_KINDS.get((key, tags.get(key, "")))
         if kind:
@@ -900,5 +902,5 @@ _POI_PHOTON = {
     "polizia": ("carabinieri", ["amenity:police"]), "posta": ("poste", ["amenity:post_office"]),
     "officina": ("officina", ["shop:car_repair", "shop:tyres"]), "scuola": ("scuola", ["amenity:school"]),
     "chiesa": ("chiesa", ["amenity:place_of_worship"]),
-    "tabacchi": ("tabacchi", ["shop:tobacco"]),
+    "tabacchi": ("tabacchi", ["shop:tobacco"]), "parcheggio": ("parcheggio", ["amenity:parking"]),
 }

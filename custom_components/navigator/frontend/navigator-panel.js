@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.39";
+const PANEL_VERSION = "1.24.40";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -720,6 +720,7 @@ const POI_KINDS = {
   posta: ["Uffici postali", "📮", "#d84315"], officina: ["Officine e gommisti", "🔧", "#455a64"],
   scuola: ["Scuole", "🏫", "#5d4037"], chiesa: ["Chiese", "⛪", "#757575"],
   tabacchi: ["Tabaccherie", "🚬", "#37474f"], autovelox: ["Autovelox fissi", "📷", "#e53935"],
+  parcheggio: ["Parcheggi", "🅿️", "#1e88e5"],
 };
 const POI_TILE = 0.02; // come nel backend
 // punti di interesse dalle mappe vettoriali OpenFreeMap (livello "poi", schema OpenMapTiles): la sottoclasse è il valore OSM
@@ -727,7 +728,7 @@ const OFM_POI = { pharmacy: "farmacia", hospital: "ospedale", clinic: "ospedale"
   restaurant: "ristorante", fast_food: "ristorante", cafe: "bar", bar: "bar", pub: "bar", bank: "banca", atm: "banca",
   hotel: "hotel", motel: "hotel", guest_house: "hotel", hostel: "hotel", charging_station: "ricarica", fuel: "carburante",
   police: "polizia", post_office: "posta", car_repair: "officina", tyres: "officina", school: "scuola", place_of_worship: "chiesa",
-  tobacco: "tabacchi" };
+  tobacco: "tabacchi", parking: "parcheggio" };
 // pulsanti all'arrivo: domini ammessi e servizio da chiamare
 const ARR_DOMAINS = ["cover", "lock", "switch", "light", "button", "input_button", "script", "scene", "input_boolean", "fan"];
 // icone disegnate dei tasti all'arrivo (i caratteri come ⏻ su molti telefoni mancano e diventano un riquadro)
