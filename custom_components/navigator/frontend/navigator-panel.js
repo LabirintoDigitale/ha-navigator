@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.41";
+const PANEL_VERSION = "1.24.42";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9840,9 +9840,9 @@ class NavigatorPanel extends HTMLElement {
     box.innerHTML = "";
     if (!show) return;
     const big = this._isCarScreen();
-    const size = big ? 128 : 78, gap = 10;
+    const size = big ? 128 : 78, gap = big ? 30 : 24; // spazio per la cornice al neon (8-10 px per lato) senza che si tocchino
     const bot = this.$("navbot");
-    const baseY = wrap.clientHeight - (bot && !bot.hidden ? bot.offsetHeight + 34 : 30) - size;
+    const baseY = wrap.clientHeight - (bot && !bot.hidden ? bot.offsetHeight + 40 : 36) - size;
     ids.forEach((id, i) => {
       const st = this._hass.states[id];
       const b = document.createElement("button");
@@ -9851,7 +9851,7 @@ class NavigatorPanel extends HTMLElement {
       b.title = `${st.attributes.friendly_name || id} (tieni premuto per spostarlo)`;
       b.innerHTML = `<span class="i">${arrSvg(this._arrIcon(id))}</span><span class="n">${esc(st.attributes.friendly_name || id)}</span>`;
       // posto predefinito: in fila in basso a sinistra; poi quello scelto (tenendo premuto e trascinando)
-      b.style.left = `${10 + i * (size + gap)}px`;
+      b.style.left = `${(big ? 16 : 14) + i * (size + gap)}px`;
       b.style.top = `${Math.max(60, baseY)}px`;
       box.appendChild(b);
       this._applyFloat(b.id, `arr:${id}`);
