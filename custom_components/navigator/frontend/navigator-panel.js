@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.28";
+const PANEL_VERSION = "1.24.29";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3805,7 +3805,7 @@ class NavigatorPanel extends HTMLElement {
     if (source === "gps") {
       this._nav.watch = window.navigator.geolocation.watchPosition(
         (pos) => (this._fixAt = Date.now(), this._onFix({ lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || 0,
-          heading: pos.coords.heading, speed: pos.coords.speed })),
+          heading: pos.coords.heading, speed: pos.coords.speed, ts: pos.timestamp })),
         (err) => {
           if (err.code === 1) { this._stopNav(); this._gpsHelp(); return; } // permesso negato
           this._navPopup("warn", "📡", `GPS non disponibile: ${esc(err.message)}`, 4000);
@@ -3894,7 +3894,8 @@ class NavigatorPanel extends HTMLElement {
     // la persona non ha velocità e direzione: si leggono dal dispositivo che le fornisce la posizione
     const tr = this._hass.states[st.attributes.source] || st;
     const num = (v) => (typeof v === "number" && v >= 0 ? v : null);
-    this._onFix({ lat, lon, acc: acc || 0, speed: num(tr.attributes.speed), heading: num(tr.attributes.course) });
+    this._onFix({ lat, lon, acc: acc || 0, speed: num(tr.attributes.speed), heading: num(tr.attributes.course),
+      ts: Date.parse(st.last_updated) || null });
   }
 
   // geometria del percorso: distanze progressive (m) e inizio di ogni tappa
@@ -3934,8 +3935,11 @@ class NavigatorPanel extends HTMLElement {
       this._dlFixAt = now;
       this._dl(`gps: ${(+fix.lat).toFixed(5)},${(+fix.lon).toFixed(5)} ±${Math.round(fix.acc ?? fix.accuracy ?? -1)}m `
         + `${fix.speed != null ? Math.round(fix.speed * 3.6) : "?"}km/h dir ${nav.dir != null ? Math.round(nav.dir) : "?"} `
-        + `· segue ${!!nav.follow} · ${this._3d ? "3D" : "2D"} zoom ${this._map?.getZoom?.()?.toFixed?.(1)}`);
+        + `· segue ${!!nav.follow} · ${this._3d ? "3D" : "2D"} zoom ${this._map?.getZoom?.()?.toFixed?.(1)}`
+        + ` · ritardo ${nav.lagMs != null ? Math.round(nav.lagMs) + "ms" : "?"} · anticipo ${this._predLead().toFixed(1)}s`);
     }
+    // ritardo della posizione (da quando il GPS l'ha misurata a quando arriva qui): serve ad anticipare il mezzo 3D
+    if (fix.ts && now - fix.ts >= 0 && now - fix.ts < 5000) nav.lagMs = nav.lagMs == null ? now - fix.ts : nav.lagMs * 0.8 + (now - fix.ts) * 0.2;
     if (nav.tun && this._tunnelGate(fix, now)) return; // in galleria: posizione stimata, il GPS non sposta la guida
     const prev = nav.fix;
     if (prev && !prev.est) { const gap = now - prev.time; if (gap > 0 && gap < 60000) nav.gapAvg = nav.gapAvg ? nav.gapAvg * 0.7 + gap * 0.3 : gap; }
@@ -5913,21 +5917,74 @@ class NavigatorPanel extends HTMLElement {
       this._carDisp = { lat: fix.lat, lon: fix.lon, dir };
       return;
     }
-    // il muso segue lo spostamento reale (se significativo), altrimenti resta com'è: così va sempre avanti
-    const moveDir = distM([from.lat, from.lon], [fix.lat, fix.lon]) > 4 ? bearing([from.lat, from.lon], [fix.lat, fix.lon]) : from.dir;
-    const dd = ((((moveDir - from.dir) % 360) + 540) % 360) - 180; // giro più corto per la direzione
-    const dur = Math.max(300, Math.min(1400, prev.time ? now - prev.time : 700));
-    this._carAnim = { t0: performance.now(), dur, from, to: { lat: fix.lat, lon: fix.lon }, dir0: from.dir, dd };
+    // Movimento a velocità costante, non "a scatti": prima ogni posizione partiva veloce e arrivava rallentando, e al
+    // punto GPS seguente ripartiva (un'ondata al secondo). Adesso si va dalla posizione mostrata a quella in cui il
+    // mezzo SARÀ al prossimo aggiornamento, e se questo tarda si prosegue un po' alla stessa velocità.
+    // Anticipo: il GPS arriva già vecchio (misura, invio, calcoli, disegno 3D): il mezzo si mostra dove è adesso,
+    // stimato dalla velocità lungo la strada del percorso (in curva segue la strada, non la corda).
+    const gap = Math.max(300, Math.min(1400, prev.time ? now - prev.time : 700));
+    const to = this._predictPos(fix, this._predLead() + gap / 1000);
+    const moveDir = distM([from.lat, from.lon], [to.lat, to.lon]) > 4 ? bearing([from.lat, from.lon], [to.lat, to.lon]) : from.dir;
+    const want = to.dir != null && distM([from.lat, from.lon], [to.lat, to.lon]) > 4 ? to.dir : moveDir;
+    const dd = ((((want - from.dir) % 360) + 540) % 360) - 180; // giro più corto per la direzione
+    this._carAnim = { t0: performance.now(), dur: gap, from, to, dir0: from.dir, dd };
     const step = () => {
       const a = this._carAnim;
       if (!a || !this._nav) return;
-      const t = Math.min(1, (performance.now() - a.t0) / a.dur);
-      const e = t * (2 - t); // partenza e arrivo morbidi
-      this._carDisp = { lat: a.from.lat + (a.to.lat - a.from.lat) * e, lon: a.from.lon + (a.to.lon - a.from.lon) * e, dir: a.dir0 + a.dd * e };
+      const t = Math.min(1.5, (performance.now() - a.t0) / a.dur); // oltre 1: il GPS tarda, si prosegue ancora un po'
+      const td = Math.min(1, t / 0.6); // la direzione si gira nella prima parte, poi resta
+      this._carDisp = { lat: a.from.lat + (a.to.lat - a.from.lat) * t, lon: a.from.lon + (a.to.lon - a.from.lon) * t,
+        dir: a.dir0 + a.dd * td * (2 - td) };
       if (this._3d && this._g3 && this._g3ok && this._settings.veh3d !== false) { try { this._drawVeh3d(); } catch (err) { /* vista 3D ricreata */ } }
-      if (t < 1) this._carRaf = requestAnimationFrame(step);
+      this._camFrame(); // la telecamera segue il mezzo mostrato fotogramma per fotogramma (non il punto GPS a scatti)
+      if (t < 1.5) this._carRaf = requestAnimationFrame(step);
     };
     this._carRaf = requestAnimationFrame(step);
+  }
+
+  // secondi di anticipo del mezzo 3D: il ritardo misurato delle posizioni più ~0,25 s di calcoli e disegno (0,3–1,5 s).
+  // Solo in movimento (sotto ~7 km/h niente: da fermi il GPS "balla") e mai in galleria (lì la posizione è già stimata).
+  _predLead() {
+    const nav = this._nav;
+    if (!nav || nav.tun || !nav.started || nav.arrived || (nav.speed || 0) < 2) return 0;
+    return Math.max(0.3, Math.min(1.5, (nav.lagMs ?? 600) / 1000 + 0.25));
+  }
+
+  // dove sarà il mezzo fra "secs" secondi alla velocità attuale: lungo il percorso se ci si è sopra, altrimenti dritto
+  _predictPos(pos, secs) {
+    const nav = this._nav;
+    const v = nav?.speed || 0;
+    const d = v * secs;
+    if (!nav || d < 1 || !this._result) return { lat: pos.lat, lon: pos.lon, dir: null };
+    const rt = this._result.routes?.[this._sel];
+    const sn = nav.snap;
+    if (rt?._cum && sn && sn.dist < 30 && !nav.rerouting) {
+      const total = rt._cum[rt._cum.length - 1];
+      const a0 = this._pointAt(rt, sn.along);
+      const a1 = this._pointAt(rt, Math.min(total, sn.along + d));
+      // si conserva lo scarto dalla linea (mezzo un po' a destra, calamita): si sposta solo lungo la strada
+      return { lat: pos.lat + (a1.ll[0] - a0.ll[0]), lon: pos.lon + (a1.ll[1] - a0.ll[1]), dir: a1.dir };
+    }
+    const br = ((nav.dir ?? nav.heading ?? 0) * Math.PI) / 180;
+    return { lat: pos.lat + (Math.cos(br) * d) / 110540,
+      lon: pos.lon + (Math.sin(br) * d) / (111320 * Math.cos((pos.lat * Math.PI) / 180)), dir: null };
+  }
+
+  // telecamera 3D in guida, a ogni fotogramma del movimento del mezzo: centro sul mezzo mostrato, mentre zoom,
+  // inclinazione e direzione (calcolati a ogni GPS da _sync3dCam) arrivano piano in 0,7 s
+  _camFrame() {
+    const c = this._camF;
+    const g = this._g3;
+    const d = this._carDisp;
+    const nav = this._nav;
+    if (!c || !g || !d || !nav?.follow || !this._isGuida() || !this._3d || this._from3d || this._g3interacting
+      || this._g3gest?.size || this._stepAnim || this._stepK != null || this._g3flying) return;
+    const k = Math.min(1, (performance.now() - c.t0) / 700);
+    const db = ((((c.b1 - c.b0) % 360) + 540) % 360) - 180;
+    try {
+      g.jumpTo({ center: [d.lon, d.lat], zoom: c.z0 + (c.z1 - c.z0) * k, pitch: c.p0 + (c.p1 - c.p0) * k,
+        bearing: c.b0 + db * k, padding: c.padding });
+    } catch (e) { /* vista 3D ricreata */ }
   }
 
   _drawMe3d() {
@@ -6923,8 +6980,15 @@ class NavigatorPanel extends HTMLElement {
       // Con easeTo MapLibre terrebbe la quota del punto di partenza per tutta l'animazione e la vista finiva sotto terra.
       let far = false;
       try { const c0 = g.getCenter(); far = distM([c0.lat, c0.lng], [pos.lat, pos.lon]) > 300; } catch (e) { /* vista non pronta */ }
-      if (far) { g.jumpTo(cam); this._g3thaw?.(); }
-      else g.easeTo({ ...cam, duration: 700, easing: (t) => t });
+      if (far) { this._camF = null; g.jumpTo(cam); this._g3thaw?.(); }
+      else if (guida && this._carAnim && this._carDisp) {
+        // il mezzo sta scorrendo: la telecamera lo segue a ogni fotogramma (_camFrame), niente animazione a parte.
+        // Prima la vista andava verso il punto GPS e il mezzo verso il suo: sullo schermo il mezzo "ballava".
+        if (g.isMoving()) g.stop();
+        this._camF = { t0: performance.now(), z0: g.getZoom(), z1: cam.zoom, p0: g.getPitch(), p1: cam.pitch ?? g.getPitch(),
+          b0: g.getBearing(), b1: cam.bearing ?? g.getBearing(), padding: cam.padding };
+        this._camFrame();
+      } else { this._camF = null; g.easeTo({ ...cam, duration: 700, easing: (t) => t }); }
     } else {
       this._g3key = null;
       if (this._g3flying) return; // "Centra" in 3D: la vista sta volando sul punto
