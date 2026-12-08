@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.27";
+const PANEL_VERSION = "1.24.28";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4116,7 +4116,7 @@ class NavigatorPanel extends HTMLElement {
     if (!added) return;
     this._tunVer = (this._tunVer || 0) + 1;
     const before = JSON.stringify(rt._tun?.list || []);
-    if (JSON.stringify(this._tunnelRanges(rt)) !== before) this._drawRoute();
+    if (JSON.stringify(this._tunnelRanges(rt)) !== before) { this._drawRoute(); this._carveSoon(); }
   }
 
   _collectTunnels() {
@@ -4149,7 +4149,7 @@ class NavigatorPanel extends HTMLElement {
     const rt = this._result?.routes[this._sel];
     if (!rt) return;
     const before = JSON.stringify(rt._tun?.list || []);
-    if (JSON.stringify(this._tunnelRanges(rt)) !== before) this._drawRoute();
+    if (JSON.stringify(this._tunnelRanges(rt)) !== before) { this._drawRoute(); this._carveSoon(); }
   }
 
   // tratti del percorso in galleria, in metri dall'inizio: [[da, a], ...]
@@ -6919,7 +6919,12 @@ class NavigatorPanel extends HTMLElement {
       const cam = this._clearCamera({ keepSide: guida, center: [pos.lon, pos.lat], zoom: z,
         bearing: guida && nav.dir != null ? nav.dir : g.getBearing(), pitch: guida ? this._pitch3d() : g.getPitch(),
         padding: pad || none });
-      g.easeTo({ ...cam, duration: 700, easing: (t) => t });
+      // salto grande (uscita da una galleria con la stima rimasta indietro, GPS ritrovato lontano): si va subito lì.
+      // Con easeTo MapLibre terrebbe la quota del punto di partenza per tutta l'animazione e la vista finiva sotto terra.
+      let far = false;
+      try { const c0 = g.getCenter(); far = distM([c0.lat, c0.lng], [pos.lat, pos.lon]) > 300; } catch (e) { /* vista non pronta */ }
+      if (far) { g.jumpTo(cam); this._g3thaw?.(); }
+      else g.easeTo({ ...cam, duration: 700, easing: (t) => t });
     } else {
       this._g3key = null;
       if (this._g3flying) return; // "Centra" in 3D: la vista sta volando sul punto
@@ -8991,10 +8996,19 @@ class NavigatorPanel extends HTMLElement {
     const rt = this._result?.routes?.[this._sel];
     const on = this._settings.carve !== false && !!rt && !!window.maplibregl?.addProtocol;
     const key = on ? `${rt.shape.length}|${rt.shape[0]}|${rt.shape[rt.shape.length - 1]}` : "";
+    // gallerie del percorso (si scoprono man mano che si caricano le mappe): cambiate, si rifà solo il profilo
+    const tkey = on ? JSON.stringify(this._tunnelRanges(this._geom(rt))) : "";
+    if (key === this._carveKey && tkey !== this._carveTkey && this._carveRaw?.key === key) {
+      this._carveTkey = tkey;
+      this._carveBuild(this._carveRaw, this._tunnelRanges(rt));
+      this._carveN = (this._carveN || 0) + 1;
+    }
     if (key === this._carveKey && (!g || this._carveApplied === this._carveN)) return;
     if (key !== this._carveKey) {
       this._carveKey = key;
+      this._carveTkey = tkey;
       this._carve = null;
+      this._carveRaw = null;
       if (on) {
         // punti ogni S metri lungo il percorso (al massimo 1500), con la quota dal servizio di Valhalla
         const r0 = this._geom(rt), total = r0._cum[r0._cum.length - 1];
@@ -9010,15 +9024,8 @@ class NavigatorPanel extends HTMLElement {
         try { hs = (await this._hass.callWS({ type: "navigator/heights", points: pts })).heights; } catch (e) { hs = null; }
         if (this._carveKey !== key) return;
         if (Array.isArray(hs) && hs.length === pts.length) {
-          const k = Math.max(1, Math.round(200 / S));
-          let sm = hs.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(hs.length - 1, i + k); j++) { sum += hs[j]; n++; } return sum / n; });
-          const dmax = S * 0.08; // pendenza massima 8%
-          for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
-          for (let i = sm.length - 2; i >= 0; i--) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
-          let s0 = Infinity, w0 = Infinity, n0 = -Infinity, e0 = -Infinity;
-          for (const [la, lo] of pts) { s0 = Math.min(s0, la); n0 = Math.max(n0, la); w0 = Math.min(w0, lo); e0 = Math.max(e0, lo); }
-          this._carve = { pts, h: sm, bbox: [s0 - 0.001, w0 - 0.001, n0 + 0.001, e0 + 0.001] };
-          this._dl?.(`strada scavata: ${pts.length} quote ogni ${Math.round(S)} m`);
+          this._carveRaw = { key, pts, hs, S };
+          this._carveBuild(this._carveRaw, this._tunnelRanges(r0));
         }
       }
       this._carveN = (this._carveN || 0) + 1;
@@ -9030,6 +9037,34 @@ class NavigatorPanel extends HTMLElement {
       src.setTiles([`${DEM_URL.replace(/^https:\/\//, "navc://")}?carve=${this._carve ? this._carveN : 0}`]);
       this._carveApplied = this._carveN;
     }
+  }
+
+  // profilo della strada scavata dalle quote grezze. In galleria le quote del servizio sono quelle della montagna SOPRA
+  // (anche centinaia di metri più su): lì la strada va dritta da un imbocco all'altro, come la galleria vera. Prima il
+  // profilo saliva sul monte e all'uscita la vista (centro e telecamera alla quota sbagliata) finiva sotto terra.
+  // gallerie nuove sul percorso: profilo rifatto, ma non a ogni riquadro di mappa che arriva (una volta ogni 5 s al più)
+  _carveSoon() {
+    if (this._carveSoonT) return;
+    this._carveSoonT = setTimeout(() => { this._carveSoonT = null; this._carveSync(); }, 5000);
+  }
+
+  _carveBuild(raw, tunnels) {
+    const { pts, S } = raw;
+    const hs = raw.hs.slice();
+    for (const [a, b] of tunnels || []) {
+      const i0 = Math.max(0, Math.floor((a - 20) / S)), i1 = Math.min(hs.length - 1, Math.ceil((b + 20) / S));
+      if (i1 - i0 < 2) continue;
+      for (let i = i0 + 1; i < i1; i++) hs[i] = hs[i0] + ((hs[i1] - hs[i0]) * (i - i0)) / (i1 - i0);
+    }
+    const k = Math.max(1, Math.round(200 / S));
+    let sm = hs.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(hs.length - 1, i + k); j++) { sum += hs[j]; n++; } return sum / n; });
+    const dmax = S * 0.08; // pendenza massima 8%
+    for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
+    for (let i = sm.length - 2; i >= 0; i--) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
+    let s0 = Infinity, w0 = Infinity, n0 = -Infinity, e0 = -Infinity;
+    for (const [la, lo] of pts) { s0 = Math.min(s0, la); n0 = Math.max(n0, la); w0 = Math.min(w0, lo); e0 = Math.max(e0, lo); }
+    this._carve = { pts, h: sm, bbox: [s0 - 0.001, w0 - 0.001, n0 + 0.001, e0 + 0.001] };
+    this._dl?.(`strada scavata: ${pts.length} quote ogni ${Math.round(S)} m · ${(tunnels || []).length} gallerie dritte`);
   }
 
   async _carveTile(z, x, y, buf) {
