@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.24";
+const PANEL_VERSION = "1.24.25";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9677,7 +9677,8 @@ class NavigatorPanel extends HTMLElement {
     if (wx.error) return `<div class="sec"><h3>Meteo lungo il percorso</h3><div class="muted">${esc(wx.error)}</div></div>`;
     const temps = wx.items.map((p) => p.temp).filter((t) => t != null);
     const warns = wx.items.flatMap((p) => (p.warn || []).map((w) => ({ ...w, p })));
-    const range = temps.length ? `${Math.round(Math.min(...temps))}–${Math.round(Math.max(...temps))} °C` : "";
+    const mn = (t) => String(Math.round(t)).replace("-", "−");
+    const range = temps.length ? `da ${mn(Math.min(...temps))} a ${mn(Math.max(...temps))} °C` : "";
     // avvisi raggruppati in tratti (punti di fila con lo stesso avviso), su TUTTA la lunghezza del viaggio: prima si
     // elencavano solo i primi 8 punti (~80-100 km) e il resto del percorso non compariva
     const runs = [];
@@ -9701,11 +9702,13 @@ class NavigatorPanel extends HTMLElement {
       return `<li><span class="wxi">${wxIcon(kind)}</span> <b>${esc(txt)}</b> · km ${rng(Math.round(a.along / 1000), Math.round(b.along / 1000), String)}`
         + ` · ${rng(a.t, b.t, fmtClock)}${temp}</li>`;
     }).join("");
-    return `<div class="sec"><h3>Meteo lungo il percorso <span class="muted" style="text-transform:none">Open-Meteo</span></h3>
-      <div>${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto con avvisi" : "tratti con avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}${
+    // richiudibile (chiusa di default, la scelta resta): nell'intestazione il riassunto, sotto i tratti con gli avvisi
+    const sum = `${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto" : "tratti"}` : "☀️ nessun problema"}${range ? ` · ${range}` : ""}`;
+    return `<div class="sec">${this._secHead("meteo", `Meteo lungo il percorso <span class="muted" style="text-transform:none">${sum}</span>`)}
+      <div class="cbbody"><div>${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto con avvisi" : "tratti con avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}${
         wx.items.length ? ` · ${Math.round(wx.items[wx.items.length - 1].along / 1000)} km controllati` : ""}</div>
       ${list ? `<ul class="wxlist">${list}</ul>` : ""}
-      <div class="muted" style="font-size:11px;margin-top:4px">All'ora in cui passerai, partendo adesso.</div></div>`;
+      <div class="muted" style="font-size:11px;margin-top:4px">All'ora in cui passerai, partendo adesso (Open-Meteo).</div></div></div>`;
   }
 
   // guida: avviso quando un punto con meteo brutto è a meno di 10 km davanti
