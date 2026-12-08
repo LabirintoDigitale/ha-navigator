@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.40";
+const PANEL_VERSION = "1.24.41";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1360,6 +1360,26 @@ const STYLE = `
   button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
   button.icon { padding: 4px 7px; border: none; background: none; font-size: 16px; color: var(--secondary-text-color); }
   button.icon:hover { color: var(--primary-color); }
+  /* itinerari salvati: "combobox" accanto alla scritta Itinerario e popup a tutta altezza */
+  .sec h3.ith3 { flex-wrap: wrap; row-gap: 4px; }
+  .ith { display: inline-flex; align-items: center; gap: 8px; }
+  .itcombo { font: inherit; font-size: 12px; text-transform: none; letter-spacing: 0; padding: 3px 8px; border-radius: 7px;
+    border: 1px solid var(--divider-color); background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+  .itdlg { width: min(480px, 94vw); background: var(--card-background-color, #fff); color: var(--primary-text-color);
+    border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); display: flex; flex-direction: column; }
+  .itdlg.full { height: 94vh; height: 94dvh; }
+  .itdlg .hd { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--divider-color); }
+  .itdlg .hd h2 { margin: 0; font-size: 19px; font-weight: 500; flex: 1; }
+  .itdlg .bd { padding: 14px 16px; }
+  .itdlg .ft { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 14px; }
+  .itlist { flex: 1; overflow-y: auto; }
+  .itrow { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--divider-color); cursor: pointer; }
+  .itrow:active, .itrow:hover { background: rgba(127,127,127,.12); }
+  .itrow .tx { flex: 1; min-width: 0; }
+  .itrow .nm { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .itrow .sub { font-size: 12px; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .itrow .del { border: none; background: none; font-size: 20px; padding: 6px 4px 6px 12px; margin-left: auto; }
+  .itempty { padding: 30px 16px; text-align: center; color: var(--secondary-text-color); }
   button.link { border: none; background: none; color: var(--primary-color); padding: 2px 4px; font-size: 13px; }
   .suggest { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 50; max-height: 330px; overflow-y: auto;
     background: var(--card-background-color, #fff); border: 1px solid var(--divider-color); border-radius: 8px;
@@ -2391,7 +2411,9 @@ class NavigatorPanel extends HTMLElement {
           </div>
           <div class="sec" id="vehsec"></div>
           <div class="sec">
-            <h3>Itinerario <span><button class="link" id="swap" title="Inverti partenza e arrivo">⇅ Inverti</button>
+            <h3 class="ith3"><span class="ith">Itinerario <button class="itcombo" id="itload" title="Carica un itinerario salvato">Salvati ▾</button></span>
+              <span><button class="link" id="itsave" title="Salva questo itinerario con una breve descrizione">💾 Salva</button>
+              <button class="link" id="swap" title="Inverti partenza e arrivo">⇅ Inverti</button>
               <button class="link" id="clear" title="Svuota l'itinerario">✕ Svuota</button></span></h3>
             <div class="pts" id="pts"></div>
             <button class="link" id="addstop">＋ Aggiungi tappa</button>
@@ -2658,6 +2680,8 @@ class NavigatorPanel extends HTMLElement {
       this.$("planh").classList.add("open");
       this._planSync();
     });
+    $("itsave").addEventListener("click", () => this._itinSaveDlg());
+    $("itload").addEventListener("click", () => this._itinListDlg());
     for (const k of ["tolls", "highways", "ferries"]) {
       const cb = $(`av_${k}`);
       cb.checked = !!this._avoid[k];
@@ -3469,6 +3493,94 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // ----------------------------------------------------------------- itinerario
+
+  // itinerari salvati: nelle impostazioni dell'utente (salvate anche in Home Assistant), con una breve descrizione.
+  // "La mia posizione" resta tale: caricato, si parte da dove si è in quel momento.
+  _itinDlg(full) {
+    this._itinClose();
+    const w = document.createElement("div");
+    w.className = "setwrap";
+    w.innerHTML = `<div class="itdlg ${full ? "full" : ""}"></div>`;
+    w.addEventListener("click", (e) => { if (e.target === w) this._itinClose(); });
+    this.shadowRoot.appendChild(w);
+    this._itinW = w;
+    return w.firstElementChild;
+  }
+
+  _itinClose() { this._itinW?.remove(); this._itinW = null; }
+
+  _itinSaveDlg() {
+    const pts = this._points.filter(Boolean);
+    if (pts.length < 2) { window.alert("Scegli partenza e arrivo prima di salvare l'itinerario"); return; }
+    const nm = (p) => (p.name || "").replace(/^◎\s*/, "");
+    const d = this._itinDlg(false);
+    d.innerHTML = `<div class="hd"><h2>Salva itinerario</h2></div>
+      <div class="bd"><div class="muted" style="font-size:13px;margin-bottom:8px">${esc(pts.map(nm).join(" → "))}</div>
+        <input type="text" id="itdesc" placeholder="Breve descrizione (es. Casa → lavoro)" maxlength="80" style="width:100%;box-sizing:border-box"></div>
+      <div class="ft"><button id="itno">Annulla</button><button class="primary" id="itok">Salva</button></div>`;
+    const inp = d.querySelector("#itdesc");
+    inp.value = `${nm(pts[0])} → ${nm(pts[pts.length - 1])}`;
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    const ok = () => {
+      const name = inp.value.trim();
+      if (!name) { inp.focus(); return; }
+      const it = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, t: Date.now(), mode: this._mode,
+        avoid: { ...this._avoid },
+        points: this._points.map((p) => (!p ? null : p.me ? { me: true } : { name: p.name, address: p.address || "", lat: p.lat, lon: p.lon })) };
+      const list = (this._settings.itins || []).filter((x) => x.name !== name); // stesso nome: si sostituisce
+      this._settings.itins = [it, ...list].slice(0, 200);
+      this._saveSettings();
+      this._dl?.(`itinerario salvato: ${name}`);
+      this._itinClose();
+    };
+    d.querySelector("#itok").onclick = ok;
+    d.querySelector("#itno").onclick = () => this._itinClose();
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); if (e.key === "Escape") this._itinClose(); });
+  }
+
+  _itinListDlg() {
+    const d = this._itinDlg(true);
+    const draw = () => {
+      const list = this._settings.itins || [];
+      d.innerHTML = `<div class="hd"><h2>Itinerari salvati</h2><button class="icon" id="itx" title="Chiudi">✕</button></div>
+        <div class="itlist">${list.length ? list.map((it) => `<div class="itrow" data-id="${esc(it.id)}">
+          <div class="tx"><div class="nm">${esc(it.name)}</div>
+            <div class="sub">${esc((it.points || []).filter(Boolean).map((p) => (p.me ? "La mia posizione" : p.name || "")).join(" → "))}</div></div>
+          <button class="del" data-del="${esc(it.id)}" title="Togli dalla lista">🗑️</button></div>`).join("")
+        : `<div class="itempty">Nessun itinerario salvato.<br>Usa «💾 Salva» accanto a Itinerario.</div>`}</div>`;
+      d.querySelector("#itx").onclick = () => this._itinClose();
+      d.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const it = list.find((x) => x.id === b.dataset.del);
+        if (!it || !window.confirm(`Togliere «${it.name}» dagli itinerari salvati?`)) return;
+        this._settings.itins = list.filter((x) => x !== it);
+        this._saveSettings();
+        draw();
+      }));
+      d.querySelectorAll(".itrow").forEach((r) => r.addEventListener("click", () => {
+        const it = list.find((x) => x.id === r.dataset.id);
+        if (it) this._itinLoad(it);
+      }));
+    };
+    draw();
+  }
+
+  _itinLoad(it) {
+    this._itinClose();
+    const pts = (it.points || []).map((p) => (!p ? null : p.me ? this._mePoint() : { ...p }));
+    while (pts.length < 2) pts.push(null);
+    this._points = pts;
+    if (it.mode && MODES.some((m) => m[0] === it.mode)) this._mode = it.mode;
+    if (it.avoid) {
+      this._avoid = { ...this._avoid, ...it.avoid };
+      for (const k of ["tolls", "highways", "ferries"]) { const cb = this.$(`av_${k}`); if (cb) cb.checked = !!this._avoid[k]; }
+    }
+    this._excluded = [];
+    this._blocked = [];
+    this._renderModes();
+    this._dl?.(`itinerario caricato: ${it.name}`);
+    this._afterPointsChange(true);
+  }
 
   _renderModes() {
     const box = this.$("modes");
