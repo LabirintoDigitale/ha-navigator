@@ -6,26 +6,62 @@
 
 Cerca un indirizzo o un'attività, imposta partenza, tappe e destinazione e calcola il percorso in auto, moto, bici o a piedi. Se il percorso usa **tratte a pagamento** Navigator te le mostra sulla mappa e puoi **toglierle tutte** con un clic oppure **solo quelle che non vuoi pagare**, e il percorso viene ricalcolato.
 
-![Percorso con alternative e tratte a pagamento](docs/images/screenshots/percorso.jpg)
+## In breve
 
-### Novità: guida in 3D
+### 🗺️ Percorsi senza sorprese
+Fino a tre alternative con durata, km e orario di arrivo; le **tratte a pagamento** in arancione, da togliere tutte o una per una.
 
-Con il tasto **3D** la mappa si inclina e mostra il **rilievo del terreno** e gli **edifici in 3D**; in guida gira nella direzione di
-marcia e ti segue. Con **▲ / ▼** scegli la prospettiva, dalla vista dall'alto fino a quasi la telecamera dell'auto.
+<p align="center"><img src="docs/images/screenshots/percorso.jpg" alt="Percorso con alternative e tratte a pagamento" width="640"></p>
 
-<p align="center"><img src="docs/images/screenshots/guida-3d.jpg" alt="Guida in 3D sul satellite, con rilievo, edifici e percorso" width="360"></p>
+### 🏔️ Guida in 3D, con il paesaggio vero
+Col tasto **3D** la mappa si inclina: **rilievo del terreno**, **edifici**, e sopra ogni città o paese il suo **nome a grandi
+lettere bianche in rilievo** che fluttua nel paesaggio, sempre girato verso di te. In guida gira con la direzione di marcia; con
+**▲ / ▼** scegli la prospettiva, dall'alto fino a quasi la telecamera dell'auto. Con i **punti di interesse** accesi gli edifici di
+farmacie, ospedali, distributori e negozi prendono il colore della categoria e sopra fluttua l'icona.
 
-Con i **punti di interesse** accesi (⚙), in 3D gli edifici di farmacie, ospedali, distributori e negozi prendono il colore della
-categoria e sopra fluttua l'icona:
+<table align="center"><tr>
+<td align="center" valign="top"><img src="docs/images/screenshots/guida-3d.jpg" alt="Guida in 3D sul satellite, con rilievo, edifici e percorso" width="250"><br><sub>Guida in 3D</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/nomi-3d.jpg" alt="Vista 3D con rilievo, edifici e i nomi dei paesi in 3D che fluttuano sopra il paesaggio" width="200"><br><sub>Nomi dei paesi in 3D (Poggibonsi, Gavignano)</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/poi-3d.jpg" alt="Vista 3D con i punti di interesse: edifici colorati e icone sopra" width="300"><br><sub>Punti di interesse in 3D</sub></td>
+</tr></table>
 
-<p align="center"><img src="docs/images/screenshots/poi-3d.jpg" alt="Vista 3D con i punti di interesse: edifici colorati e icone sopra" width="480"></p>
+### 🚗 In auto, con l'app NaviHA e Android Auto
+Lo stesso pannello sullo schermo dell'auto, pensato per il dito e per un'occhiata veloce:
 
-In 3D il paesaggio è vero: colline e valli con il **rilievo del terreno**, gli **edifici** dei paesi e, sopra ogni città, paese o
-frazione, il suo **nome a grandi lettere bianche in rilievo** che fluttua nel paesaggio, sempre girato verso di te e più grande per
-i luoghi più importanti (nell'esempio Poggibonsi in primo piano e Gavignano sulla collina). Sulla mappa restano i punti di interesse,
-il riquadro della velocità e la croce con ora e zoom:
+- **barra verde** con la manovra, la distanza, le corsie, il **cartello del limite** e il tasto **🔊/🔇** della voce;
+- la croce **Navigator**: in alto l'**ora attuale**, in basso, in verde, l'**ora di arrivo**; al centro il logo che fa da
+  **giorno/notte** (acceso di giorno, spento di notte) tra lo **zoom − / +**, e in 3D le frecce dell'inclinazione;
+- il **riquadro dei km/h** con la velocità a cifre luminose, la batteria del telefono, la rete e da dove arriva il **GPS**
+  (dell'auto o del telefono);
+- appena parti senza percorso, le **mete probabili** (preferiti, recenti, viaggi già fatti verso cui ti stai avvicinando);
+- vicino a casa i **tasti delle automazioni** (cancello, garage, luci…) grandi da toccare.
 
-<p align="center"><img src="docs/images/screenshots/nomi-3d.jpg" alt="Vista 3D con rilievo, edifici e i nomi dei paesi in 3D che fluttuano sopra il paesaggio" width="320"></p>
+<table align="center"><tr>
+<td align="center" valign="top"><img src="docs/images/screenshots/auto-guida.jpg" alt="Guida sullo schermo dell'auto: barra verde, croce con ora attuale e ora di arrivo, add-on Musica, barra in basso" width="440"><br><sub>Guida in auto: ora attuale 10:11, arrivo 10:58</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/auto-musica.jpg" alt="Schermo dell'auto: velocità, Musica con la copertina, mete probabili e croce con l'ora di arrivo" width="440"><br><sub>Musica con copertina e mete probabili</sub></td>
+</tr></table>
+
+### 🎛️ Lo schermo come vuoi tu
+- **✥ Sposta e ingrandisci**: ogni riquadro (croce, velocità, barre, finestre degli add-on, tasti all'arrivo) si mette dove vuoi e
+  si fa più grande o più piccolo; le posizioni restano salvate in Home Assistant, separate per la guida e per la mappa normale.
+- **Nascondi automatico, a scelta**: decidi tu cosa sparisce dopo 10 secondi che non tocchi lo schermo (barra in basso, croce,
+  velocità, barra verde, ogni add-on) e cosa resta sempre; un tocco breve lo fa ricomparire. Si regola **per schermo** (telefono o
+  auto) e **per veicolo** del garage.
+- **Menu dei km/h**: toccando il riquadro della velocità, il **tipo di mappa** (stradale, topografica, satellite…), Navigator
+  visibile o nascosto, la **luminosità dello schermo dell'auto** (giorno e notte, con l'app NaviHA Bridge), il Telefono e gli
+  **add-on** da riaprire.
+
+### 🧩 Add-on: finestre sulla mappa
+- **🎵 Musica**: la musica di Music Assistant sul telefono, con **copertina**, titolo, brani in **coda**, ▶/⏸, ⏹, ⏭ e la scelta
+  della playlist; i brani del NAS si scaricano interi in anticipo, così una galleria non interrompe la musica.
+- **🛰️ Satellite**: l'immagine del **meteo dal satellite** che si aggiorna da sola, anche **sulla tua zona** con il pallino dove sei.
+- **📞 Telefono**: chiamate in arrivo e in corso, preferiti da chiamare con un tocco (app NaviHA).
+- In guida si attaccano alla barra in basso e se ne vede uno alla volta (▲▼ per passare al successivo). Puoi crearne di tuoi:
+  sono solo descrizioni, nessun codice. 📖 [Guida agli add-on](addons/README.md)
+
+### 🏠 Tutto dentro Home Assistant
+Tasti delle automazioni all'arrivo, sensori del viaggio in corso (arrivo, km, destinazione), **archivio dei viaggi**, **garage**
+dei veicoli, impostazioni salvate per utente: tutto con servizi **gratuiti e senza chiave**.
 
 ## Funzioni
 
@@ -176,10 +212,37 @@ Con un percorso calcolato premi **▶ Parti** (sulla mappa o nella sezione *Navi
 **ruota con la direzione di marcia** (avanti è sempre in alto, la destra è la destra del veicolo). Il veicolo, visto dall'alto,
 cambia col mezzo scelto (fuoristrada, moto, bicicletta o persona a piedi) e sta nel terzo basso dello schermo per vedere la strada davanti.
 
-La **barra in basso** contiene tutto: tempo, km e orario di arrivo e, sotto, **−** e **+** (zoom), **◎** (centra sulla tua
-posizione), il **tipo di mappa** (stradale, topografica, scura, satellite, escursionistica) e **■ Esci**, che chiude la
-navigazione e torna alla vista normale. La mappa si può anche trascinare col mouse o con un dito e ingrandire con due dita:
+La **barra in basso** contiene tempo, km e orario di arrivo e, sotto, **◎** (centra sulla tua posizione), **🔎** (nelle
+vicinanze), **3D** e **■ Ferma**, che chiude la navigazione e torna alla vista normale. Il **tipo di mappa** (stradale,
+topografica, scura, satellite, escursionistica) si cambia dal menu dei km/h. La mappa si può anche trascinare col mouse o con un dito e ingrandire con due dita:
 in quel caso smette di seguirti finché non premi **◎**.
+
+### Schermo dell'auto: croce, velocità, riquadri e menu
+
+Nell'app **NaviHA** con Android Auto il pannello è lo stesso, con comandi più grandi (⚙ → *Grandezza dei comandi in auto*).
+
+- **Croce "Navigator"** (in alto a destra in guida): in alto a sinistra e a destra le **ore e i minuti attuali**, in basso, in
+  verde, l'**ora di arrivo** prevista; al centro, tra **−** e **+** dello zoom, il **logo di Navigator** che fa da interruttore
+  **giorno/notte**: acceso (luce calda) di giorno, spento di notte; toccandolo cambi modalità fino al prossimo tramonto o alba.
+  In 3D le frecce **▲ / ▼** cambiano l'inclinazione. Fuori dalla guida la croce si può nascondere dal menu dei km/h.
+- **Riquadro della velocità**: velocità a cifre luminose (rossa e lampeggiante sopra il limite), fuori dalla guida anche il
+  cartello del limite della strada; a fianco la **batteria** del telefono, la **rete** (dati e Home Assistant) e la fonte del
+  **GPS**: 🚗 dell'auto (da Android Auto o dall'app **NaviHA Bridge** sull'autoradio) o 📱 del telefono.
+- **Menu dei km/h** (tocca il riquadro della velocità):
+  - **🗺 Mappa**: ogni tocco passa al tipo successivo, il menu resta aperto;
+  - **Navigator**: mostra o nasconde la croce (in guida è sempre visibile);
+  - **☀ Luminosità ›** (solo nell'app NaviHA, con **NaviHA Bridge** installata sull'autoradio): due livelli, **Giorno** e
+    **Notte**, con − e +; all'autoradio arriva quello della modalità giorno/notte in corso;
+  - **📞 Telefono**, se è chiuso, e **🧩 Add-on ›**: l'elenco degli altri add-on chiusi o spenti da riaprire.
+- **✥ Sposta i riquadri** (tasto nella barra in basso): tocca un riquadro e trascinalo; col tasto **⤢** cambi la grandezza
+  (da 0,7 a 1,5 volte). La **barra verde** e la **barra in basso** si spostano su e giù (restano larghe quanto lo schermo); il
+  blocco degli add-on resta attaccato alla barra in basso e la segue. **✓ Fine** salva tutto in Home Assistant, con posizioni
+  diverse per la guida e per la mappa normale.
+- **Nascondi automaticamente** (⚙): scegli quali riquadri spariscono dopo **10 secondi** senza tocchi (in guida) e quali restano
+  sempre: barra in basso, croce Navigator, velocità, barra verde, ogni add-on. Un tocco breve fa ricomparire tutto. La scelta si
+  fa **per schermo** (📱 telefono o 🚗 auto) e **per veicolo** del garage; con una chiamata in corso il Telefono resta visibile.
+- **Mete probabili**: senza percorso, dopo 400 m dalla partenza compare *Seleziona destinazione* con preferiti, recenti e viaggi
+  già fatti verso cui ti stai avvicinando; sullo schermo dell'auto è a tutta altezza e sparisce da solo dopo 20 secondi.
 
 ### Nelle vicinanze: distributori, parcheggi, autovelox
 
