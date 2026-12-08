@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.29";
+const PANEL_VERSION = "1.24.30";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3055,7 +3055,25 @@ class NavigatorPanel extends HTMLElement {
     const pts = r?.points;
     if (!Array.isArray(pts) || pts.length < 2 || r.off) return;
     const dest = pts[pts.length - 1], from = pts[0];
-    if (distM([me.lat, me.lon], [dest.lat, dest.lon]) > 400 || distM([from.lat, from.lon], [dest.lat, dest.lon]) < 1000) return;
+    if (distM([from.lat, from.lon], [dest.lat, dest.lon]) < 1000) return;
+    // Quando proporre il ritorno:
+    // - sei entro 400 m dalla meta (arrivato);
+    // - oppure è passato almeno un quarto d'ora da quando la guida si è fermata (o era arrivata) e sei vicino alla meta
+    //   (800 m, o il 10% di un viaggio lungo, fino a 3 km), o dove ti eri fermato e mancava poco: hai parcheggiato prima.
+    // Fermato a metà strada, o solo per pochi minuti, no: il percorso resta pronto per continuare.
+    const dMe = distM([me.lat, me.lon], [dest.lat, dest.lon]);
+    const e = r.end;
+    const pause = e?.at ? Date.now() - e.at : 0;
+    let why = dMe <= 400 ? "vicino alla meta" : "";
+    if (!why && e?.at) {
+      const near = Math.max(800, Math.min(3000, (e.total || 0) * 0.1));
+      const parked = pause >= 15 * 60e3 || e.arrived;
+      const close = dMe <= near || (e.left != null && e.left <= near && distM([me.lat, me.lon], [e.lat, e.lon]) <= 500);
+      if (parked && close) why = `a ${Math.round(dMe)} m dalla meta, fermi da ${Math.round(pause / 60e3)} min`;
+      else this._dl(`naviga inverso non proposto: a ${Math.round(dMe)} m dalla meta (limite ${Math.round(near)} m), `
+        + `fermi da ${Math.round(pause / 60e3)} min: il percorso resta per continuare`);
+    }
+    if (!why) return;
     const el = this.$("revoff");
     if (!el) return;
     let left = 20;
@@ -3063,7 +3081,7 @@ class NavigatorPanel extends HTMLElement {
     el.innerHTML = `<button class="go">↩ Naviga inverso<small>verso ${esc(name)}</small></button>
       <button class="no">✕ Annulla</button><small class="cd">sparisce fra <span>${left}</span> s</small>`;
     el.hidden = false;
-    this._dl(`naviga inverso proposto verso ${name}`);
+    this._dl(`naviga inverso proposto verso ${name} (${why})`);
     clearInterval(this._revoffT);
     this._revoffT = setInterval(() => {
       left -= 1;
@@ -3843,6 +3861,21 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav) return;
     this._dl("guida: fine");
+    // dove si è fermata la guida e quanto mancava: alla riapertura serve a capire se proporre il ritorno (parcheggiati
+    // vicino alla meta) o lasciare il percorso da continuare (fermati a metà strada)
+    try {
+      const rt = this._result?.routes?.[this._sel];
+      const f = nav.fix;
+      if (f && rt?._cum && nav.snap) {
+        const total = rt._cum[rt._cum.length - 1];
+        const dest = this._points[this._points.length - 1];
+        const left = Math.round(Math.max(0, Math.min(total - nav.snap.along, dest ? distM([f.lat, f.lon], [dest.lat, dest.lon]) * 1.6 : Infinity)));
+        const r = JSON.parse(localStorage.getItem(`${STORE_KEY}-revoff`) || "null");
+        if (r) localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ ...r,
+          end: { at: Date.now(), lat: f.lat, lon: f.lon, left, total: Math.round(total), arrived: !!nav.arrived } }));
+        this._dl(`guida fermata a ${left} m dalla meta`);
+      }
+    } catch (e) { /* storage non disponibile */ }
     this._junctionSync(null); // via le strade grigie dell'incrocio
     this._tunnelExit();
     clearInterval(this._tunWatchT); this._tunWatchT = null;
