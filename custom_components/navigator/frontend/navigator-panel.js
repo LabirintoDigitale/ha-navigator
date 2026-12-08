@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.32";
+const PANEL_VERSION = "1.24.33";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3045,8 +3045,8 @@ class NavigatorPanel extends HTMLElement {
 
   // Riaperta l'app vicino alla meta dell'ultima guida (arrivati, o chiusa lì): al centro un grande "Naviga inverso" che
   // rifà il percorso al contrario, da qui al punto di partenza, e avvia subito la guida. Torna a ogni apertura dell'app
-  // finché non si fa un percorso nuovo; "Annulla" non lo propone più per quel percorso. Se non si tocca niente, tutti e
-  // due spariscono dopo 20 s (e la proposta torna alla prossima apertura). Solo se la partenza è ad almeno 1 km.
+  // finché non si fa un percorso nuovo; "Annulla" non lo propone più per quel percorso. Se non si tocca niente, dopo 20 s
+  // il ritorno parte da solo (come toccare "Naviga inverso"). Solo se la partenza è ad almeno 1 km.
   _reverseOffer(me) {
     if (this._revoffDone || this._nav || !me) return;
     this._revoffDone = true;
@@ -3079,7 +3079,7 @@ class NavigatorPanel extends HTMLElement {
     let left = 20;
     const name = from.name && !/posizione/i.test(from.name) ? from.name : (from.address || "punto di partenza");
     el.innerHTML = `<button class="go">↩ Naviga inverso<small>verso ${esc(name)}</small></button>
-      <button class="no">✕ Annulla</button><small class="cd">sparisce fra <span>${left}</span> s</small>`;
+      <button class="no">✕ Annulla</button><small class="cd">parte da solo fra <span>${left}</span> s</small>`;
     el.hidden = false;
     this._dl(`naviga inverso proposto verso ${name} (${why})`);
     clearInterval(this._revoffT);
@@ -3087,7 +3087,10 @@ class NavigatorPanel extends HTMLElement {
       left -= 1;
       const sp = el.querySelector(".cd span");
       if (sp) sp.textContent = String(left);
-      if (left <= 0) this._revoffHide();
+      if (left <= 0) { // nessuna scelta: il ritorno si applica e la guida parte
+        this._dl("naviga inverso: nessuna scelta in 20 s, parte da solo");
+        el.querySelector(".go")?.onclick?.();
+      }
     }, 1000);
     // il percorso al contrario si prepara SUBITO (da qui al punto di partenza): anche se la proposta sparisce, il tasto
     // Parti fa il ritorno. Prima restava caricato il viaggio di prima e Parti riportava alla meta appena lasciata.
