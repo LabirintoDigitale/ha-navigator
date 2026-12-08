@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.30";
+const PANEL_VERSION = "1.24.31";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6957,8 +6957,11 @@ class NavigatorPanel extends HTMLElement {
     const y = Math.max(H * 0.25, Math.min(H * f, H - barZone));
     // nel registro (Impostazioni → Debug) quando l'altezza usata cambia di almeno il 3%: per capire chi la sposta
     const pct = H ? Math.round((y / H) * 100) : 0;
-    if (H && Math.abs(pct - (this._carYlog ?? -99)) >= 3) {
-      this._carYlog = pct;
+    // per ogni uso (3D 62%, 2D 75%) a parte: prima i due si alternavano e scrivevano due righe al secondo per tutta la guida
+    const lk = `y${def}`;
+    this._carYlogs ||= {};
+    if (H && Math.abs(pct - (this._carYlogs[lk] ?? -99)) >= 3) {
+      this._carYlogs[lk] = pct;
       this._alog?.(`mezzo: ${pct}% dall'alto (${Math.round(H - y)}px dal fondo) · ${this._3d ? "3D" : "2D"} ${this._carKey()} · `
         + `scelta ${off ? `${Math.round((def + off) * 100)}%` : "nessuna"} · barra ${bot && !bot.hidden ? bot.offsetHeight : 0}px · schermo ${H}px`);
     }
@@ -12046,7 +12049,8 @@ class NavigatorPanel extends HTMLElement {
         try {
           const r2 = await this._hass.callWS({ type: "auth/sign_path", path: `/api/navigator/log/${b.dataset.dlget}`, expires: 300 });
           const a = document.createElement("a");
-          a.href = r2.path; a.download = b.dataset.dlget; a.target = "_blank";
+          const hm = new Date().toTimeString().slice(0, 5).replace(":", "");
+          a.href = r2.path; a.download = b.dataset.dlget.replace(/\.log$/, `-${hm}.log`); a.target = "_blank";
           document.body.appendChild(a); a.click(); a.remove();
         } catch (err) { this._msg(`Registro non scaricato: ${err.message || err}`); }
       }));

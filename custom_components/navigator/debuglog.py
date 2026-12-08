@@ -145,8 +145,11 @@ class LogView(HomeAssistantView):
         path = (dl or DebugLog(hass)).path(name)
         if not path:
             return web.Response(status=404)
+        # nome con l'ora dello scarico (navigator-2026-12-08-1614.log): scaricato più volte nello stesso giorno, sul
+        # telefono non si confonde con la copia di prima (che aveva lo stesso nome)
+        fname = f"{name[:-4]}-{time.strftime('%H%M')}.log"
         return web.FileResponse(path, headers={"Content-Type": "text/plain; charset=utf-8",
-                                               "Content-Disposition": f'attachment; filename="{name}"'})
+                                               "Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 def get(hass: HomeAssistant) -> DebugLog | None:
