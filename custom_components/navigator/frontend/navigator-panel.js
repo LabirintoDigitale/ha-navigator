@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.21";
+const PANEL_VERSION = "1.24.22";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6069,13 +6069,19 @@ class NavigatorPanel extends HTMLElement {
         let cam;
         try { cam = ml.MercatorCoordinate.fromLngLat(tr.getCameraLngLat(), tr.getCameraAltitude()); } catch (e) { return; }
         const list = [];
+        // con la mappa inclinata la telecamera sta molto indietro rispetto al punto guardato: la distanza limite parte da lì
+        let camBack = 0;
+        try {
+          const cc = ml.MercatorCoordinate.fromLngLat(g3.getCenter(), 0);
+          camBack = Math.hypot(cc.x - cam.x, cc.y - cam.y) / cc.meterInMercatorCoordinateUnits();
+        } catch (e) { camBack = 0; }
         for (const p of self._pl3.values()) {
           const mc = ml.MercatorCoordinate.fromLngLat([p.lon, p.lat], 0);
           const u = mc.meterInMercatorCoordinateUnits();
           const dx = (mc.x - cam.x) / u, dy = (mc.y - cam.y) / u;
           const d = Math.hypot(dx, dy);
           // proprio sopra il paese non si mostra; troppo lontano neanche; ai bordi sfuma
-          const far = p.far || 30000;
+          const far = (p.far || 30000) + camBack;
           const zf = (g3.getZoom() - (p.minz - 0.5)) / 0.5; // compare sfumando man mano che si avvicina lo zoom giusto
           const a = Math.max(0, Math.min(1, (d - 60) / 60, (far - d) / (far * 0.25), zf));
           if (a <= 0.02) continue;
@@ -6181,7 +6187,7 @@ class NavigatorPanel extends HTMLElement {
     try { feats = g.querySourceFeatures("ofm", { sourceLayer: "place" }); } catch (e) { return; }
     const SIZE = { city: 260, town: 170, village: 110, hamlet: 70, suburb: 80 };
     // da che zoom compaiono (sfumando nel mezzo zoom prima): capoluoghi sempre, città presto, frazioni solo da vicino
-    const MINZ = { capital: 0, city: 7, town: 9, village: 11, suburb: 13, hamlet: 13.5 };
+    const MINZ = { capital: 0, city: 6, town: 8, village: 11, suburb: 13, hamlet: 13.5 };
     const zoom = g.getZoom();
     const c = g.getCenter();
     const seen = new Map();
@@ -6195,10 +6201,14 @@ class NavigatorPanel extends HTMLElement {
       if (!name || seen.has(name)) continue;
       const [lon, lat] = f.geometry.coordinates;
       const d = distM([c.lat, c.lng], [lat, lon]);
-      if (d > (cap ? 150000 : 45000)) continue; // i capoluoghi si vedono da molto lontano
+      // fin dove si vedono (dal punto guardato): i capoluoghi da molto lontano; città e cittadine sempre più lontano man
+      // mano che la mappa si allontana (prima 45 km fissi: a mappa larga, in 3D, nessun nome); paesi e frazioni da vicino
+      const big = cls === "city" || cls === "town";
+      const far = cap ? Math.max(150000, 60000 * 2 ** (10.5 - zoom)) : big ? Math.max(45000, 45000 * 2 ** (10.5 - zoom)) : 45000;
+      if (d > far) continue;
       const h = cap ? 340 : SIZE[cls];
       const px = cap ? 64 : { city: 56, town: 48, village: 40, suburb: 34, hamlet: 32 }[cls];
-      seen.set(name, { name, lon, lat, h, d, minz, cap, px, far: cap ? 150000 : 45000, w: (cap ? 4 : 1) * h / Math.max(d, 500) });
+      seen.set(name, { name, lon, lat, h, d, minz, cap, px, far, w: (cap ? 4 : 1) * h / Math.max(d, 500) });
     }
     const keep = [...seen.values()].sort((a, b) => b.w - a.w).slice(0, 20);
     const want = new Set(keep.map((k) => k.name));

@@ -12,11 +12,12 @@ Cerca un indirizzo o un'attività, imposta partenza, tappe e destinazione e calc
 Fino a **tre itinerari alternativi** con durata, km e orario di arrivo, anche con **tappe** tra partenza e arrivo; le **tratte a
 pagamento** in arancione, da togliere tutte o una per una. Anche in 3D si vedono tutti insieme sul rilievo: quello scelto in blu,
 con le frecce del verso di marcia, le alternative più chiare (si sceglie dall'elenco, nella mappa 2D anche toccando la linea), e sulla croce già l'ora di
-arrivo prevista.
+arrivo prevista. I **termometri blu** lungo la strada sono gli avvisi del **meteo lungo il percorso**: lì, quando ci passerai, è
+prevista una temperatura bassa.
 
 <table align="center"><tr>
 <td align="center" valign="top"><img src="docs/images/screenshots/percorso.jpg" alt="Percorso con alternative e tratte a pagamento" width="460"><br><sub>Alternative e pedaggi</sub></td>
-<td align="center" valign="top"><img src="docs/images/screenshots/alternative-3d.jpg" alt="Più itinerari in 3D sul rilievo: quello scelto in blu con le frecce, le alternative più chiare, una tappa e l'arrivo" width="200"><br><sub>Più itinerari in 3D, con una tappa</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/alternative-3d.jpg" alt="Più itinerari in 3D sul rilievo: quello scelto in blu con le frecce, le alternative più chiare, una tappa e l'arrivo" width="200"><br><sub>Più itinerari in 3D, con una tappa e i termometri del freddo</sub></td>
 </tr></table>
 
 ### 🏔️ Guida in 3D, con il paesaggio vero
@@ -295,8 +296,8 @@ vicina alla macchina; quando la valle si apre torna quella scelta); **◎** rime
 - In ⚙ si sceglie quanto accentuare il rilievo e lo **stile degli edifici**: *Colorati* (bassi chiari, alti azzurri, con chiari e scuri
   sulle facciate), *Con finestre* (facciate chiare con finestre distanziate, tetti pieni) o *Semplici*; gli edifici si possono anche togliere.
 - **Nomi dei paesi in 3D**: sopra città, paesi e frazioni il nome a grandi lettere bianche in rilievo, piantate nel paesaggio e sempre
-  girate verso di te; la grandezza (in metri, come un cartello vero) dipende dall'importanza del luogo. Si tolgono in ⚙ (*Nomi dei
-  paesi in 3D*).
+  girate verso di te; più grandi per i luoghi più importanti. Capoluoghi e città principali si vedono anche con la mappa lontana
+  (sempre più lontano man mano che allarghi), paesi e frazioni compaiono avvicinandosi. Si tolgono in ⚙ (*Nomi dei paesi in 3D*).
 - La libreria 3D ([MapLibre GL JS](https://maplibre.org)) è inclusa in `frontend/maplibre` e si carica solo alla prima pressione di **3D**.
 
 ### Home Assistant: sensori, pulsanti all'arrivo, archivio e garage
