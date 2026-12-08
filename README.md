@@ -20,6 +20,13 @@ categoria e sopra fluttua l'icona:
 
 <p align="center"><img src="docs/images/screenshots/poi-3d.jpg" alt="Vista 3D con i punti di interesse: edifici colorati e icone sopra" width="480"></p>
 
+In 3D il paesaggio è vero: colline e valli con il **rilievo del terreno**, gli **edifici** dei paesi e, sopra ogni città, paese o
+frazione, il suo **nome a grandi lettere bianche in rilievo** che fluttua nel paesaggio, sempre girato verso di te e più grande per
+i luoghi più importanti (nell'esempio Poggibonsi in primo piano e Gavignano sulla collina). Sulla mappa restano i punti di interesse,
+il riquadro della velocità e la croce con ora e zoom:
+
+<p align="center"><img src="docs/images/screenshots/nomi-3d.jpg" alt="Vista 3D con rilievo, edifici e i nomi dei paesi in 3D che fluttuano sopra il paesaggio" width="320"></p>
+
 ## Funzioni
 
 - **Pannello "Navigator" nella barra laterale**, a tutta pagina, anche da telefono (app Companion).
@@ -218,6 +225,9 @@ vicina alla macchina; quando la valle si apre torna quella scelta); **◎** rime
 - Usa la grafica del telefono (WebGL) e scarica anche le quote del terreno: consuma più batteria e dati della mappa piatta.
 - In ⚙ si sceglie quanto accentuare il rilievo e lo **stile degli edifici**: *Colorati* (bassi chiari, alti azzurri, con chiari e scuri
   sulle facciate), *Con finestre* (facciate chiare con finestre distanziate, tetti pieni) o *Semplici*; gli edifici si possono anche togliere.
+- **Nomi dei paesi in 3D**: sopra città, paesi e frazioni il nome a grandi lettere bianche in rilievo, piantate nel paesaggio e sempre
+  girate verso di te; la grandezza (in metri, come un cartello vero) dipende dall'importanza del luogo. Si tolgono in ⚙ (*Nomi dei
+  paesi in 3D*).
 - La libreria 3D ([MapLibre GL JS](https://maplibre.org)) è inclusa in `frontend/maplibre` e si carica solo alla prima pressione di **3D**.
 
 ### Home Assistant: sensori, pulsanti all'arrivo, archivio e garage
