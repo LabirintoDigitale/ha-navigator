@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.34";
+const PANEL_VERSION = "1.24.35";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1822,6 +1822,9 @@ const STYLE = `
   .arrrow .arrico svg { width: 100%; height: 100%; }
   .arrrow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arrrow select { width: auto; }
+  .arrres { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; max-height: 260px; overflow-y: auto; }
+  .arrres button { text-align: left; padding: 8px 10px; border-radius: 8px; font-size: 14px; display: flex; flex-direction: column; gap: 1px; }
+  .arrres button small { opacity: .6; font-size: 11px; }
   .arrsq .n { font: 600 11px sans-serif; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* acceso: come se dietro ci fosse una lampadina accesa sotto un vetro smerigliato (luce calda al centro, grana del vetro) */
   .arrsq.on { color: #3a2500; box-shadow: 0 0 18px 2px rgba(255,190,80,.55), 0 1px 6px rgba(0,0,0,.4);
@@ -8859,6 +8862,9 @@ class NavigatorPanel extends HTMLElement {
           <span class="nm">${esc(this._hass.states[id]?.attributes?.friendly_name || id)}</span>
           <select data-arricon="${esc(id)}" title="Icona del tasto">${Object.entries(ARR_SVG).map(([k, [n]]) => `<option value="${k}" ${k === ic ? "selected" : ""}>${n}</option>`).join("")}</select>
           <button class="icon" data-arrdel="${esc(id)}" title="Togli">✕</button></div>`; }).join("")}
+        <input type="search" data-arrq placeholder="🔍 Cerca un'entità da aggiungere (nome o id)…" autocomplete="off"
+          style="width:100%;box-sizing:border-box;margin:6px 0 0;padding:9px 10px;font-size:15px;border-radius:8px">
+        <div data-arrres class="arrres"></div>
         <div class="row" style="margin:6px 0"><select data-arradd style="flex:1"><option value="">＋ Aggiungi un'entità…</option>${
           Object.values(this._hass.states).filter((st) => ARR_PICK.includes(st.entity_id.split(".")[0]) && !(s.arrEntities || []).includes(st.entity_id))
             .sort((a, b) => (a.attributes.friendly_name || a.entity_id).localeCompare(b.attributes.friendly_name || b.entity_id))
@@ -8943,6 +8949,28 @@ class NavigatorPanel extends HTMLElement {
     });
     wrap.querySelector('[data-s="testbeep"]').addEventListener("click", () => this._beep());
     this._bindGarage(wrap);
+    // ricerca fra le entità da aggiungere: risultati toccabili sotto il campo (non serve scorrere tutto l'elenco)
+    const arrQ = wrap.querySelector("[data-arrq]"), arrRes = wrap.querySelector("[data-arrres]");
+    const arrAdd = (id) => { s.arrEntities = [...(s.arrEntities || []), id]; this._saveSettings(); this._openSettings(); };
+    arrQ?.addEventListener("input", () => {
+      const words = arrQ.value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).filter(Boolean);
+      if (!words.length) { arrRes.innerHTML = ""; return; }
+      const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const hits = Object.values(this._hass.states)
+        .filter((st) => ARR_PICK.includes(st.entity_id.split(".")[0]) && !(s.arrEntities || []).includes(st.entity_id))
+        .filter((st) => { const t = `${norm(st.attributes.friendly_name)} ${norm(st.entity_id)}`; return words.every((w) => t.includes(w)); })
+        .sort((a, b) => (a.attributes.friendly_name || a.entity_id).localeCompare(b.attributes.friendly_name || b.entity_id));
+      arrRes.innerHTML = hits.length ? hits.slice(0, 30).map((st) => `<button type="button" data-arrpick="${esc(st.entity_id)}">${
+        ARR_ICONS[st.entity_id.split(".")[0]] || ""} ${esc(st.attributes.friendly_name || st.entity_id)}<small>${esc(st.entity_id)}</small></button>`).join("")
+        + (hits.length > 30 ? `<div class="muted">… altre ${hits.length - 30}: scrivi qualcosa in più</div>` : "")
+        : '<div class="muted">Nessuna entità trovata</div>';
+      arrRes.querySelectorAll("[data-arrpick]").forEach((b) => b.addEventListener("click", () => arrAdd(b.dataset.arrpick)));
+    });
+    arrQ?.addEventListener("keydown", (e) => { // Invio con un solo risultato: lo aggiunge
+      if (e.key !== "Enter") return;
+      const one = arrRes.querySelectorAll("[data-arrpick]");
+      if (one.length === 1) { e.preventDefault(); arrAdd(one[0].dataset.arrpick); }
+    });
     wrap.querySelector("[data-arradd]")?.addEventListener("change", (e) => {
       if (!e.target.value) return;
       s.arrEntities = [...(s.arrEntities || []), e.target.value];
