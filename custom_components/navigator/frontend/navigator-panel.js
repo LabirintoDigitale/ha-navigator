@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.25";
+const PANEL_VERSION = "1.24.26";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1001,6 +1001,11 @@ function wxIcon(kind) {
       + '<path d="M10.9 1.4L12 2.4l1.1-1M10.9 7.6l1.1-1 1.1 1M8.7 4.1l1.4.4-.3 1.4M15.3 4.1l-1.4.4.3 1.4" stroke-width="1"/></g>'
       + '<path d="M12 10a1 1 0 0 1 1 1v4.6a3 3 0 1 1-2 0V11a1 1 0 0 1 1-1z" fill="#8fd0ff" stroke="#4a7fb0" stroke-width="1"/>'
       + '<circle cx="12" cy="18.3" r="1.6" fill="#2f8fe0"/>');
+    // freddo vicino allo zero (0..3 °C): lo stesso simbolo del gelo, in azzurro chiaro
+    case "chill": return wrap('<g stroke="#7fc0f0" stroke-width="1.3" stroke-linecap="round" fill="none"><path d="M12 .9v7.2M8.9 2.7l6.2 3.6M15.1 2.7L8.9 6.3"/>'
+      + '<path d="M10.9 1.4L12 2.4l1.1-1M10.9 7.6l1.1-1 1.1 1M8.7 4.1l1.4.4-.3 1.4M15.3 4.1l-1.4.4.3 1.4" stroke-width="1"/></g>'
+      + '<path d="M12 10a1 1 0 0 1 1 1v4.6a3 3 0 1 1-2 0V11a1 1 0 0 1 1-1z" fill="#e3f2fd" stroke="#8fb3d0" stroke-width="1"/>'
+      + '<circle cx="12" cy="18.3" r="1.6" fill="#7fc0f0"/>');
     default: return cl('');
   }
 }
@@ -1016,6 +1021,8 @@ function wxWarnings(w) {
   }
   if (w.temp != null && w.temp <= 1 && ((w.prec || 0) > 0 || [56, 57, 66, 67].includes(c))) out.push({ ico: "🧊", kind: "ice", txt: "Rischio ghiaccio" });
   else if (w.temp != null && w.temp <= 0) out.push({ ico: "🥶", kind: "cold", txt: "Gelo" });
+  // tra 0 e 3 °C (come il fiocco di neve sul cruscotto delle auto): ponti e tratti in ombra possono essere ghiacciati
+  else if (w.temp != null && w.temp <= 3) out.push({ ico: "❄️", kind: "chill", txt: "Freddo: possibile ghiaccio" });
   if ((w.gust || 0) >= 60) out.push({ ico: "💨", kind: "wind", txt: "Vento forte" });
   if (c === 45 || c === 48) out.push({ ico: "🌫️", kind: "fog", txt: "Nebbia" });
   return out;
@@ -1098,6 +1105,22 @@ function ohStatus(week, now = new Date()) {
 }
 
 const fmtClock = (t) => new Date(t * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+// partenza scelta per il meteo: "07:00", "domani 07:00", "mer 10 dic 07:00"
+const WX_MAX_AHEAD = 60 * 3600 * 1000; // previsioni Open-Meteo: 3 giorni da oggi, si tiene un margine
+function fmtDepart(ms) {
+  const d = new Date(ms), now = new Date();
+  const hm = d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86400000);
+  if (diff === 0) return hm;
+  if (diff === 1) return `domani ${hm}`;
+  return `${d.toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" })} ${hm}`;
+}
+// nella frase: "alle 07:00", "domani alle 07:00", "mer 10 dic alle 07:00"
+function fmtDepartSay(ms) {
+  const t = fmtDepart(ms), i = t.lastIndexOf(" ");
+  return i < 0 ? `alle ${t}` : `${t.slice(0, i)} alle ${t.slice(i + 1)}`;
+}
 
 // Lettore minimo dei riquadri vettoriali (formato Mapbox Vector Tile, protobuf): solo i punti di un livello, con le proprietà.
 // Basta per il livello "poi" di OpenFreeMap; nessuna libreria esterna.
@@ -2160,6 +2183,10 @@ const STYLE = `
   #map3d.g3busy .poi3d { display: none; } /* punti di interesse nascosti durante un gesto con le dita */
   .wxlist { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; }
   .wxlist li { padding: 3px 0; }
+  .wxdep { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; font-size: 13px; }
+  .wxdep > span { font-weight: 600; }
+  .wxdep button.on { background: var(--primary-color); color: #fff; border-color: var(--primary-color); }
+  .wxdep input { font: inherit; padding: 4px 6px; }
   /* diario dei viaggi */
   .plate3d { display: flex; align-items: stretch; height: 1.5em; background: #fbfbf8; border: 1px solid #333; border-radius: 2px;
     box-shadow: 0 1px 2px rgba(0,0,0,.5); overflow: hidden; pointer-events: none; font-family: "Arial Narrow", Arial, sans-serif; }
@@ -3747,6 +3774,7 @@ class NavigatorPanel extends HTMLElement {
     }
     try { localStorage.setItem(`${STORE_KEY}-navsrc`, source); } catch (e) { /* storage non disponibile */ }
     this._sel = 0;
+    if (this._departAt) { this._departAt = null; setTimeout(() => this._loadWeather(), 0); } // si parte adesso: meteo di adesso
     this._tripFrom = this._points[0]?.name || "";
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
@@ -9608,7 +9636,10 @@ class NavigatorPanel extends HTMLElement {
     const pts = [];
     for (let a = Math.min(step / 2, total); a <= total; a += step) pts.push(a);
     if (total - pts[pts.length - 1] > step / 3) pts.push(total);
-    const start = Date.now() / 1000;
+    // partenza: adesso, oppure l'orario scelto (solo prima di partire; le previsioni arrivano a ~2 giorni e mezzo)
+    const now = Date.now();
+    const dep = !this._nav && this._departAt && this._departAt > now ? Math.min(this._departAt, now + WX_MAX_AHEAD) : now;
+    const start = dep / 1000;
     const items = pts.map((a) => ({ along: a, ll: this._pointAt(rt, a).ll, t: start + rt.summary.time * (a / total) }));
     this._wx = { rt, items, loading: true };
     this._renderResults();
@@ -9670,6 +9701,20 @@ class NavigatorPanel extends HTMLElement {
     return h;
   }
 
+  // orario di partenza per il meteo lungo il percorso: "Adesso" o un giorno e un'ora; cambiandolo si ricaricano le previsioni
+  _wireWxDepart(root) {
+    root?.querySelector('[data-wxdep="now"]')?.addEventListener("click", () => {
+      if (!this._departAt) return;
+      this._departAt = null;
+      this._loadWeather();
+    });
+    root?.querySelector('[data-wxdep="at"]')?.addEventListener("change", (e) => {
+      const t = Date.parse(e.target.value); // "AAAA-MM-GGThh:mm" = ora locale
+      this._departAt = Number.isFinite(t) && t > Date.now() + 60000 ? Math.min(t, Date.now() + WX_MAX_AHEAD) : null;
+      this._loadWeather();
+    });
+  }
+
   _wxHtml() {
     const wx = this._wx;
     if (!wx || !this._result || wx.rt !== this._result.routes[this._sel]) return "";
@@ -9703,12 +9748,20 @@ class NavigatorPanel extends HTMLElement {
         + ` · ${rng(a.t, b.t, fmtClock)}${temp}</li>`;
     }).join("");
     // richiudibile (chiusa di default, la scelta resta): nell'intestazione il riassunto, sotto i tratti con gli avvisi
-    const sum = `${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto" : "tratti"}` : "☀️ nessun problema"}${range ? ` · ${range}` : ""}`;
+    const dep = !this._nav && this._departAt && this._departAt > Date.now() ? this._departAt : null;
+    const depTxt = dep ? fmtDepart(dep) : "";
+    const sum = `${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto" : "tratti"}` : "☀️ nessun problema"}${range ? ` · ${range}` : ""}${depTxt ? ` · partenza ${depTxt}` : ""}`;
+    // scelta della partenza: adesso o un giorno e un'ora (le previsioni coprono ~2 giorni e mezzo)
+    const pad = (n) => String(n).padStart(2, "0");
+    const loc = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const depCtl = this._nav ? "" : `<div class="wxdep"><span>Partenza</span>
+        <button data-wxdep="now" class="${dep ? "" : "on"}">Adesso</button>
+        <input type="datetime-local" data-wxdep="at" value="${dep ? loc(dep) : ""}" min="${loc(Date.now())}" max="${loc(Date.now() + WX_MAX_AHEAD)}"></div>`;
     return `<div class="sec">${this._secHead("meteo", `Meteo lungo il percorso <span class="muted" style="text-transform:none">${sum}</span>`)}
-      <div class="cbbody"><div>${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto con avvisi" : "tratti con avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}${
+      <div class="cbbody">${depCtl}<div>${runs.length ? `⚠ ${runs.length} ${runs.length === 1 ? "tratto con avvisi" : "tratti con avvisi"}` : "☀️ Nessun problema previsto"}${range ? ` · ${range}` : ""}${
         wx.items.length ? ` · ${Math.round(wx.items[wx.items.length - 1].along / 1000)} km controllati` : ""}</div>
       ${list ? `<ul class="wxlist">${list}</ul>` : ""}
-      <div class="muted" style="font-size:11px;margin-top:4px">All'ora in cui passerai, partendo adesso (Open-Meteo).</div></div></div>`;
+      <div class="muted" style="font-size:11px;margin-top:4px">All'ora in cui passerai, partendo ${dep ? fmtDepartSay(dep) : "adesso"} (Open-Meteo).</div></div></div>`;
   }
 
   // guida: avviso quando un punto con meteo brutto è a meno di 10 km davanti
@@ -9722,7 +9775,8 @@ class NavigatorPanel extends HTMLElement {
       nav.wxSaid.add(p.along);
       const w = p.warn[0];
       this._navPopup("warn", `<span class="wxi" style="width:40px;height:40px">${wxIcon(w.kind)}</span>`, `${esc(w.txt)} tra ${fmtDist(to)}${p.temp != null ? `<br><b>${Math.round(p.temp)} °C</b>` : ""}`, 6000);
-      this._speak(`Attenzione: ${w.txt.toLowerCase()} tra ${fmtDist(to).replace("km", "chilometri").replace(" m", " metri")}`);
+      const say = w.kind === "chill" ? "possibile ghiaccio" : w.txt.toLowerCase();
+      this._speak(`Attenzione: ${say} tra ${fmtDist(to).replace("km", "chilometri").replace(" m", " metri")}`);
       break;
     }
   }
@@ -13250,6 +13304,7 @@ class NavigatorPanel extends HTMLElement {
     }
     box.innerHTML = html;
     this._wireCollapse(box);
+    this._wireWxDepart(box);
     // cambiando la fonte in "Segui la posizione di", il punto blu passa subito alla nuova fonte
     this._renderPlanSel();
     box.querySelectorAll(".alt").forEach((el) => el.addEventListener("click", () => this._select(+el.dataset.i)));

@@ -328,9 +328,16 @@ vicina alla macchina; quando la valle si apre torna quella scelta); **◎** rime
 
 ### Meteo lungo il percorso e modalità notte
 
-- Dopo il calcolo, il **meteo previsto lungo il percorso all'ora in cui passerai** (Open-Meteo, gratuito e senza chiave): temperature
-  e avvisi per neve, pioggia, ghiaccio, gelo, vento forte, nebbia e temporali, con le icone sulla mappa; in guida un avviso (anche a
-  voce) quando uno di questi punti è a meno di 10 km (disattivabile in ⚙).
+- Dopo il calcolo, il **meteo previsto lungo il percorso all'ora in cui passerai** (Open-Meteo, gratuito e senza chiave), su tutta
+  la lunghezza del viaggio: temperature e avvisi per neve, pioggia, rischio ghiaccio, **gelo** (0 °C o meno, termometro blu con il
+  cristallo di ghiaccio), **freddo: possibile ghiaccio** (tra 0 e 3 °C, lo stesso simbolo in azzurro chiaro: come il fiocco di neve
+  sul cruscotto, ponti e tratti in ombra possono essere ghiacciati), vento forte, nebbia e temporali, con le icone sulla mappa.
+  Nel pannello la sezione *Meteo lungo il percorso* (si apre toccandola; nell'intestazione il riassunto) elenca i **tratti** con gli
+  avvisi, con km, orari e temperature, e i km controllati. In guida un avviso (anche a voce) quando uno di questi punti è a meno di
+  10 km (disattivabile in ⚙).
+- **Orario di partenza** per il meteo: nella sezione *Meteo lungo il percorso* scegli **Adesso** oppure un giorno e un'ora (fino a
+  circa due giorni e mezzo, quanto coprono le previsioni), per esempio la sera prima per *domani alle 7:00*: gli avvisi sono quelli
+  delle ore in cui passerai davvero. Premendo **Parti** si torna ad *adesso*.
 - **Veicolo in 3D** (⚙ → Vista 3D): in guida, e prima di partire sulla posizione seguita, il tuo mezzo è un modellino 3D "a blocchi" (con luci e ombre come gli edifici),
   nella forma e nel colore del veicolo scelto nel garage (SUV, berlina, utilitaria, station wagon, sportiva, fuoristrada, pick-up,
   furgone, camper, moto, scooter, bici) o del mezzo di Base, persona a piedi compresa; resta di misura simile sullo schermo a ogni zoom.
