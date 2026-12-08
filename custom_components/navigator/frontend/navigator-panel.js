@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.35";
+const PANEL_VERSION = "1.24.36";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -686,7 +686,7 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -8890,6 +8890,9 @@ class NavigatorPanel extends HTMLElement {
         <div class="chips"><span class="chip ${s.fuelKind ? "" : "on"}" data-fkind="">Tutti</span>
           ${FUEL_KINDS.map(([k, n]) => `<span class="chip ${s.fuelKind === k ? "on" : ""}" data-fkind="${k}">${esc(n)}</span>`).join("")}</div>
       </div>
+      ${(this._addons || []).some((a) => (a.window?.buttons || []).some((b) => /\.media_play$/.test(b?.service || ""))) ? `<div class="grp"><h3>Musica</h3>
+        ${sw("musicAuto", "Riparte l'ultima playlist all'apertura", "Nell'app NaviHA: aprendo Navigator, se il lettore di questo telefono è fermo, riparte da sola l'ultima playlist (o radio) scelta. È ricordata per ogni utente in Home Assistant")}
+      </div>` : ""}
       ${this._addonsHtml()}
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
@@ -10444,6 +10447,45 @@ class NavigatorPanel extends HTMLElement {
     catch (e) { this._addons = []; } // integrazione vecchia
     this._renderAddons();
     setTimeout(() => this._plWarm(), 4000); // playlist non vuote contate in anticipo
+    setTimeout(() => this._musicAutoStart(), 3000); // ultima playlist all'apertura dell'app
+  }
+
+  // Apertura dell'app NaviHA: se il lettore di QUESTO telefono è fermo, riparte l'ultima playlist (o radio) scelta,
+  // ricordata per utente anche in Home Assistant. Nella finestra della musica il cerchio che gira finché non suona.
+  // Una volta per apertura e non due (le pagine del telefono e dell'auto si aprono insieme: parte solo la prima).
+  async _musicAutoStart() {
+    if (this._musAutoDone || this._settings.musicAuto === false) return;
+    const A = window.NaviHAApp;
+    if (!A || typeof A.playerId !== "function" || document.visibilityState !== "visible") return;
+    this._musAutoDone = true;
+    try {
+      const t = +localStorage.getItem(`${STORE_KEY}-musauto`) || 0;
+      if (Date.now() - t < 120000) return; // l'altra pagina l'ha appena fatta partire
+      localStorage.setItem(`${STORE_KEY}-musauto`, String(Date.now()));
+    } catch (e) { /* niente */ }
+    for (const a of this._addons || []) {
+      if (!a.enabled) continue;
+      const pb = (a.window?.buttons || []).find((b) => /\.media_play$/.test(b?.service || ""));
+      if (!pb) continue;
+      let j = null;
+      try { j = JSON.parse(localStorage.getItem(`${STORE_KEY}-alast-${a.id}`) || "null"); } catch (e) { j = null; }
+      if (!j || !(j.rand || j.uri || j.id)) { this._alog(`${a.id}: apertura, nessuna playlist ricordata da far ripartire`); continue; }
+      const data = this._addonFillDeep(pb.data, this._addonVarsA(a));
+      const ent = typeof data.entity_id === "string" ? data.entity_id : null;
+      const nav = ent ? this._maNavi(ent) : null;
+      let mine = false;
+      try { mine = !!nav && A.playerId() === nav.attributes?.naviha_id; } catch (e) { mine = false; }
+      if (!mine) { this._alog(`${a.id}: apertura, il lettore non è quello di questo telefono: niente ripartenza`); continue; }
+      if (["playing", "buffering"].includes(this._hass.states?.[ent]?.state) || ["playing", "buffering", "paused"].includes(nav.state)) {
+        this._alog(`${a.id}: apertura, la musica è già in corso`); return;
+      }
+      const el = this.$(`addon-${a.id}`);
+      this._alog(`${a.id}: apertura → riparte l'ultima playlist "${j.title}"`);
+      if (el) this._addonLoading(el, j.title || "");
+      try { await this._addonButton(a, el || document.createElement("div"), pb); }
+      catch (e) { if (el) this._addonLoading(el, null); }
+      return;
+    }
   }
 
   async _addonCall(msg) {
