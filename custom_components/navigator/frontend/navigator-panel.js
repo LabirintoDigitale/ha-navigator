@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.45";
+const PANEL_VERSION = "1.24.46";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -13764,13 +13764,11 @@ class NavigatorPanel extends HTMLElement {
     }
     this._updateModeBtn();
     if (r) {
-      html += this._navSectionHtml();
+      // il blocco "Navigazione" con Parti c'è solo durante la guida (per fermarla): per partire c'è il tasto sulla mappa.
+      // "Nelle vicinanze" (distributori, parcheggi, autovelox) tolto da qui: tornerà da un'altra parte
+      if (this._nav) html += this._navSectionHtml();
       html += this._stepsHtml(r); // indicazioni sopra il meteo
       html += this._wxHtml();
-      html += `<div class="sec"><h3>Nelle vicinanze</h3><div class="row">
-        <button data-a="near-fuel">⛽ Distributori sul percorso</button>
-        <button data-a="near-parking">🅿️ Parcheggi all'arrivo</button>
-        <button data-a="near-cameras">📷 Autovelox sul percorso</button></div></div>`;
     }
     // tratte escluse
     if (this._excluded.length) {
