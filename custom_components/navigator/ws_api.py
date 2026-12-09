@@ -48,7 +48,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_player_sync, ws_playlists, ws_player_queue,
                     ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction, ws_junctions, ws_heights,
-                    ws_daypoint):
+                    ws_daypoint, ws_gates, ws_gate_pass):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -616,6 +616,72 @@ async def ws_junctions(hass: HomeAssistant, connection: websocket_api.ActiveConn
         debuglog.log(hass, "incroci", f"percorso: {len(items)} svolte, {sum(1 for i in items if i.get('lines'))} con "
                      f"strade alternative{f', {bad} non scaricate (Overpass)' if bad else ''}")
         return {"items": items}
+
+    await _run(connection, msg["id"], go())
+
+
+# ---------------------------------------------------------------- automatizza al passaggio
+_LL = vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/gates",
+    vol.Optional("gate"): vol.Schema({
+        vol.Optional("id"): vol.All(str, vol.Length(max=40)),
+        vol.Required("name"): vol.All(str, vol.Length(max=80)),
+        vol.Required("a"): _LL,
+        vol.Required("b"): _LL,
+        vol.Required("dir"): vol.In([1, -1]),
+        vol.Optional("action", default=""): vol.All(str, vol.Length(max=120)),
+    }),
+    vol.Optional("remove"): str,
+})
+@websocket_api.async_response
+async def ws_gates(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Linee "automatizza al passaggio": elenco, aggiunta/modifica (solo amministratori), eliminazione."""
+    async def go():
+        trips = _data(hass).trips
+        if "gate" in msg or "remove" in msg:
+            _admin(connection)
+            g = dict(msg["gate"]) if "gate" in msg else None
+            if g is not None:
+                import secrets as _s
+
+                g["id"] = g.get("id") or _s.token_hex(6)
+                act = g.get("action") or ""
+                if act and act.split(".", 1)[0] not in ("script", "automation", "scene"):
+                    raise NavigatorError("azione non valida: scegli uno script, un'automazione o una scena")
+            return {"gates": trips.set_gate(g, msg.get("remove"))}
+        return {"gates": trips.gates}
+
+    await _run(connection, msg["id"], go())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/gate_pass",
+    vol.Required("id"): str,
+})
+@websocket_api.async_response
+async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Passaggio sulla linea nel verso della freccia: evento "navigator_passaggio" in Home Assistant (per le
+    automazioni) e, se scelta, l'azione collegata (script, automazione o scena)."""
+    async def go():
+        uid, name = _user(connection)
+        g = next((x for x in _data(hass).trips.gates if x.get("id") == msg["id"]), None)
+        if g is None:
+            raise NavigatorError("linea non trovata")
+        hass.bus.async_fire("navigator_passaggio", {"gate_id": g["id"], "name": g.get("name", ""), "user_id": uid,
+                                                     "user": name, "action": g.get("action", "")})
+        act = g.get("action") or ""
+        if act:
+            dom = act.split(".", 1)[0]
+            svc = {"script": "turn_on", "automation": "trigger", "scene": "turn_on"}.get(dom)
+            if svc:
+                await hass.services.async_call(dom, svc, {"entity_id": act}, blocking=False)
+        from . import debuglog
+
+        debuglog.log(hass, "passaggi", f"{name} ha passato \"{g.get('name', '')}\"{f' → {act}' if act else ''}")
+        return {"ok": True}
 
     await _run(connection, msg["id"], go())
 

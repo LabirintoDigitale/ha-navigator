@@ -718,6 +718,7 @@ class Trips:
         self.selected = stored.get("selected", {})
         self.layouts = stored.get("layouts", {})  # posizioni dei riquadri della guida (es. "auto": schermo di Android Auto)
         self.settings = stored.get("settings", {})  # impostazioni del pannello per utente (copia in Home Assistant)
+        self.gates = stored.get("gates", [])  # linee "automatizza al passaggio" (uguali per tutti gli utenti)
         self.addons = ((await self._addon_store.async_load()) or {}).get("addons", [])
         # versioni fino alla 1.9.84: viaggi nel file JSON. Si copiano nel database e poi si tolgono dal file
         users = stored.get("users")
@@ -732,7 +733,17 @@ class Trips:
             await self._run(db.close)
 
     def _data(self) -> dict:
-        return {"garage": self.garage, "selected": self.selected, "layouts": self.layouts, "settings": self.settings}
+        return {"garage": self.garage, "selected": self.selected, "layouts": self.layouts, "settings": self.settings,
+                "gates": self.gates}
+
+    def set_gate(self, gate: dict | None = None, remove: str | None = None) -> list[dict]:
+        """Aggiunge/aggiorna (stesso id) o toglie una linea "automatizza al passaggio"."""
+        gates = [g for g in self.gates if g.get("id") not in ((gate or {}).get("id"), remove)]
+        if gate:
+            gates.append(gate)
+        self.gates = gates[:200]
+        self._save()
+        return self.gates
 
     def _save(self) -> None:
         self._store.async_delay_save(self._data, 5)

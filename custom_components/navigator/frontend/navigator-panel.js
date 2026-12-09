@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.49";
+const PANEL_VERSION = "1.25.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1670,6 +1670,10 @@ const STYLE = `
   .tbtn { background: none; border: none; color: inherit; font-size: 22px; width: 44px; height: 44px; padding: 0; border-radius: 50%;
     display: flex; align-items: center; justify-content: center; }
   .tbtn:hover { background: rgba(255,255,255,.15); }
+  .gatedraw { position: absolute; inset: 0; z-index: 1500; cursor: crosshair; touch-action: none; }
+  .gatehint { position: absolute; z-index: 1501; left: 50%; top: 12px; transform: translateX(-50%); background: #263238; color: #fff;
+    padding: 8px 14px; border-radius: 12px; font: 600 14px sans-serif; box-shadow: 0 2px 10px rgba(0,0,0,.4); pointer-events: none; }
+  .gatearr { width: 34px; height: 34px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
   .setwrap { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
   .setdlg { width: min(480px, 94vw); max-height: 90vh; max-height: 90dvh; overflow-y: auto; background: var(--card-background-color, #fff);
     color: var(--primary-text-color); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
@@ -2409,6 +2413,7 @@ class NavigatorPanel extends HTMLElement {
         <button class="tbtn" id="settingsbtn" title="Impostazioni">⚙</button></div>
       <div class="setwrap" id="setwrap" hidden></div>
       <div class="setwrap" id="nearwrap" hidden></div>
+      <div class="setwrap" id="gatewrap" hidden></div>
       <div id="verwarn"></div>
       <div class="main" id="mainbox">
         <div class="side">
@@ -2558,6 +2563,7 @@ class NavigatorPanel extends HTMLElement {
     // strade alternative all'incrocio della prossima svolta: grigie, SOTTO il percorso blu
     this._map.createPane("junc").style.zIndex = 395;
     this._juncLayer = L.layerGroup().addTo(this._map);
+    this._gateLayer = L.layerGroup().addTo(this._map); // linee "automatizza al passaggio"
     this._routeLayer = L.layerGroup().addTo(this._map);
     this._markerLayer = L.layerGroup().addTo(this._map);
     this._poiLayer = L.layerGroup().addTo(this._map);
@@ -2713,6 +2719,7 @@ class NavigatorPanel extends HTMLElement {
       this._info = await this._hass.callWS({ type: "navigator/info" });
       this._dlogSetup(!!this._info.debug_log);
       this._settingsPull();
+      this._gatesLoad(); // linee "automatizza al passaggio"
       if (this._info.version !== PANEL_VERSION) {
         // il pannello caricato è più vecchio del backend: la pagina (o la WebView dell'app) ha in cache il file vecchio.
         // Si ricarica una volta sola per ogni versione del backend, così riprende il pannello aggiornato senza intervento.
@@ -2999,6 +3006,7 @@ class NavigatorPanel extends HTMLElement {
         this._meKeepInView();
         this._autoDestCheck(this._me);
         this._reverseOffer(this._me);
+        if ((pos.coords.accuracy || 0) <= 50) this._gateCheck(lat, lon); // automatizza al passaggio
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
         this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
@@ -3455,7 +3463,8 @@ class NavigatorPanel extends HTMLElement {
     el.innerHTML = `<div class="n"><span class="loading"></span> Cerco l'indirizzo…</div><div class="a">${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}</div>
       <div class="imgdate" hidden></div>
       <div class="row"><button data-a="start">Parti da qui</button><button data-a="stop">＋ Tappa</button>
-      <button data-a="dest">Arriva qui</button><button data-a="fav">★</button></div>`;
+      <button data-a="dest">Arriva qui</button><button data-a="fav">★</button></div>
+      ${this._hass?.user?.is_admin ? `<div class="row"><button data-g="1" style="flex:1">⚡ Automatizza al passaggio</button></div>` : ""}`;
     // i popup di Leaflet vivono nello shadow DOM: servono gli stili del pannello; in 3D il popup va sulla vista 3D
     // (la mappa 2D sotto è nascosta: il popup c'era ma non si vedeva)
     this._popup3d?.remove();
@@ -3471,6 +3480,8 @@ class NavigatorPanel extends HTMLElement {
     el.querySelectorAll("button").forEach((b) => b.addEventListener("click", (ev) => {
       L.DomEvent.stopPropagation(ev);
       if (popup) this._map.closePopup(popup);
+      this._popup3d?.remove(); this._popup3d = null;
+      if (b.dataset.g) { this._gateDraw(latlng); return; }
       this._placeAction(b.dataset.a, place);
     }));
     this._mapInfoLine(el.querySelector(".imgdate"), latlng);
@@ -3481,6 +3492,146 @@ class NavigatorPanel extends HTMLElement {
       el.querySelector(".a").textContent = r.address || el.querySelector(".a").textContent;
     } catch (err) {
       el.querySelector(".n").textContent = "Punto sulla mappa";
+    }
+  }
+
+  // ---------------------------------------------------------------- automatizza al passaggio
+  // Una linea sulla mappa con una freccia: quando ci passi sopra nel verso della freccia, Home Assistant riceve l'evento
+  // "navigator_passaggio" (per le automazioni) e, se scelta, esegue un'azione (script, automazione o scena).
+  // Si disegna così: dal menu del tocco prolungato "⚡ Automatizza al passaggio", poi col dito (o il mouse) si tira la
+  // linea dal punto toccato; lasciato il dito compare la finestra con nome, verso della freccia e azione.
+  _evLatLng(ev) {
+    if (this._3d && this._g3) {
+      const r = this._g3.getCanvas().getBoundingClientRect();
+      const ll = this._g3.unproject([ev.clientX - r.left, ev.clientY - r.top]);
+      return L.latLng(ll.lat, ll.lng);
+    }
+    return this._rotated() ? this._unrotLatLng(ev) : this._map.mouseEventToLatLng(ev);
+  }
+
+  _gateDraw(start) {
+    const wrap = this.$("mapwrap");
+    if (!wrap) return;
+    wrap.querySelector(".gatedraw")?.remove();
+    const ov = document.createElement("div");
+    ov.className = "gatedraw";
+    const hint = document.createElement("div");
+    hint.className = "gatehint";
+    hint.textContent = "Tira la linea col dito dal punto scelto, poi lascia";
+    wrap.append(ov, hint);
+    const a = [start.lat, start.lng];
+    let b = null, line = null, down = false;
+    const draw = () => {
+      line?.remove();
+      if (!b) return;
+      line = L.polyline([a, b], { color: "#ff6f00", weight: 6, opacity: 0.95, interactive: false }).addTo(this._gateLayer);
+      this._schedule3d?.();
+    };
+    const end = (ok) => {
+      ov.remove(); hint.remove(); line?.remove(); this._schedule3d?.();
+      if (ok && b && distM(a, b) >= 5) this._gateEdit({ name: "", a, b, dir: 1, action: "" });
+      else if (ok) this._msg("Linea troppo corta: riprova tirandola più lunga");
+    };
+    ov.addEventListener("pointerdown", (e) => { down = true; try { ov.setPointerCapture(e.pointerId); } catch (x) { /* niente */ } const ll = this._evLatLng(e); b = [ll.lat, ll.lng]; draw(); });
+    ov.addEventListener("pointermove", (e) => { if (!down && e.pointerType !== "mouse") return; const ll = this._evLatLng(e); b = [ll.lat, ll.lng]; draw(); });
+    ov.addEventListener("pointerup", () => end(true));
+    ov.addEventListener("pointercancel", () => end(false));
+    ov.addEventListener("contextmenu", (e) => { e.preventDefault(); end(false); });
+  }
+
+  // freccia del verso: dal centro della linea, a destra (dir 1) o a sinistra (dir -1) di A→B
+  _gateArrowDir(g) { return (bearing(g.a, g.b) + (g.dir === 1 ? 90 : -90) + 360) % 360; }
+
+  _gateEdit(g0) {
+    const g = { ...g0 };
+    const wrap = this.$("gatewrap");
+    const acts = Object.keys(this._hass?.states || {}).filter((e) => /^(script|automation|scene)\./.test(e)).sort();
+    const nameOf = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
+    let prev = null;
+    const preview = () => { prev?.remove(); prev = this._gateShape(g, true); this._schedule3d?.(); };
+    const close = () => { wrap.hidden = true; wrap.innerHTML = ""; prev?.remove(); this._drawGates(); };
+    wrap.innerHTML = `<div class="setdlg" role="dialog" aria-label="Automatizza al passaggio">
+      <div class="hd"><h2>⚡ Automatizza al passaggio</h2><button class="icon" data-x="1" title="Chiudi">✕</button></div>
+      <div class="grp">
+        <label class="line"><span>Nome</span><input class="inp" data-f="name" value="${esc(g.name || "")}" placeholder="es. Cancello di casa"></label>
+        <div class="row" style="margin-top:8px"><button data-f="flip">⇄ Inverti la freccia</button></div>
+        <div class="muted" style="margin-top:4px">Scatta solo passando la linea nel verso della freccia (arancione, sulla mappa).</div>
+        <label class="line" style="margin-top:10px"><span>Cosa fare</span><select class="inp" data-f="action">
+          <option value="">Solo l'evento "navigator_passaggio" (per le tue automazioni)</option>
+          ${acts.map((e) => `<option value="${esc(e)}" ${e === g.action ? "selected" : ""}>${esc(nameOf(e))} (${esc(e.split(".")[0])})</option>`).join("")}
+        </select></label>
+        <div class="muted" style="margin-top:6px">L'evento contiene il nome della linea e chi è passato: in un'automazione usa il
+          trigger "Evento" con tipo <code>navigator_passaggio</code>.</div>
+        <div class="row" style="margin-top:12px;gap:8px">
+          <button class="primary" data-f="save" style="flex:1">Salva</button>
+          ${g.id ? `<button data-f="del" style="background:#c62828;color:#fff">🗑 Elimina</button>` : ""}
+        </div></div></div>`;
+    wrap.hidden = false;
+    preview();
+    wrap.querySelector('[data-x="1"]').onclick = close;
+    wrap.querySelector('[data-f="flip"]').onclick = () => { g.dir = -g.dir; preview(); };
+    wrap.querySelector('[data-f="save"]').onclick = async () => {
+      g.name = wrap.querySelector('[data-f="name"]').value.trim() || "Passaggio";
+      g.action = wrap.querySelector('[data-f="action"]').value;
+      try {
+        this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir, action: g.action } })).gates;
+        this._msg(`⚡ "${g.name}" salvato`);
+      } catch (err) { this._msg(`Non salvato: ${err.message || err}`); return; }
+      close();
+    };
+    wrap.querySelector('[data-f="del"]')?.addEventListener("click", async () => {
+      if (!confirm(`Eliminare "${g.name}"?`)) return;
+      try { this._gates = (await this._hass.callWS({ type: "navigator/gates", remove: g.id })).gates; } catch (err) { this._msg(err.message || String(err)); }
+      close();
+    });
+  }
+
+  // linea arancione con la freccia del verso (in una sua layerGroup, così la si può togliere)
+  _gateShape(g, preview = false) {
+    const grp = L.layerGroup().addTo(this._gateLayer);
+    L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
+    const ln = L.polyline([g.a, g.b], { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
+    const mid = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
+    L.marker(mid, { interactive: false, keyboard: false, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
+      html: `<svg class="gatearr" viewBox="0 0 24 24" style="transform:rotate(${this._gateArrowDir(g).toFixed(0)}deg)"><path d="M12 2 20 12h-5v10H9V12H4z" fill="#ef6c00" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>` }) }).addTo(grp);
+    if (!preview && g.id && this._hass?.user?.is_admin) ln.on("click", (e) => { L.DomEvent.stopPropagation(e); this._gateEdit(g); });
+    return grp;
+  }
+
+  async _gatesLoad() {
+    try { this._gates = (await this._hass.callWS({ type: "navigator/gates" })).gates || []; } catch (e) { this._gates = []; }
+    this._drawGates();
+  }
+
+  _drawGates() {
+    if (!this._gateLayer) return;
+    this._gateLayer.clearLayers();
+    for (const g of this._gates || []) this._gateShape(g);
+    this._schedule3d?.();
+  }
+
+  // passaggio sopra una linea nel verso della freccia: fra la posizione di prima e quella di adesso
+  _gateCheck(lat, lon) {
+    const P = this._gatePrev;
+    this._gatePrev = [lat, lon];
+    if (!P || !this._gates?.length || (P[0] === lat && P[1] === lon)) return;
+    const kx = Math.cos((lat * Math.PI) / 180);
+    const xy = (p) => [p[1] * kx, p[0]];
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const p1 = xy(P), p2 = xy([lat, lon]);
+    for (const g of this._gates) {
+      const a = xy(g.a), b = xy(g.b);
+      const s1 = cr(a, b, p1), s2 = cr(a, b, p2), s3 = cr(p1, p2, a), s4 = cr(p1, p2, b);
+      if (!(s1 * s2 < 0 && s3 * s4 < 0)) continue; // i due tratti non si incrociano
+      // freccia a destra di A→B (dir 1) = lato con prodotto negativo: si scatta solo arrivando da quella parte
+      const wantSide = g.dir === 1 ? -1 : 1;
+      if (Math.sign(s2) !== wantSide) continue;
+      const last = (this._gateLast ||= {})[g.id] || 0;
+      if (Date.now() - last < 60000) continue; // una volta al minuto al massimo
+      this._gateLast[g.id] = Date.now();
+      this._msg(`⚡ ${g.name}`);
+      this._dl?.(`passaggio: ${g.name}`);
+      this._hass.callWS({ type: "navigator/gate_pass", id: g.id }).catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
     }
   }
 
@@ -4197,6 +4348,7 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopArrival(fix);
+    if (!fix.est) this._gateCheck(fix.lat, fix.lon); // automatizza al passaggio
     // traccia del giorno in guida: un punto ogni ~25 m (al massimo uno ogni 2 s), non solo ogni 10 s con il Live: a
     // 70-80 km/h erano 200 m fra un punto e l'altro e le curve diventavano corde dritte
     if (!fix.est && (fix.acc || 0) <= 50) {
@@ -6026,6 +6178,7 @@ class NavigatorPanel extends HTMLElement {
     let i = 0;
     const lines = [];
     this._juncLayer?.eachLayer((l) => lines.push(l)); // prima: in 3D restano sotto il percorso
+    this._gateLayer?.eachLayer((l) => lines.push(l));
     this._routeLayer.eachLayer((l) => lines.push(l));
     this._tripLayer?.eachLayer((l) => lines.push(l));
     this._liveLayer?.eachLayer((l) => lines.push(l));
@@ -6039,7 +6192,7 @@ class NavigatorPanel extends HTMLElement {
     g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
     for (const m of this._g3markers) m.remove();
     this._g3markers = [];
-    for (const grp of [this._markerLayer, this._poiLayer, this._wxLayer, this._liveLayer, this._stepLayer, this._rwLayer].filter(Boolean)) {
+    for (const grp of [this._markerLayer, this._poiLayer, this._wxLayer, this._liveLayer, this._stepLayer, this._rwLayer, this._gateLayer].filter(Boolean)) {
       grp.eachLayer((l) => {
         const ic = l.options?.icon?.options;
         if (!(l instanceof L.Marker) || !ic?.html) return;
