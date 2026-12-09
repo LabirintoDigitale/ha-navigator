@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.48";
+const PANEL_VERSION = "1.24.49";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1465,7 +1465,19 @@ const STYLE = `
   /* --nvl/--nvt/--nvr/--nvb: margini dello schermo dell'auto coperti da Android Auto (dall'app NaviHA, 0 altrove): la
      mappa prende tutto lo schermo, i comandi restano dentro la parte libera */
   .ctl.tr { top: calc(10px + var(--nvt, 0px)); right: calc(10px + var(--nvr, 0px)); }
-  .ctl.br { bottom: calc(24px + var(--nvb, 0px)); right: calc(10px + var(--nvr, 0px)); }
+  .ctl.br { bottom: calc(24px + var(--nvb, 0px)); right: calc(10px + var(--nvr, 0px)); gap: 10px; }
+  /* gruppi di tasti uniti (con le linee di divisione) */
+  .ctl .cgrp { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
+  .ctl .cgrp button { border-radius: 0; box-shadow: none; }
+  .ctl .cgrp button + button { border-top: 1px solid rgba(0,0,0,.12); }
+  .ctl .cgrp button[hidden] { display: none; }
+  /* ▶ Parti: grande in basso al centro, il tasto principale */
+  .partibig { position: absolute; z-index: 1000; left: 50%; transform: translateX(-50%); bottom: calc(24px + var(--nvb, 0px));
+    border: none; border-radius: 16px; padding: 0 34px; height: 54px; font-size: 19px; font-weight: 700; white-space: nowrap;
+    background: #0b6e3a; color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.45); cursor: pointer; }
+  .partibig[hidden] { display: none; }
+  .main.guida .partibig { display: none; }
+  :host(.carscr) .partibig { height: 64px; font-size: 24px; padding: 0 44px; }
   /* tipo di mappa (fuori dalla navigazione): riquadro scuro come la croce, solo l'icona dei livelli */
   .ctl .layerbox { width: 48px; height: 44px; padding: 0; border: none; border-radius: 12px; background: rgba(32,33,36,.85); color: #fff;
     box-shadow: 0 1px 5px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
@@ -2466,16 +2478,22 @@ class NavigatorPanel extends HTMLElement {
           <div class="revoff" id="exitoff" hidden></div>
           <div class="adpop big" id="vehpop" hidden></div>
           <div class="gattr" id="gattr" hidden></div>
+          <!-- tasti della mappa in due gruppi: "dove guardo" (posizione, tutto il percorso) e "come vedo" (3D, schermo
+               intero); ▶ Parti grande in basso al centro -->
           <div class="ctl br">
             <button id="sidebtn" class="sidebtn" title="Ricerca, itinerario e impostazioni del percorso" hidden>☰</button>
-            <button id="modebtn" class="mode go" hidden>▶ Parti</button>
             <button id="northbtn" class="northbtn" title="Nord in alto" hidden><svg viewBox="0 0 24 24"><path d="M12 2l4 10h-8z" fill="#e53935"/><path d="M12 22l-4-10h8z" fill="#9e9e9e"/></svg></button>
-            <button id="locate" title="La mia posizione">◎</button>
-            <button id="fit" title="Mostra tutto il percorso">⤢</button>
-            <button id="b3dbtn" class="b3d" title="Vista 3D con rilievo ed edifici">3D</button>
-            <button id="editbtn" title="Sposta i riquadri (tocca un riquadro, poi trascina)" hidden>✥</button>
-            <button id="fullbtn" title="Schermo intero">${FS_ON}</button>
+            <div class="cgrp">
+              <button id="locate" title="La mia posizione">◎</button>
+              <button id="fit" title="Mostra tutto il percorso">⤢</button>
+            </div>
+            <div class="cgrp">
+              <button id="b3dbtn" class="b3d" title="Vista 3D con rilievo ed edifici">3D</button>
+              <button id="editbtn" title="Sposta i riquadri (tocca un riquadro, poi trascina)" hidden>✥</button>
+              <button id="fullbtn" title="Schermo intero">${FS_ON}</button>
+            </div>
           </div>
+          <button id="modebtn" class="mode go partibig" hidden>▶ Parti</button>
         </div>
       </div>`;
     const $ = (id) => root.getElementById(id);
