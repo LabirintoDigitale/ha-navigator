@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.5";
+const PANEL_VERSION = "1.25.6";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3739,9 +3739,11 @@ class NavigatorPanel extends HTMLElement {
       const last = (this._gateLast ||= {})[g.id] || 0;
       if (Date.now() - last < 60000) continue; // una volta al minuto al massimo
       this._gateLast[g.id] = Date.now();
-      this._msg(`⚡ ${g.name}`);
       this._dl?.(`passaggio: ${g.name}`);
-      this._hass.callWS({ type: "navigator/gate_pass", id: g.id }).catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
+      // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
+      this._hass.callWS({ type: "navigator/gate_pass", id: g.id })
+        .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); this._speak("Barriera geografica attivata", true, true); })
+        .catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
     }
   }
 
