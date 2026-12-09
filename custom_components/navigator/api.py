@@ -96,13 +96,22 @@ ELEV_MIN_CHANGE = 6  # variazioni più piccole non contano: le quote "ballano" d
 def elevation_stats(heights: list) -> dict | None:
     """Dislivello da una serie di quote: salite, discese, totale, quota minima/massima, arrivo − partenza.
 
-    Le quote vengono smussate (media su 5 punti) e una salita o discesa conta solo quando supera ELEV_MIN_CHANGE
-    dall'ultimo punto di svolta: così il rumore delle quote non gonfia il totale.
+    Le quote sono quelle del terreno (un punto ogni ELEV_STEP m): sopra una galleria danno la cima della montagna, sotto un
+    ponte il fondo della valle. Quindi prima si smussano (media su ±200 m) e poi si limita la pendenza al 12% (una strada
+    non sale di più: oltre è una galleria o un ponte), come la strada "scavata" della vista 3D. Una salita o discesa conta
+    solo quando supera ELEV_MIN_CHANGE dall'ultimo punto di svolta. Quota massima e minima vengono da questo profilo.
     """
     h = [float(x) for x in heights if isinstance(x, (int, float)) and -500 < x < 9000]
     if len(h) < 2:
         return None
-    sm = [sum(h[max(0, i - 2):i + 3]) / len(h[max(0, i - 2):i + 3]) for i in range(len(h))]
+    k = 4  # ±4 punti = ±200 m
+    sm = [sum(h[max(0, i - k):i + k + 1]) / len(h[max(0, i - k):i + k + 1]) for i in range(len(h))]
+    dmax = ELEV_STEP * 0.12
+    for i in range(1, len(sm)):
+        sm[i] = min(sm[i - 1] + dmax, max(sm[i - 1] - dmax, sm[i]))
+    for i in range(len(sm) - 2, -1, -1):
+        sm[i] = min(sm[i + 1] + dmax, max(sm[i + 1] - dmax, sm[i]))
+    h = sm
     up = down = 0.0
     ref = sm[0]
     for v in sm[1:]:
