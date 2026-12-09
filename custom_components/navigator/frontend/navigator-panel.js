@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.47";
+const PANEL_VERSION = "1.24.48";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3837,7 +3837,7 @@ class NavigatorPanel extends HTMLElement {
     const sb = this.$("srcbox");
     if (!vb || !sb) return;
     const curV = this._vehicleId();
-    vb.innerHTML = `<h3>Veicolo <span class="vprev"></span></h3><select class="inp" id="navveh">${this._vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === curV ? "selected" : ""}>${
+    vb.innerHTML = `<h3>Veicolo</h3><select class="inp" id="navveh">${this._vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === curV ? "selected" : ""}>${
       v.type ? vehIcon(v.type) : "🧭"} ${esc(v.name || "Veicolo")}${v.plate ? ` · ${esc(v.plate)}` : ""}</option>`).join("")}</select>`;
     const list = this._navSources();
     const curS = sb.querySelector("#navsrc")?.value;
