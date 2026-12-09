@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.4";
+const PANEL_VERSION = "1.25.5";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3702,7 +3702,7 @@ class NavigatorPanel extends HTMLElement {
     L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
     const ln = L.polyline([g.a, g.b], { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
     const mid = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
-    L.marker(mid, { interactive: false, keyboard: false, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
+    L.marker(mid, { interactive: false, keyboard: false, gateArr: true, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
       html: `<svg class="gatearr" viewBox="0 0 24 24" style="transform:rotate(${this._gateArrowDir(g).toFixed(0)}deg)"><path d="M12 2 20 12h-5v10H9V12H4z" fill="#ef6c00" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>` }) }).addTo(grp);
     if (!preview && g.id && this._hass?.user?.is_admin) ln.on("click", (e) => { L.DomEvent.stopPropagation(e); this._gateEdit(g); });
     return grp;
@@ -6288,7 +6288,8 @@ class NavigatorPanel extends HTMLElement {
     let i = 0;
     const lines = [];
     this._juncLayer?.eachLayer((l) => lines.push(l)); // prima: in 3D restano sotto il percorso
-    this._gateLayer?.eachLayer((l) => lines.push(l));
+    // automatismi al passaggio: ogni linea è un gruppo (bordo, linea, freccia): si guardano i pezzi dentro
+    this._gateLayer?.eachLayer((grp) => (grp.eachLayer ? grp.eachLayer((l) => lines.push(l)) : lines.push(grp)));
     this._routeLayer.eachLayer((l) => lines.push(l));
     this._tripLayer?.eachLayer((l) => lines.push(l));
     this._liveLayer?.eachLayer((l) => lines.push(l));
@@ -6303,7 +6304,8 @@ class NavigatorPanel extends HTMLElement {
     for (const m of this._g3markers) m.remove();
     this._g3markers = [];
     for (const grp of [this._markerLayer, this._poiLayer, this._wxLayer, this._liveLayer, this._stepLayer, this._rwLayer, this._gateLayer].filter(Boolean)) {
-      grp.eachLayer((l) => {
+      const each = grp === this._gateLayer ? (fn) => grp.eachLayer((sub) => (sub.eachLayer ? sub.eachLayer(fn) : fn(sub))) : (fn) => grp.eachLayer(fn);
+      each((l) => {
         const ic = l.options?.icon?.options;
         if (!(l instanceof L.Marker) || !ic?.html) return;
         if (l.options.isMe && this._settings.veh3d !== false) return; // in 3D c'è il modellino
@@ -6313,7 +6315,9 @@ class NavigatorPanel extends HTMLElement {
         const ll = l.getLatLng();
         const up = grp === this._wxLayer ? 120 : 0; // meteo: sospeso in cielo
         if (up) el.classList.add("wx3d");
-        this._g3markers.push(new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up] })
+        // freccia degli automatismi: distesa sulla mappa e girata con lei (punta sempre nel verso giusto della strada)
+        const flat = l.options.gateArr ? { anchor: "center", offset: [0, 0], rotationAlignment: "map", pitchAlignment: "map" } : {};
+        this._g3markers.push(new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
           .setLngLat([ll.lng, ll.lat]).addTo(g));
       });
     }
