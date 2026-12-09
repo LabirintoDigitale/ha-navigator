@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.3";
+const PANEL_VERSION = "1.25.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9115,7 +9115,7 @@ class NavigatorPanel extends HTMLElement {
       ["voce", "🔊", "Voce", ["Indicazioni vocali"]],
       ["3d", "🏔️", "3D", ["Vista 3D"]],
       ["garage", "🚗", "Garage", ["Garage"]],
-      ["auto", "🏠", "Automazioni", ["Pulsanti all'arrivo"]],
+      ["auto", "🏠", "Automazioni", ["Pulsanti all'arrivo", "⚡ Automatismi"]],
       ["poi", "📍", "Punti di interesse", ["Punti di interesse", "Distributori"]],
       ["addon", "🧩", "Add-on", ["Add-on"]],
       ["debug", "🐞", "Debug", ["Debug"]],

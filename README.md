@@ -428,7 +428,7 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione scelta come per i pulsanti
   all'arrivo: cerchi l'entità (cancello, porta del garage, luce, interruttore, serratura, pulsante, script, scena,
   automazione…), la tocchi e nella scheda con la descrizione scegli il comando (apri, chiudi, accendi, spegni, inverti, premi,
-  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** (sotto *Pulsanti all'arrivo*) l'elenco, da vedere sulla mappa,
+  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **🏠 Automazioni** → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
   modificare o eliminare (anche toccando la linea arancione sulla mappa in 2D).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
