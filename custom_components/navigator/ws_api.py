@@ -622,6 +622,14 @@ async def ws_junctions(hass: HomeAssistant, connection: websocket_api.ActiveConn
 
 # ---------------------------------------------------------------- automatizza al passaggio
 _LL = vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))
+# entità che un automatismo può comandare e i comandi possibili (il primo è quello predefinito)
+GATE_SERVICES = {
+    "script": ["turn_on"], "scene": ["turn_on"], "automation": ["trigger"],
+    "button": ["press"], "input_button": ["press"],
+    "switch": ["toggle", "turn_on", "turn_off"], "light": ["toggle", "turn_on", "turn_off"],
+    "input_boolean": ["toggle", "turn_on", "turn_off"], "fan": ["toggle", "turn_on", "turn_off"],
+    "cover": ["toggle", "open_cover", "close_cover"], "lock": ["unlock", "lock"],
+}
 
 
 @websocket_api.websocket_command({
@@ -633,6 +641,7 @@ _LL = vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))
         vol.Required("b"): _LL,
         vol.Required("dir"): vol.In([1, -1]),
         vol.Optional("action", default=""): vol.All(str, vol.Length(max=120)),
+        vol.Optional("service", default=""): vol.All(str, vol.Length(max=40)),
     }),
     vol.Optional("remove"): str,
 })
@@ -649,8 +658,12 @@ async def ws_gates(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
 
                 g["id"] = g.get("id") or _s.token_hex(6)
                 act = g.get("action") or ""
-                if act and act.split(".", 1)[0] not in ("script", "automation", "scene"):
-                    raise NavigatorError("azione non valida: scegli uno script, un'automazione o una scena")
+                if act:
+                    dom = act.split(".", 1)[0]
+                    if dom not in GATE_SERVICES:
+                        raise NavigatorError("entità non comandabile da un automatismo")
+                    if g.get("service") not in GATE_SERVICES[dom]:
+                        g["service"] = GATE_SERVICES[dom][0]
             return {"gates": trips.set_gate(g, msg.get("remove"))}
         return {"gates": trips.gates}
 
@@ -675,7 +688,8 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
         act = g.get("action") or ""
         if act:
             dom = act.split(".", 1)[0]
-            svc = {"script": "turn_on", "automation": "trigger", "scene": "turn_on"}.get(dom)
+            ok = GATE_SERVICES.get(dom) or []
+            svc = g.get("service") if g.get("service") in ok else (ok[0] if ok else None)
             if svc:
                 await hass.services.async_call(dom, svc, {"entity_id": act}, blocking=False)
         from . import debuglog

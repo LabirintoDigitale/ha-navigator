@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.1";
+const PANEL_VERSION = "1.25.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -744,6 +744,16 @@ const arrSvg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 // nella scelta delle entità per i tasti all'arrivo: solo quelle acceso/spento
 const ARR_PICK = ["switch", "light", "input_boolean", "fan"];
 const ARR_ICONS = { cover: "🚪", lock: "🔒", switch: "⏻", light: "💡", button: "🔘", input_button: "🔘", script: "📜", scene: "🎬", input_boolean: "⏻", fan: "🌀" };
+// automatismi al passaggio: entità comandabili, comandi (il primo è il predefinito), descrizioni e icone
+const GATE_SVC = { script: ["turn_on"], scene: ["turn_on"], automation: ["trigger"], button: ["press"], input_button: ["press"],
+  switch: ["toggle", "turn_on", "turn_off"], light: ["toggle", "turn_on", "turn_off"], input_boolean: ["toggle", "turn_on", "turn_off"],
+  fan: ["toggle", "turn_on", "turn_off"], cover: ["toggle", "open_cover", "close_cover"], lock: ["unlock", "lock"] };
+const GATE_VERB = { toggle: "⇄ Inverti (acceso/spento)", turn_on: "▶ Accendi / avvia", turn_off: "⏹ Spegni", press: "🔘 Premi",
+  trigger: "▶ Avvia l'automazione", open_cover: "⬆ Apri", close_cover: "⬇ Chiudi", unlock: "🔓 Sblocca", lock: "🔒 Blocca" };
+const GATE_DESC = { script: "Script", scene: "Scena", automation: "Automazione", button: "Pulsante", input_button: "Pulsante virtuale",
+  switch: "Interruttore", light: "Luce", input_boolean: "Interruttore virtuale", fan: "Ventilatore",
+  cover: "Cancello, porta del garage o tapparella", lock: "Serratura" };
+const GATE_ICON = (id) => ARR_ICONS[String(id).split(".")[0]] || (String(id).startsWith("automation.") ? "🤖" : "⚡");
 // tipi di veicolo del garage
 const VEHICLE_TYPES = [["auto", "🚗", "Auto"], ["moto", "🏍️", "Moto"], ["scooter", "🛵", "Scooter"], ["furgone", "🚐", "Furgone"],
   ["camper", "🚌", "Camper"], ["bici", "🚲", "Bici"], ["altro", "🚙", "Altro"]];
@@ -1674,6 +1684,12 @@ const STYLE = `
   .gatehint { position: absolute; z-index: 1501; left: 50%; top: 12px; transform: translateX(-50%); background: #263238; color: #fff;
     padding: 8px 14px; border-radius: 12px; font: 600 14px sans-serif; box-shadow: 0 2px 10px rgba(0,0,0,.4); pointer-events: none; }
   .gatearr { width: 34px; height: 34px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .gcur { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 10px;
+    border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.12)); font-size: 14px; }
+  .gpop { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--primary-color, #03a9f4);
+    background: var(--card-background-color, #fff); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .gpophd { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .gpophd b { flex: 1; }
   .setwrap { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
   .setdlg { width: min(480px, 94vw); max-height: 90vh; max-height: 90dvh; overflow-y: auto; background: var(--card-background-color, #fff);
     color: var(--primary-text-color); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
@@ -3545,7 +3561,6 @@ class NavigatorPanel extends HTMLElement {
   _gateEdit(g0) {
     const g = { ...g0 };
     const wrap = this.$("gatewrap");
-    const acts = Object.keys(this._hass?.states || {}).filter((e) => /^(script|automation|scene)\./.test(e)).sort();
     const nameOf = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
     let prev = null;
     const preview = () => { prev?.remove(); prev = this._gateShape(g, true); this._schedule3d?.(); };
@@ -3556,10 +3571,12 @@ class NavigatorPanel extends HTMLElement {
         <label class="line"><span>Nome</span><input class="inp" data-f="name" value="${esc(g.name || "")}" placeholder="es. Cancello di casa"></label>
         <div class="row" style="margin-top:8px"><button data-f="flip">⇄ Inverti la freccia</button></div>
         <div class="muted" style="margin-top:4px">Scatta solo passando la linea nel verso della freccia (arancione, sulla mappa).</div>
-        <label class="line" style="margin-top:10px"><span>Cosa fare</span><select class="inp" data-f="action">
-          <option value="">Solo l'evento "navigator_passaggio" (per le tue automazioni)</option>
-          ${acts.map((e) => `<option value="${esc(e)}" ${e === g.action ? "selected" : ""}>${esc(nameOf(e))} (${esc(e.split(".")[0])})</option>`).join("")}
-        </select></label>
+        <div style="margin-top:12px"><b>Cosa fare al passaggio</b></div>
+        <div data-f="cur" class="gcur"></div>
+        <input type="search" data-f="q" placeholder="🔍 Cerca: cancello, luce, garage, script…" autocomplete="off"
+          style="width:100%;box-sizing:border-box;margin:6px 0 0;padding:9px 10px;font-size:15px;border-radius:8px">
+        <div data-f="res" class="arrres"></div>
+        <div data-f="pop" class="gpop" hidden></div>
         <div class="muted" style="margin-top:6px">L'evento contiene il nome della linea e chi è passato: in un'automazione usa il
           trigger "Evento" con tipo <code>navigator_passaggio</code>.</div>
         <div class="row" style="margin-top:12px;gap:8px">
@@ -3570,11 +3587,52 @@ class NavigatorPanel extends HTMLElement {
     preview();
     wrap.querySelector('[data-x="1"]').onclick = close;
     wrap.querySelector('[data-f="flip"]').onclick = () => { g.dir = -g.dir; preview(); };
+    // scelta dell'azione come per i pulsanti delle impostazioni: si cerca, si tocca, compare la scheda con la descrizione e
+    // i tasti per scegliere cosa fare (accendi, spegni, inverti, premi, apri…)
+    const cur = wrap.querySelector('[data-f="cur"]'), q = wrap.querySelector('[data-f="q"]');
+    const res = wrap.querySelector('[data-f="res"]'), pop = wrap.querySelector('[data-f="pop"]');
+    const showCur = () => {
+      cur.innerHTML = g.action
+        ? `<span>${GATE_ICON(g.action)} <b>${esc(nameOf(g.action))}</b> → ${esc(GATE_VERB[g.service] || GATE_VERB[GATE_SVC[g.action.split(".")[0]]?.[0]] || "")}</span>
+           <button type="button" class="link" data-f="clear">togli</button>`
+        : `<span>Solo l'evento <code>navigator_passaggio</code> (per le tue automazioni)</span>`;
+      cur.querySelector('[data-f="clear"]')?.addEventListener("click", () => { g.action = ""; g.service = ""; showCur(); });
+    };
+    const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const list = (ids, head) => {
+      res.innerHTML = (head ? `<div class="muted">${head}</div>` : "") + (ids.length ? ids.slice(0, 30).map((id) => `<button type="button" data-pick="${esc(id)}">${
+        GATE_ICON(id)} ${esc(nameOf(id))}<small>${esc(id)}</small></button>`).join("") : '<div class="muted">Nessuna entità trovata</div>');
+      res.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => openPop(b.dataset.pick)));
+    };
+    const all = () => Object.keys(this._hass.states).filter((e) => GATE_SVC[e.split(".")[0]]);
+    const suggest = () => { const mine = (this._settings.arrEntities || []).filter((e) => this._hass.states[e]); if (mine.length) list(mine, "I tuoi pulsanti all'arrivo:"); else res.innerHTML = ""; };
+    q.addEventListener("input", () => {
+      const words = norm(q.value).split(/\s+/).filter(Boolean);
+      if (!words.length) { suggest(); return; }
+      list(all().filter((e) => { const t = `${norm(nameOf(e))} ${norm(e)}`; return words.every((w) => t.includes(w)); })
+        .sort((x, y) => nameOf(x).localeCompare(nameOf(y))));
+    });
+    const openPop = (id) => {
+      const dom = id.split(".")[0], st = this._hass.states[id];
+      pop.innerHTML = `<div class="gpophd">${GATE_ICON(id)} <b>${esc(nameOf(id))}</b><button type="button" class="icon" data-x="p">✕</button></div>
+        <div class="muted">${esc(GATE_DESC[dom] || dom)} · <code>${esc(id)}</code>${st ? ` · adesso: ${esc(st.state)}` : ""}</div>
+        <div class="muted" style="margin-top:6px">Al passaggio nel verso della freccia:</div>
+        <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${GATE_SVC[dom].map((sv) =>
+          `<button type="button" class="primary" data-sv="${sv}">${esc(GATE_VERB[sv] || sv)}</button>`).join("")}</div>`;
+      pop.hidden = false;
+      pop.querySelector('[data-x="p"]').onclick = () => { pop.hidden = true; };
+      pop.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => {
+        g.action = id; g.service = b.dataset.sv;
+        pop.hidden = true; res.innerHTML = ""; q.value = "";
+        showCur();
+      }));
+    };
+    showCur();
+    suggest();
     wrap.querySelector('[data-f="save"]').onclick = async () => {
       g.name = wrap.querySelector('[data-f="name"]').value.trim() || "Passaggio";
-      g.action = wrap.querySelector('[data-f="action"]').value;
       try {
-        this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir, action: g.action } })).gates;
+        this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir, action: g.action || "", service: g.service || "" } })).gates;
         this._msg(`⚡ "${g.name}" salvato`);
       } catch (err) { this._msg(`Non salvato: ${err.message || err}`); return; }
       close();
@@ -3597,7 +3655,7 @@ class NavigatorPanel extends HTMLElement {
         <b>⚡ Automatizza al passaggio</b>.</div>
       ${gs.length ? gs.map((g, i) => `<div class="line" style="gap:6px;align-items:center">
         <span style="flex:1;min-width:0"><b>${esc(g.name || "Passaggio")}</b>
-          <div class="note">${g.action ? `→ ${esc(nameOf(g.action))}` : "solo l'evento"}</div></span>
+          <div class="note">${g.action ? `→ ${esc(nameOf(g.action))}: ${esc((GATE_VERB[g.service] || GATE_VERB[GATE_SVC[g.action.split(".")[0]]?.[0]] || "").replace(/^\S+ /, ""))}` : "solo l'evento"}</div></span>
         <button class="icon" data-gs="${i}" title="Mostra sulla mappa">📍</button>
         ${admin ? `<button class="icon" data-ge="${i}" title="Modifica">✏️</button>
         <button class="icon" data-gd="${i}" title="Elimina">🗑</button>` : ""}</div>`).join("")

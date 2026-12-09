@@ -424,8 +424,10 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
 - **Automatizza al passaggio**: tieni premuto sulla mappa → **⚡ Automatizza al passaggio**, tira col dito una linea dal punto
   toccato (es. davanti al cancello) e scegli il verso della freccia, il nome e cosa fare. Quando ci passi sopra nel verso della
   freccia (con Navigator aperto, in guida o no), Home Assistant riceve l'evento `navigator_passaggio` (con il nome della linea e
-  chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione: uno script, un'automazione
-  o una scena. Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
+  chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione scelta come per i pulsanti
+  all'arrivo: cerchi l'entità (cancello, porta del garage, luce, interruttore, serratura, pulsante, script, scena,
+  automazione…), la tocchi e nella scheda con la descrizione scegli il comando (apri, chiudi, accendi, spegni, inverti, premi,
+  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
   modificare o eliminare (anche toccando la linea arancione sulla mappa in 2D).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
