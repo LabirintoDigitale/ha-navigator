@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.43";
+const PANEL_VERSION = "1.24.44";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2183,6 +2183,7 @@ const STYLE = `
   /* frecce del verso di marcia sul percorso (2D) */
   .rarrow { width: 16px; height: 16px; background: no-repeat center / 16px 16px
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 11 8 5l5 6' fill='none' stroke='%23263238' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M3 11 8 5l5 6' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  .rarrow.tr { width: 12px; height: 12px; background-size: 12px 12px; } /* frecce più piccole sulle tracce */
   /* rotonda con il numero dell'uscita */
   .rbx { width: 1.15em; height: 1.15em; vertical-align: middle; color: inherit; }
   /* corsie sotto l'indicazione: chiare quelle da tenere */
@@ -10415,11 +10416,12 @@ class NavigatorPanel extends HTMLElement {
       let bounds = null;
       for (const tr of segs) {
         L.polyline(tr, { color: "#fff", weight: 7, opacity: 0.8, interactive: false }).addTo(lay);
-        const pl = L.polyline(tr, { color: col, weight: 4, opacity: 1, interactive: false }).addTo(lay);
+        const pl = L.polyline(tr, { color: col, weight: 4, opacity: 1, interactive: false, arrows: true }).addTo(lay);
         bounds = bounds ? bounds.extend(pl.getBounds()) : pl.getBounds();
       }
       if (key === focus && bounds) this._map.fitBounds(bounds, { padding: [30, 30] });
     }
+    this._scheduleArrows?.();
     this._schedule3d?.();
   }
 
@@ -10427,13 +10429,14 @@ class NavigatorPanel extends HTMLElement {
     const lay = this._liveLayer;
     if (!lay) return;
     lay.clearLayers();
+    setTimeout(() => this._scheduleArrows?.(), 0); // frecce del verso di marcia sulle tracce
     for (const x of this._live || []) {
       if (this._liveOff?.has(x.user_id)) continue;
       const col = this._liveCol?.get(x.user_id) || "#e53935";
       const tr = x.track || [];
       if (tr.length > 1) {
         L.polyline(tr, { color: "#fff", weight: 8, opacity: 0.85, interactive: false }).addTo(lay);
-        L.polyline(tr, { color: col, weight: 5, opacity: 1, interactive: false }).addTo(lay);
+        L.polyline(tr, { color: col, weight: 5, opacity: 1, interactive: false, arrows: true }).addTo(lay);
       }
       if (x.lat != null && x.lon != null && !x.arrived) { // arrivo
         L.marker([x.lat, x.lon], { interactive: false, icon: L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11],
@@ -10549,9 +10552,10 @@ class NavigatorPanel extends HTMLElement {
 
   _drawTrips() {
     this._tripLayer.clearLayers();
+    setTimeout(() => this._scheduleArrows?.(), 0); // frecce del verso di marcia sui viaggi
     for (const [id, col] of this._tripSel || []) {
       const tr = this._tripTracks?.get(id);
-      if (tr?.length > 1) L.polyline(tr, { color: col, weight: 5, opacity: 0.9, interactive: false }).addTo(this._tripLayer);
+      if (tr?.length > 1) L.polyline(tr, { color: col, weight: 5, opacity: 0.9, interactive: false, arrows: true }).addTo(this._tripLayer);
     }
     this._schedule3d();
   }
@@ -13587,10 +13591,40 @@ class NavigatorPanel extends HTMLElement {
     const lay = this._arrowLayer;
     if (!lay) return;
     lay.clearLayers();
-    const r = this._result;
-    if (!r || this._3d) return;
-    const rt = this._geom(r.routes[this._sel]);
+    if (this._3d) return;
     const m = this._map;
+    // frecce del verso di marcia anche sulle tracce dei giorni (Live), sui viaggi dell'archivio e sulle guide in corso
+    {
+      const mpp0 = (40075016.7 * Math.cos((m.getCenter().lat * Math.PI) / 180)) / (256 * 2 ** m.getZoom());
+      const step0 = Math.max(10, 110 * mpp0);
+      const view0 = m.getBounds().pad(0.15);
+      let n0 = 0;
+      for (const grp of [this._tripLayer, this._dayLayer, this._liveLayer]) {
+        grp?.eachLayer((l) => {
+          if (!(l instanceof L.Polyline) || !l.options.arrows || n0 > 400) return;
+          const ll = l.getLatLngs().map((p) => [p.lat, p.lng]);
+          let acc = step0 / 2;
+          for (let i = 0; i + 1 < ll.length && n0 <= 400; i++) {
+            const seg = distM(ll[i], ll[i + 1]);
+            while (acc <= seg) {
+              const t = seg ? acc / seg : 0;
+              const p = [ll[i][0] + (ll[i + 1][0] - ll[i][0]) * t, ll[i][1] + (ll[i + 1][1] - ll[i][1]) * t];
+              if (view0.contains(p)) {
+                n0++;
+                L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: "",
+                  html: `<div class="rarrow tr" style="transform:rotate(${bearing(ll[i], ll[i + 1]).toFixed(0)}deg)"></div>`,
+                  iconSize: [12, 12], iconAnchor: [6, 6] }) }).addTo(lay);
+              }
+              acc += step0;
+            }
+            acc -= seg;
+          }
+        });
+      }
+    }
+    const r = this._result;
+    if (!r) return;
+    const rt = this._geom(r.routes[this._sel]);
     const total = rt._cum[rt._cum.length - 1];
     const mpp = (40075016.7 * Math.cos((m.getCenter().lat * Math.PI) / 180)) / (256 * 2 ** m.getZoom());
     const step = Math.max(10, 90 * mpp);
