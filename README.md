@@ -425,7 +425,8 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   toccato (es. davanti al cancello) e scegli il verso della freccia, il nome e cosa fare. Quando ci passi sopra nel verso della
   freccia (con Navigator aperto, in guida o no), Home Assistant riceve l'evento `navigator_passaggio` (con il nome della linea e
   chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione: uno script, un'automazione
-  o una scena. Toccando la linea arancione sulla mappa (2D) la modifichi o la elimini.
+  o una scena. Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
+  modificare o eliminare (anche toccando la linea arancione sulla mappa in 2D).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro

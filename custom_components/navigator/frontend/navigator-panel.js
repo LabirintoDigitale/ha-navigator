@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.0";
+const PANEL_VERSION = "1.25.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3584,6 +3584,42 @@ class NavigatorPanel extends HTMLElement {
       try { this._gates = (await this._hass.callWS({ type: "navigator/gates", remove: g.id })).gates; } catch (err) { this._msg(err.message || String(err)); }
       close();
     });
+  }
+
+  // impostazioni: elenco degli automatismi (linee "automatizza al passaggio"), da vedere sulla mappa, modificare o eliminare
+  _gatesHtml() {
+    const gs = this._gates || [];
+    const admin = !!this._hass?.user?.is_admin;
+    const nameOf = (e) => this._hass?.states?.[e]?.attributes?.friendly_name || e;
+    return `<div class="grp"><h3>⚡ Automatismi al passaggio</h3>
+      <div class="note">Linee sulla mappa con una freccia: passandoci sopra nel verso della freccia Home Assistant riceve l'evento
+        <code>navigator_passaggio</code> ed esegue l'azione scelta. Per aggiungerne una: tieni premuto sulla mappa →
+        <b>⚡ Automatizza al passaggio</b>.</div>
+      ${gs.length ? gs.map((g, i) => `<div class="line" style="gap:6px;align-items:center">
+        <span style="flex:1;min-width:0"><b>${esc(g.name || "Passaggio")}</b>
+          <div class="note">${g.action ? `→ ${esc(nameOf(g.action))}` : "solo l'evento"}</div></span>
+        <button class="icon" data-gs="${i}" title="Mostra sulla mappa">📍</button>
+        ${admin ? `<button class="icon" data-ge="${i}" title="Modifica">✏️</button>
+        <button class="icon" data-gd="${i}" title="Elimina">🗑</button>` : ""}</div>`).join("")
+        : `<div class="note" style="margin-top:6px">Nessun automatismo per ora.</div>`}</div>`;
+  }
+
+  _gatesBind(wrap) {
+    const gs = this._gates || [];
+    const close = () => { const w = this.$("setwrap"); if (w) w.hidden = true; };
+    wrap.querySelectorAll("[data-gs]").forEach((b) => b.addEventListener("click", () => {
+      const g = gs[+b.dataset.gs];
+      close();
+      this._flyTo((g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2, 18, false);
+    }));
+    wrap.querySelectorAll("[data-ge]").forEach((b) => b.addEventListener("click", () => { close(); this._gateEdit(gs[+b.dataset.ge]); }));
+    wrap.querySelectorAll("[data-gd]").forEach((b) => b.addEventListener("click", async () => {
+      const g = gs[+b.dataset.gd];
+      if (!confirm(`Eliminare l'automatismo "${g.name}"?`)) return;
+      try { this._gates = (await this._hass.callWS({ type: "navigator/gates", remove: g.id })).gates; this._drawGates(); }
+      catch (err) { this._msg(err.message || String(err)); }
+      this._openSettings();
+    }));
   }
 
   // linea arancione con la freccia del verso (in una sua layerGroup, così la si può togliere)
@@ -9187,6 +9223,7 @@ class NavigatorPanel extends HTMLElement {
       ${(this._addons || []).some((a) => (a.window?.buttons || []).some((b) => /\.media_play$/.test(b?.service || ""))) ? `<div class="grp"><h3>Musica</h3>
         ${sw("musicAuto", "Riparte l'ultima playlist all'apertura", "Nell'app NaviHA: aprendo Navigator, se il lettore di questo telefono è fermo, riparte da sola l'ultima playlist (o radio) scelta. Se l'ultima volta l'avevi fermata, la prepara in pausa: brano in finestra con la copertina e i successivi già scaricati, ▶ la fa partire subito. È ricordata per ogni utente in Home Assistant")}
       </div>` : ""}
+      ${this._gatesHtml()}
       ${this._addonsHtml()}
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
@@ -11002,6 +11039,7 @@ class NavigatorPanel extends HTMLElement {
       catch (err) { this._msg(err.message || String(err)); }
     }));
     this._musicFolderBind(wrap);
+    this._gatesBind(wrap);
     this._dlogBind(wrap);
     // prova del lettore NaviHA senza Music Assistant: una radio pubblica (Rai Radio 1) direttamente al lettore
     wrap.querySelectorAll("[data-ptest]").forEach((el) => el.addEventListener("click", () => {
