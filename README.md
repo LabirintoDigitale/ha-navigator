@@ -421,13 +421,14 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   diventa un casuale su tutto l'archivio gestito da NaviHA, 3 brani alla volta senza ripetere quelli già sentiti. Mentre
   suona un brano l'app scarica in anticipo i 2 successivi; senza
   copertura dati la finestra della musica lascia solo ▶/⏸ (il brano già scaricato continua).
-- **Automatizza al passaggio**: tieni premuto sulla mappa → **⚡ Automatizza al passaggio**, tira col dito una linea dal punto
-  toccato (es. davanti al cancello) e scegli il verso della freccia, il nome e cosa fare. Quando ci passi sopra nel verso della
+- **Automatizza al passaggio**: tieni premuto sulla mappa → **⚡ Automatizza al passaggio**, poi tocca verso dove vai
+  passando di lì (es. dal punto davanti al cancello, verso il cancello): compare la linea di passaggio con la freccia in quel
+  verso. Nella finestra scegli la larghezza della linea (15 m all'inizio), il nome e cosa fare. Quando ci passi sopra nel verso della
   freccia (con Navigator aperto, in guida o no), Home Assistant riceve l'evento `navigator_passaggio` (con il nome della linea e
   chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione scelta come per i pulsanti
   all'arrivo: cerchi l'entità (cancello, porta del garage, luce, interruttore, serratura, pulsante, script, scena,
   automazione…), la tocchi e nella scheda con la descrizione scegli il comando (apri, chiudi, accendi, spegni, inverti, premi,
-  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
+  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **⚡ Automatismi al passaggio** (sotto *Pulsanti all'arrivo*) l'elenco, da vedere sulla mappa,
   modificare o eliminare (anche toccando la linea arancione sulla mappa in 2D).
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.

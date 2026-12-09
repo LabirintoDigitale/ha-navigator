@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.2";
+const PANEL_VERSION = "1.25.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -899,6 +899,13 @@ function segDist(pos, a, b) {
 }
 
 // direzione di marcia in gradi (0 = nord)
+// linea del passaggio: centrata in c, larga w metri, perpendicolare al verso br (gradi); la freccia (dir 1) punta verso br
+const GATE_W = 15;
+function gateAt(c, br, w) {
+  const off = (deg, d) => { const r = deg * Math.PI / 180;
+    return [c[0] + d * Math.cos(r) / 111320, c[1] + d * Math.sin(r) / (111320 * Math.cos(c[0] * Math.PI / 180))]; };
+  return { a: off(br + 90, w / 2), b: off(br - 90, w / 2), dir: 1 };
+}
 function bearing(a, b) {
   const kx = Math.cos((a[0] * Math.PI) / 180);
   return ((Math.atan2((b[1] - a[1]) * kx, b[0] - a[0]) * 180) / Math.PI + 360) % 360;
@@ -3514,8 +3521,8 @@ class NavigatorPanel extends HTMLElement {
   // ---------------------------------------------------------------- automatizza al passaggio
   // Una linea sulla mappa con una freccia: quando ci passi sopra nel verso della freccia, Home Assistant riceve l'evento
   // "navigator_passaggio" (per le automazioni) e, se scelta, esegue un'azione (script, automazione o scena).
-  // Si disegna così: dal menu del tocco prolungato "⚡ Automatizza al passaggio", poi col dito (o il mouse) si tira la
-  // linea dal punto toccato; lasciato il dito compare la finestra con nome, verso della freccia e azione.
+  // Si disegna così: dal menu del tocco prolungato "⚡ Automatizza al passaggio" (il punto del passaggio), poi si tocca
+  // verso dove si va: la linea (15 m, larghezza regolabile nella finestra) è perpendicolare a quel verso.
   _evLatLng(ev) {
     if (this._3d && this._g3) {
       const r = this._g3.getCanvas().getBoundingClientRect();
@@ -3533,20 +3540,20 @@ class NavigatorPanel extends HTMLElement {
     ov.className = "gatedraw";
     const hint = document.createElement("div");
     hint.className = "gatehint";
-    hint.textContent = "Tira la linea col dito dal punto scelto, poi lascia";
+    hint.textContent = "Ora tocca verso dove vai passando di lì: è il verso della freccia (la larghezza la scegli dopo)";
     wrap.append(ov, hint);
-    const a = [start.lat, start.lng];
-    let b = null, line = null, down = false;
+    const c = [start.lat, start.lng];
+    let b = null, prev = null, down = false;
     const draw = () => {
-      line?.remove();
-      if (!b) return;
-      line = L.polyline([a, b], { color: "#ff6f00", weight: 6, opacity: 0.95, interactive: false }).addTo(this._gateLayer);
+      prev?.remove(); prev = null;
+      if (!b || distM(c, b) < 1) return;
+      prev = this._gateShape(gateAt(c, bearing(c, b), GATE_W), true);
       this._schedule3d?.();
     };
     const end = (ok) => {
-      ov.remove(); hint.remove(); line?.remove(); this._schedule3d?.();
-      if (ok && b && distM(a, b) >= 5) this._gateEdit({ name: "", a, b, dir: 1, action: "" });
-      else if (ok) this._msg("Linea troppo corta: riprova tirandola più lunga");
+      ov.remove(); hint.remove(); prev?.remove(); this._schedule3d?.();
+      if (ok && b && distM(c, b) >= 2) this._gateEdit({ name: "", ...gateAt(c, bearing(c, b), GATE_W), action: "" });
+      else if (ok) this._msg("Tocca un po' più lontano dal punto scelto, nel verso in cui passi");
     };
     ov.addEventListener("pointerdown", (e) => { down = true; try { ov.setPointerCapture(e.pointerId); } catch (x) { /* niente */ } const ll = this._evLatLng(e); b = [ll.lat, ll.lng]; draw(); });
     ov.addEventListener("pointermove", (e) => { if (!down && e.pointerType !== "mouse") return; const ll = this._evLatLng(e); b = [ll.lat, ll.lng]; draw(); });
@@ -3561,6 +3568,8 @@ class NavigatorPanel extends HTMLElement {
   _gateEdit(g0) {
     const g = { ...g0 };
     const wrap = this.$("gatewrap");
+    const gwOpts = [6, 10, 15, 20, 30, 50, 80];
+    const gw = gwOpts.reduce((x, y) => (Math.abs(y - distM(g.a, g.b)) < Math.abs(x - distM(g.a, g.b)) ? y : x));
     const nameOf = (e) => this._hass.states[e]?.attributes?.friendly_name || e;
     let prev = null;
     const preview = () => { prev?.remove(); prev = this._gateShape(g, true); this._schedule3d?.(); };
@@ -3569,7 +3578,9 @@ class NavigatorPanel extends HTMLElement {
       <div class="hd"><h2>⚡ Automatizza al passaggio</h2><button class="icon" data-x="1" title="Chiudi">✕</button></div>
       <div class="grp">
         <label class="line"><span>Nome</span><input class="inp" data-f="name" value="${esc(g.name || "")}" placeholder="es. Cancello di casa"></label>
-        <div class="row" style="margin-top:8px"><button data-f="flip">⇄ Inverti la freccia</button></div>
+        <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button data-f="flip">⇄ Inverti la freccia</button>
+          <label style="flex:1;display:flex;align-items:center;gap:6px;justify-content:flex-end">Larghezza
+          <select data-f="w">${[6, 10, 15, 20, 30, 50, 80].map((m) => `<option value="${m}" ${m === gw ? "selected" : ""}>${m} m</option>`).join("")}</select></label></div>
         <div class="muted" style="margin-top:4px">Scatta solo passando la linea nel verso della freccia (arancione, sulla mappa).</div>
         <div style="margin-top:12px"><b>Cosa fare al passaggio</b></div>
         <div data-f="cur" class="gcur"></div>
@@ -3587,6 +3598,11 @@ class NavigatorPanel extends HTMLElement {
     preview();
     wrap.querySelector('[data-x="1"]').onclick = close;
     wrap.querySelector('[data-f="flip"]').onclick = () => { g.dir = -g.dir; preview(); };
+    wrap.querySelector('[data-f="w"]').onchange = (e) => {
+      const mid = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
+      Object.assign(g, gateAt(mid, this._gateArrowDir(g), +e.target.value));
+      preview();
+    };
     // scelta dell'azione come per i pulsanti delle impostazioni: si cerca, si tocca, compare la scheda con la descrizione e
     // i tasti per scegliere cosa fare (accendi, spegni, inverti, premi, apri…)
     const cur = wrap.querySelector('[data-f="cur"]'), q = wrap.querySelector('[data-f="q"]');
@@ -9263,6 +9279,7 @@ class NavigatorPanel extends HTMLElement {
           `<option value="${m}" ${(+s.arrDist || 500) === m ? "selected" : ""}>${m < 1000 ? `${m} m` : `${m / 1000} km`} dall'arrivo</option>`).join("")}</select></label>
         ${(s.arrEntities || []).length ? '<button data-arrtest>👁 Visualizza i tasti sulla mappa</button>' : ""}
       </div>
+      ${this._gatesHtml()}
       <div class="grp"><h3>Punti di interesse sulla mappa</h3>
         <div class="note">Da OpenStreetMap, visibili da vicino. In 3D l'edificio prende il colore della categoria e sopra fluttua l'icona.
           Tocca un punto per andarci.</div>
@@ -9281,7 +9298,6 @@ class NavigatorPanel extends HTMLElement {
       ${(this._addons || []).some((a) => (a.window?.buttons || []).some((b) => /\.media_play$/.test(b?.service || ""))) ? `<div class="grp"><h3>Musica</h3>
         ${sw("musicAuto", "Riparte l'ultima playlist all'apertura", "Nell'app NaviHA: aprendo Navigator, se il lettore di questo telefono è fermo, riparte da sola l'ultima playlist (o radio) scelta. Se l'ultima volta l'avevi fermata, la prepara in pausa: brano in finestra con la copertina e i successivi già scaricati, ▶ la fa partire subito. È ricordata per ogni utente in Home Assistant")}
       </div>` : ""}
-      ${this._gatesHtml()}
       ${this._addonsHtml()}
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
