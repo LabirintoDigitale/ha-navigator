@@ -418,7 +418,8 @@ async def ws_day(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     async def go():
         _user(connection)
         _admin(connection)
-        return {"track": await _data(hass).trips.day_points(msg["user_id"], msg["day"][:10])}
+        segs = await _data(hass).trips.day_segments(msg["user_id"], msg["day"][:10])
+        return {"track": [p for s in segs for p in s], "segs": segs}
 
     await _run(connection, msg["id"], go())
 

@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.42";
+const PANEL_VERSION = "1.24.43";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10378,7 +10378,11 @@ class NavigatorPanel extends HTMLElement {
       if (!on) { this._daySel.delete(key); this._drawDays(); el.innerHTML = this._daysHtml(); this._bindDays(el); return; }
       const used = [...this._daySel.values()];
       this._daySel.set(key, cols.find((c) => !used.includes(c)) || cols[this._daySel.size % cols.length]);
-      try { (this._dayTracks ||= new Map()).set(key, (await this._hass.callWS({ type: "navigator/day", user_id: d.user_id, day: d.day })).track || []); }
+      try {
+        const r = await this._hass.callWS({ type: "navigator/day", user_id: d.user_id, day: d.day });
+        // a pezzi: dove l'app è rimasta chiusa durante uno spostamento la traccia si interrompe (niente righe dritte)
+        (this._dayTracks ||= new Map()).set(key, r.segs?.length ? r.segs : [r.track || []]);
+      }
       catch (e) { this._msg(`Traccia non disponibile: ${e.message || e}`); }
       this._drawDays(key); el.innerHTML = this._daysHtml(); this._bindDays(el);
     };
@@ -10407,12 +10411,14 @@ class NavigatorPanel extends HTMLElement {
     const lay = (this._dayLayer ||= L.layerGroup().addTo(this._map));
     lay.clearLayers();
     for (const [key, col] of this._daySel || []) {
-      const tr = this._dayTracks?.get(key) || [];
-      if (tr.length > 1) {
+      const segs = (this._dayTracks?.get(key) || []).filter((s) => s.length > 1);
+      let bounds = null;
+      for (const tr of segs) {
         L.polyline(tr, { color: "#fff", weight: 7, opacity: 0.8, interactive: false }).addTo(lay);
         const pl = L.polyline(tr, { color: col, weight: 4, opacity: 1, interactive: false }).addTo(lay);
-        if (key === focus) this._map.fitBounds(pl.getBounds(), { padding: [30, 30] });
+        bounds = bounds ? bounds.extend(pl.getBounds()) : pl.getBounds();
       }
+      if (key === focus && bounds) this._map.fitBounds(bounds, { padding: [30, 30] });
     }
     this._schedule3d?.();
   }

@@ -269,6 +269,26 @@ class TripDb:
                                          (user_id, day)).fetchall()
         return _despike([[r[0], r[1]] for r in rows], [r[2] for r in rows])
 
+    def day_segments(self, user_id: str, day: str) -> list[list]:
+        """Traccia del giorno a pezzi: dove mancano punti per più di 10 minuti e ci si è spostati di oltre 1 km (es. app
+        chiusa durante un viaggio) la traccia si interrompe, invece di unire i due punti con una riga dritta."""
+        with self._lock:
+            rows = self._con.execute("SELECT lat, lon, ts FROM daypath WHERE user_id = ? AND day = ? ORDER BY ts",
+                                     (user_id, day)).fetchall()
+        pts = [[r[0], r[1]] for r in rows]
+        tsof = {id(p): r[2] for p, r in zip(pts, rows)}
+        out = _despike(pts, [r[2] for r in rows])
+        segs: list[list] = []
+        for p in out:
+            if segs and segs[-1]:
+                q = segs[-1][-1]
+                if tsof[id(p)] - tsof[id(q)] > 600 and _km([q, p]) > 1.0:
+                    segs.append([])
+            if not segs:
+                segs.append([])
+            segs[-1].append(p)
+        return [s for s in segs if s]
+
     # ---- esportazione (CSV): i punti così come sono salvati, senza filtri
     def raw_day(self, user_id: str, day: str) -> list[tuple]:
         with self._lock:
@@ -288,7 +308,7 @@ class TripDb:
         out = []
         for uid, day, n, t0, t1 in rows:
             out.append({"user_id": uid, "day": day, "points": n, "start": t0, "end": t1,
-                        "km": round(_km(self.day_points(uid, day)), 2)})
+                        "km": round(sum(_km(s) for s in self.day_segments(uid, day)), 2)})
         return out
 
     def day_delete(self, user_id: str, day: str) -> None:
@@ -906,6 +926,11 @@ class Trips:
         self._day_last[user_id] = (lat, lon, now)
         day = dt_util.now().strftime("%Y-%m-%d")
         await self._run(self._db.day_add, user_id, day, now, lat, lon)
+
+    async def day_segments(self, user_id: str, day: str) -> list[list]:
+        segs = await self._run(self._db.day_segments, user_id, day)
+        tot = sum(len(s) for s in segs) or 1
+        return [_thin(s, max(2, MAX_TRACK * len(s) // tot)) for s in segs]
 
     async def day_points(self, user_id: str, day: str, last: int | None = None) -> list:
         pts = await self._run(self._db.day_points, user_id, day, last)
