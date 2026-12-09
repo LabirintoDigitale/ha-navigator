@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.24.44";
+const PANEL_VERSION = "1.24.45";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4179,6 +4179,15 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopArrival(fix);
+    // traccia del giorno in guida: un punto ogni ~25 m (al massimo uno ogni 2 s), non solo ogni 10 s con il Live: a
+    // 70-80 km/h erano 200 m fra un punto e l'altro e le curve diventavano corde dritte
+    if (!fix.est && (fix.acc || 0) <= 50) {
+      const D = (nav.dayPt ||= { ll: null, t: 0 });
+      if (!D.ll || (now - D.t >= 2000 && distM(D.ll, [fix.lat, fix.lon]) >= 25)) {
+        D.ll = [fix.lat, fix.lon]; D.t = now;
+        this._hass.callWS({ type: "navigator/daypoint", lat: fix.lat, lon: fix.lon }).catch(() => { /* integrazione vecchia */ });
+      }
+    }
     if (!nav.arrived && (toDest < 35 || (snap.dist < limit && total - snap.along < 25))) {
       nav.arrived = true;
       this._renderNav();
