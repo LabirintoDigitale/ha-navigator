@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.3";
+const PANEL_VERSION = "1.27.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5589,7 +5589,7 @@ class NavigatorPanel extends HTMLElement {
     const app = window.NaviHAApp;
     if (!app?.screenBright) return;
     const s = this._settings;
-    const v = Math.max(5, Math.min(100, Math.round(+(this._isNight() ? s.brightNight : s.brightDay) || 100)));
+    const v = Math.max(2, Math.min(100, Math.round(+(this._isNight() ? s.brightNight : s.brightDay) || 100)));
     if (!force && v === this._brightSent && Date.now() - (this._brightAt || 0) < 30000) return;
     try { app.screenBright(v); } catch (e) { return; }
     this._brightSent = v; this._brightAt = Date.now();
@@ -12327,7 +12327,10 @@ class NavigatorPanel extends HTMLElement {
         e.stopPropagation();
         const k = b.dataset.bk;
         const cur = Math.round(+this._settings[k] || (k === "brightDay" ? 100 : 40));
-        this._settings[k] = Math.max(5, Math.min(100, (cur <= 10 && +b.dataset.d < 0 ? 5 : cur + +b.dataset.d)));
+        // passi di 10; sotto il 10% di 1 in 1 (schermi molto luminosi: di notte servono valori come 2-3%), minimo 2%
+        const up = +b.dataset.d > 0;
+        const nv = up ? (cur < 10 ? cur + 1 : cur + 10) : (cur > 10 ? Math.max(10, cur - 10) : cur - 1);
+        this._settings[k] = Math.max(2, Math.min(100, nv));
         this._saveSettings();
         this._applyBright(true);
         openBright();
