@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.13";
+const PANEL_VERSION = "1.27.14";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -238,14 +238,21 @@ function moonSprite(r, peak) {
   const set = moonSprites.find((x) => x[0].R >= r * 0.8) || moonSprites[moonSprites.length - 1];
   return set[peak ? 1 : 0];
 }
-function moonDraw(ctx, z, x, y, size) {
+// suolo dei mondi "per gioco": colore di giorno e di notte, trasparenza della foto (grigia) sopra, crateri (quota per
+// cella, 0 = nessuno). Niente filtri di colore pesanti: suolo pieno + foto grigia trasparente, veloce in 2D e in 3D
+const GROUNDS = {
+  luna: { day: "#a3a3a3", night: "#5e5e5e", op: 0.38, crat: 0.26 },
+  marte: { day: "#b4532a", night: "#4e2414", op: 0.42, crat: 0.08 },
+  deserto: { day: "#d9a868", night: "#6e5634", op: 0.5, crat: 0 },
+};
+function moonDraw(ctx, z, x, y, size, dens = 0.26) {
   const Z = 2 ** z, x0 = x / Z, y0 = y / Z, px = Z * size; // riquadro in coordinate mondo 0..1; pixel per unità
   for (let k = Math.max(2, z - 3); k <= z + 4; k++) {
     const cell = 1 / 2 ** k;
     const i0 = Math.floor(x0 / cell) - 1, i1 = Math.floor((x0 + 1 / Z) / cell) + 1;
     const j0 = Math.floor(y0 / cell) - 1, j1 = Math.floor((y0 + 1 / Z) / cell) + 1;
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-      if (moonHash(k, i, j, 0) > 0.26) continue; // pochi per livello: la strada sotto deve restare leggibile
+      if (moonHash(k, i, j, 0) > dens) continue; // pochi per livello: la strada sotto deve restare leggibile
       const r = cell * (0.14 + 0.36 * moonHash(k, i, j, 1) ** 1.5) * px;
       if (r < 1.6) continue;
       const cx = ((i + 0.15 + 0.7 * moonHash(k, i, j, 2)) * cell - x0) * px;
@@ -292,10 +299,10 @@ function loadMaplibre() {
         // 3D Luna: riquadri dei crateri disegnati al momento (navmoon://z/x/y)
         try {
           window.maplibregl.addProtocol("navmoon", async (params) => {
-            const m = params.url.match(/navmoon:\/\/(\d+)\/(\d+)\/(\d+)/);
+            const m = params.url.match(/navmoon:\/\/(\d+)\/(\d+)\/(\d+)\?d=(\d+)/);
             if (!m) throw new Error("riquadro non valido");
             const c = moonCanvas(256);
-            moonDraw(c.getContext("2d"), +m[1], +m[2], +m[3], 256);
+            moonDraw(c.getContext("2d"), +m[1], +m[2], +m[3], 256, +m[4] / 100);
             // immagine pronta per la scheda grafica: niente compressione in PNG e decompressione (era la parte più lenta)
             if (c.transferToImageBitmap) return { data: c.transferToImageBitmap() };
             if (typeof createImageBitmap === "function") return { data: await createImageBitmap(c) };
@@ -2378,20 +2385,10 @@ const STYLE = `
   .trip .nm { flex: 1; min-width: 0; cursor: pointer; } .trip .nm small { display: block; color: var(--secondary-text-color); }
   /* notte: satellite ed escursionistica più scuri */
   #map.night .leaflet-tile-pane { filter: brightness(.6) contrast(1.1) saturate(.8); }
-  /* deserto (2D): foto del satellite color sabbia */
-  /* come in 3D: prima bianco e nero (niente più verde), poi tutto color sabbia; contrasto basso e ombre schiarite,
-     così boschi e alberi scuri diventano roccia/sassi invece che macchie quasi nere */
-  #map.desert .leaflet-tile-pane { filter: grayscale(1) contrast(.75) brightness(1.2) sepia(1) saturate(1.35) hue-rotate(-12deg); }
-  #map.desert.night .leaflet-tile-pane { filter: grayscale(1) contrast(.8) brightness(.75) sepia(1) saturate(1.3) hue-rotate(-12deg); }
-  /* Marte: tutto rosso ruggine; Luna: grigio polvere, un po' più contrastato (i crateri sono le ombre) */
-  #map.mars .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.05) sepia(1) saturate(2.6) hue-rotate(-28deg); }
-  #map.mars.night .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(.7) sepia(1) saturate(2.4) hue-rotate(-28deg); }
-  /* Luna: suolo grigio uniforme con la foto del satellite sopra, grigia e molto trasparente (si intuiscono strade e
-     valli), e sopra i crateri ben visibili */
-  #map.moon { background: #a3a3a3; }
-  #map.moon.night { background: #5e5e5e; }
-  #map.moon .leaflet-tile-pane { filter: grayscale(1); }
-  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) brightness(.8); }
+  /* Deserto, Marte, Luna (2D): suolo pieno del colore del mondo (sfondo della mappa, vedi _setLayer) con la foto del
+     satellite sopra, grigia e trasparente; solo bianco e nero, niente catene di filtri pesanti da ricalcolare */
+  #map.desert .leaflet-tile-pane, #map.mars .leaflet-tile-pane, #map.moon .leaflet-tile-pane { filter: grayscale(1); }
+  #map.desert.night .leaflet-tile-pane, #map.mars.night .leaflet-tile-pane, #map.moon.night .leaflet-tile-pane { filter: grayscale(1) brightness(.8); }
   /* schede del pannello laterale: Viaggio e Archivio */
   .sidetabs.solo { display: none; } /* app NaviHA: solo Viaggio, niente barra delle schede */
   .sidetabs { display: flex; gap: 0; position: sticky; top: 0; z-index: 5; background: var(--card-background-color, var(--primary-background-color));
@@ -2890,12 +2887,14 @@ class NavigatorPanel extends HTMLElement {
 
   // Luna in 2D: strato dei crateri sopra la foto (in 3D li disegna MapLibre, vedi _desertVeil)
   _moon2d() {
-    const on = this._layer === "luna" && !this._3d;
-    if (!on) { if (this._moonTiles) this._map.removeLayer(this._moonTiles); this._moonTiles = null; return; }
-    if (this._moonTiles) return;
+    const dens = GROUNDS[this._layer]?.crat || 0;
+    const on = dens > 0 && !this._3d;
+    if (!on || this._moonDens !== dens) { if (this._moonTiles) this._map.removeLayer(this._moonTiles); this._moonTiles = null; }
+    if (!on || this._moonTiles) return;
+    this._moonDens = dens;
     const Moon = L.GridLayer.extend({ createTile(c) {
       const t = document.createElement("canvas"); t.width = 256; t.height = 256;
-      try { moonDraw(t.getContext("2d"), c.z, c.x, c.y, 256); } catch (e) { /* riquadro vuoto */ }
+      try { moonDraw(t.getContext("2d"), c.z, c.x, c.y, 256, dens); } catch (e) { /* riquadro vuoto */ }
       return t;
     } });
     this._moonTiles = new Moon({ maxZoom: 22, zIndex: 5 }).addTo(this._map);
@@ -2904,14 +2903,18 @@ class NavigatorPanel extends HTMLElement {
   _setLayer(key) {
     const [, url, maxZoom, attribution] = LAYERS[this._effLayer(key)];
     if (this._tiles) this._map.removeLayer(this._tiles);
-    this._tiles = cachedTileLayer(url, { maxZoom, attribution, subdomains: "abc" }); // con la memoria delle mappe
+    // Luna, Marte, Deserto: la foto è grigia e trasparente, i dettagli più fini non servono: oltre lo zoom 17 si
+    // ingrandiscono i riquadri già scaricati (molti meno riquadri da scaricare e disegnare)
+    this._tiles = cachedTileLayer(url, { maxZoom, attribution, subdomains: "abc", ...(GROUNDS[key] ? { maxNativeZoom: 17 } : {}) }); // con la memoria delle mappe
     if (!this._3d) this._tiles.addTo(this._map); // in 3D le mappe le scarica solo MapLibre
     this._layer = key;
     this.$("map")?.classList.toggle("desert", key === "deserto");
     this.$("map")?.classList.toggle("mars", key === "marte");
     this.$("map")?.classList.toggle("moon", key === "luna");
     this._moon2d();
-    this._tiles.setOpacity(key === "luna" ? 0.38 : 1); // Luna: foto trasparente sul suolo grigio
+    this._tiles.setOpacity(GROUNDS[key]?.op ?? 1); // Luna, Marte, Deserto: foto trasparente sul suolo colorato
+    const mp = this.$("map");
+    if (mp) mp.style.background = GROUNDS[key] ? (this._nightOn ? GROUNDS[key].night : GROUNDS[key].day) : "";
     if (this._3d) this._set3dBase();
   }
 
@@ -5820,7 +5823,7 @@ class NavigatorPanel extends HTMLElement {
     const [, url, maxZoom, attribution] = LAYERS[this._effLayer(this._layer)] || LAYERS.strade;
     const tiles = (url.includes("{s}") ? ["a", "b", "c"].map((x) => url.replace("{s}", x)) : [url])
       .map((u) => (window.maplibregl?.addProtocol ? u.replace(/^https:\/\//, "navc://") : u)); // memoria delle mappe
-    return { type: "raster", tiles, tileSize: 256, maxzoom: maxZoom, attribution };
+    return { type: "raster", tiles, tileSize: 256, maxzoom: GROUNDS[this._layer] ? Math.min(17, maxZoom) : maxZoom, attribution };
   }
 
   async _init3d() {
@@ -6550,33 +6553,21 @@ class NavigatorPanel extends HTMLElement {
     const g = this._g3;
     if (!g) return;
     try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
-    const moon = this._layer === "luna" && !!window.maplibregl?.addProtocol;
-    if (g.getLayer("moon")) g.removeLayer("moon"); // si rimette ogni volta: sopra la foto anche quando questa è ricreata
-    if (g.getLayer("moongray")) g.removeLayer("moongray");
-    if (this._layer === "luna" && g.getLayer("base")) {
-      // suolo grigio sotto la foto (resa trasparente in _basePaint): i crateri sopra si vedono bene
-      if (!g.getSource("desert")) {
-        g.addSource("desert", { type: "geojson", data: { type: "Feature", properties: {},
-          geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } } });
-      }
-      g.addLayer({ id: "moongray", type: "fill", source: "desert", paint: { "fill-color": this._nightOn ? "#5e5e5e" : "#a3a3a3" } }, "base");
-    }
-    if (moon) {
-      if (!g.getSource("moon")) g.addSource("moon", { type: "raster", tiles: ["navmoon://{z}/{x}/{y}"], tileSize: 256, maxzoom: 20 });
-      g.addLayer({ id: "moon", type: "raster", source: "moon", paint: { "raster-fade-duration": 0 } }, "hs");
-    }
-    const on = this._layer === "deserto" || this._layer === "marte";
-    if (!on) { if (g.getLayer("desert")) g.removeLayer("desert"); return; }
+    for (const id of ["moon", "moongray", "desert"]) if (g.getLayer(id)) g.removeLayer(id); // si rimettono ogni volta (foto ricreata)
+    const gr = GROUNDS[this._layer];
+    if (!gr || !g.getLayer("base")) return;
+    // suolo pieno sotto la foto (resa grigia e trasparente in _basePaint)
     if (!g.getSource("desert")) {
       g.addSource("desert", { type: "geojson", data: { type: "Feature", properties: {},
         geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } } });
     }
-    const mars = this._layer === "marte";
-    const paint = mars
-      ? { "fill-color": this._nightOn ? "#6e2410" : "#c1440e", "fill-opacity": this._nightOn ? 0.5 : 0.6 }
-      : { "fill-color": this._nightOn ? "#8a6a3c" : "#e0a95e", "fill-opacity": this._nightOn ? 0.4 : 0.55 };
-    if (g.getLayer("desert")) g.removeLayer("desert");
-    g.addLayer({ id: "desert", type: "fill", source: "desert", paint }, "hs");
+    g.addLayer({ id: "moongray", type: "fill", source: "desert", paint: { "fill-color": this._nightOn ? gr.night : gr.day } }, "base");
+    // crateri sopra la foto (Luna tanti, Marte pochi)
+    if (gr.crat > 0 && window.maplibregl?.addProtocol) {
+      const sid = `crat-${Math.round(gr.crat * 100)}`;
+      if (!g.getSource(sid)) g.addSource(sid, { type: "raster", tiles: [`navmoon://{z}/{x}/{y}?d=${Math.round(gr.crat * 100)}`], tileSize: 256, maxzoom: 20 });
+      g.addLayer({ id: "moon", type: "raster", source: sid, paint: { "raster-fade-duration": 0 } }, "hs");
+    }
   }
 
   // percorso e segnaposto ricopiati da Leaflet (una volta per fotogramma, anche se cambiano più cose insieme)
@@ -13866,11 +13857,9 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _basePaint() {
-    // deserto: verde → sabbia (rotazione del colore), meno saturo e con le ombre schiarite, come dune
-    // (in 3D: foto in bianco e nero, il colore sabbia lo dà il velo "desert" steso sopra)
-    const desert = this._layer === "deserto" || this._layer === "marte"
-      ? { "raster-saturation": -1, "raster-contrast": -0.15, "raster-brightness-min": 0.3 } // alberi scuri → roccia
-      : this._layer === "luna" ? { "raster-saturation": -1, "raster-opacity": 0.38 } : {}; // Luna: foto grigia e trasparente sul suolo grigio
+    // Deserto, Marte, Luna: foto in bianco e nero e trasparente; il colore lo dà il suolo pieno steso sotto (_desertVeil)
+    const gr = GROUNDS[this._layer];
+    const desert = gr ? { "raster-saturation": -1, "raster-opacity": gr.op } : {}; // foto grigia e trasparente sul suolo colorato
     const dim = this._nightOn && ["sat", "deserto", "marte", "luna", "otm"].includes(this._layer) ? { "raster-brightness-max": 0.6, "raster-saturation": -0.2 } : {};
     return { ...desert, ...dim, ...(desert["raster-saturation"] ? { "raster-saturation": -1 } : {}) };
   }
