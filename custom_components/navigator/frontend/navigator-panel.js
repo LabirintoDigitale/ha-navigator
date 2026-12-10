@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.12";
+const PANEL_VERSION = "1.27.13";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -202,6 +202,42 @@ function moonHash(k, i, j, n) {
   h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
+// un cratere disegnato "a vettori" (gradienti): costoso, si usa solo per preparare le figure e per i crateri enormi
+function moonCrater(ctx, cx, cy, r, a, peak) {
+  // alone di detriti chiari intorno
+  if (r > 3) {
+    const ej = ctx.createRadialGradient(cx, cy, r * 0.9, cx, cy, r * 1.8);
+    ej.addColorStop(0, `rgba(255,255,255,${0.22 * a})`); ej.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = ej; ctx.beginPath(); ctx.arc(cx, cy, r * 1.8, 0, 7); ctx.fill();
+  }
+  // conca: ombra verso nord-ovest, luce verso sud-est
+  const sh = ctx.createLinearGradient(cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7);
+  sh.addColorStop(0, `rgba(0,0,0,${0.78 * a})`); sh.addColorStop(0.55, `rgba(0,0,0,${0.22 * a})`); sh.addColorStop(1, `rgba(255,255,255,${0.45 * a})`);
+  ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+  // bordo rialzato: chiaro dove prende il sole (fuori, a nord-ovest), scuro dall'altra parte
+  const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  rim.addColorStop(0, `rgba(255,255,255,${0.75 * a})`); rim.addColorStop(1, `rgba(0,0,0,${0.5 * a})`);
+  ctx.strokeStyle = rim; ctx.lineWidth = Math.max(1, r * 0.16); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+  // picco centrale nei crateri grandi
+  if (peak) {
+    ctx.fillStyle = `rgba(255,255,255,${0.35 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.04, cy + r * 0.04, r * 0.07, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(0,0,0,${0.3 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.1, cy + r * 0.1, r * 0.06, 0, 7); ctx.fill();
+  }
+}
+// Per andare veloci i crateri sono "timbri": disegnati una volta sola in poche grandezze (con e senza picco) e poi
+// copiati ingranditi o rimpiccioliti (drawImage, velocissimo) invece di ricalcolare i gradienti per ognuno.
+let moonSprites = null;
+function moonSprite(r, peak) {
+  if (!moonSprites) {
+    moonSprites = [6, 24, 96, 240].map((R) => [false, true].map((pk) => {
+      const half = Math.ceil(R * 1.85), c = moonCanvas(half * 2);
+      moonCrater(c.getContext("2d"), half, half, R, 1, pk);
+      return { c, R, half };
+    }));
+  }
+  const set = moonSprites.find((x) => x[0].R >= r * 0.8) || moonSprites[moonSprites.length - 1];
+  return set[peak ? 1 : 0];
+}
 function moonDraw(ctx, z, x, y, size) {
   const Z = 2 ** z, x0 = x / Z, y0 = y / Z, px = Z * size; // riquadro in coordinate mondo 0..1; pixel per unità
   for (let k = Math.max(2, z - 3); k <= z + 4; k++) {
@@ -217,25 +253,12 @@ function moonDraw(ctx, z, x, y, size) {
       if (cx + r * 1.8 < 0 || cy + r * 1.8 < 0 || cx - r * 1.8 > size || cy - r * 1.8 > size) continue;
       const a = Math.min(1, (r - 1.6) / 5) * Math.max(0, Math.min(1, (1400 - r) / 900)) * (0.75 + 0.25 * moonHash(k, i, j, 4));
       if (a <= 0.02) continue;
-      // alone di detriti chiari intorno
-      if (r > 3) {
-        const ej = ctx.createRadialGradient(cx, cy, r * 0.9, cx, cy, r * 1.8);
-        ej.addColorStop(0, `rgba(255,255,255,${0.22 * a})`); ej.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.fillStyle = ej; ctx.beginPath(); ctx.arc(cx, cy, r * 1.8, 0, 7); ctx.fill();
-      }
-      // conca: ombra verso nord-ovest, luce verso sud-est
-      const sh = ctx.createLinearGradient(cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7);
-      sh.addColorStop(0, `rgba(0,0,0,${0.78 * a})`); sh.addColorStop(0.55, `rgba(0,0,0,${0.22 * a})`); sh.addColorStop(1, `rgba(255,255,255,${0.45 * a})`);
-      ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
-      // bordo rialzato: chiaro dove prende il sole (fuori, a nord-ovest), scuro dall'altra parte
-      const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-      rim.addColorStop(0, `rgba(255,255,255,${0.75 * a})`); rim.addColorStop(1, `rgba(0,0,0,${0.5 * a})`);
-      ctx.strokeStyle = rim; ctx.lineWidth = Math.max(1, r * 0.16); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
-      // picco centrale nei crateri grandi
-      if (r > 35 && moonHash(k, i, j, 5) < 0.6) {
-        ctx.fillStyle = `rgba(255,255,255,${0.35 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.04, cy + r * 0.04, r * 0.07, 0, 7); ctx.fill();
-        ctx.fillStyle = `rgba(0,0,0,${0.3 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.1, cy + r * 0.1, r * 0.06, 0, 7); ctx.fill();
-      }
+      const peak = r > 35 && moonHash(k, i, j, 5) < 0.6;
+      if (r > 300) { moonCrater(ctx, cx, cy, r, a, peak); continue; } // pochissimi e enormi: a vettori, nitidi
+      const sp = moonSprite(r, peak), f = r / sp.R;
+      ctx.globalAlpha = a;
+      ctx.drawImage(sp.c, cx - sp.half * f, cy - sp.half * f, sp.half * 2 * f, sp.half * 2 * f);
+      ctx.globalAlpha = 1;
     }
   }
 }
@@ -273,7 +296,10 @@ function loadMaplibre() {
             if (!m) throw new Error("riquadro non valido");
             const c = moonCanvas(256);
             moonDraw(c.getContext("2d"), +m[1], +m[2], +m[3], 256);
-            const blob = c.convertToBlob ? await c.convertToBlob({ type: "image/png" }) : await new Promise((ok2) => c.toBlob(ok2, "image/png"));
+            // immagine pronta per la scheda grafica: niente compressione in PNG e decompressione (era la parte più lenta)
+            if (c.transferToImageBitmap) return { data: c.transferToImageBitmap() };
+            if (typeof createImageBitmap === "function") return { data: await createImageBitmap(c) };
+            const blob = await new Promise((ok2) => c.toBlob(ok2, "image/png"));
             return { data: await blob.arrayBuffer() };
           });
         } catch (e) { /* senza protocolli: Luna senza crateri in 3D */ }
