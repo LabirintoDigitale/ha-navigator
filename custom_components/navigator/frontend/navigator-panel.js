@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.2";
+const PANEL_VERSION = "1.27.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -12309,14 +12309,18 @@ class NavigatorPanel extends HTMLElement {
       const night = this._isNight(), sv = this._settings;
       const info = !st.connected
         ? "📺 Nessuno schermo collegato: installa NaviHA Bridge sull'autoradio (stessa rete Wi-Fi)"
-        : `📺 ${esc(st.name || "Schermo")}${st.bright ? (st.bv >= 0 ? ` · ora ${st.bv}%` : "") : " · consenti la luminosità in NaviHA Bridge"}`;
+        : `📺 ${esc(st.name || "Schermo")}${st.bright ? (st.bv >= 0 ? ` · ora ${st.bv}%` : "") : " · consenti la luminosità in NaviHA Bridge"}`
+          + (st.phone === false ? "<br>⚠ Lo schermo non riceve i messaggi del telefono" : "");
+      // diagnostica del collegamento (reti del telefono, messaggi ricevuti dallo schermo, errori)
+      const diag = st.diag && (!st.connected || st.phone === false)
+        ? `<div class="mt" style="font-size:.8em;opacity:.75">${esc(st.diag)}</div>` : "";
       const row = (k, ico, name) => {
         const v = Math.round(+sv[k] || (k === "brightDay" ? 100 : 40));
         const on = (k === "brightNight") === night;
         return `<div class="brow${on ? " on" : ""}"><span class="bn">${ico} ${name}${on ? " <small>(ora)</small>" : ""}</span>
           <button data-bk="${k}" data-d="-10">−</button><b>${v}%</b><button data-bk="${k}" data-d="10">+</button></div>`;
       };
-      menu.innerHTML = `<button data-back class="back">‹ Indietro</button><div class="mt">${info}</div>`
+      menu.innerHTML = `<button data-back class="back">‹ Indietro</button><div class="mt">${info}</div>${diag}`
         + row("brightDay", "☀", "Giorno") + row("brightNight", "🌙", "Notte");
       menu.querySelector("[data-back]").addEventListener("click", (e) => { e.stopPropagation(); menu.remove(); this._addonMenu(); });
       menu.querySelectorAll("[data-bk]").forEach((b) => b.addEventListener("click", (e) => {
