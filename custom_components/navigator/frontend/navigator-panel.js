@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.7";
+const PANEL_VERSION = "1.26.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1691,6 +1691,9 @@ const STYLE = `
   .gatehint { position: absolute; z-index: 1501; left: 50%; top: 12px; transform: translateX(-50%); background: #263238; color: #fff;
     padding: 8px 14px; border-radius: 12px; font: 600 14px sans-serif; box-shadow: 0 2px 10px rgba(0,0,0,.4); pointer-events: none; }
   .gatearr { width: 34px; height: 34px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .gatemv { width: 30px; height: 30px; border-radius: 50%; background: #ef6c00; color: #fff; border: 2px solid #fff; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center; font: 700 18px sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .gatehint button { margin-left: 10px; pointer-events: auto; }
   .gcur { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 10px;
     border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.12)); font-size: 14px; }
   .gpop { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--primary-color, #03a9f4);
@@ -3578,7 +3581,8 @@ class NavigatorPanel extends HTMLElement {
       <div class="hd"><h2>⚡ Automatizza al passaggio</h2><button class="icon" data-x="1" title="Chiudi">✕</button></div>
       <div class="grp">
         <label class="line"><span>Nome</span><input class="inp" data-f="name" value="${esc(g.name || "")}" placeholder="es. Cancello di casa"></label>
-        <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button data-f="flip">⇄ Inverti la freccia</button>
+        <div class="row" style="margin-top:8px;gap:8px;align-items:center;flex-wrap:wrap"><button data-f="flip">⇄ Inverti la freccia</button>
+          <button data-f="move">✥ Riposiziona</button>
           <label style="flex:1;display:flex;align-items:center;gap:6px;justify-content:flex-end">Larghezza
           <select data-f="w">${[6, 10, 15, 20, 30, 50, 80].map((m) => `<option value="${m}" ${m === gw ? "selected" : ""}>${m} m</option>`).join("")}</select></label></div>
         <div class="muted" style="margin-top:4px">Scatta solo passando la linea nel verso della freccia (arancione, sulla mappa).</div>
@@ -3645,13 +3649,23 @@ class NavigatorPanel extends HTMLElement {
     };
     showCur();
     suggest();
-    wrap.querySelector('[data-f="save"]').onclick = async () => {
+    const save = async () => {
       g.name = wrap.querySelector('[data-f="name"]').value.trim() || "Passaggio";
       try {
         this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir, action: g.action || "", service: g.service || "" } })).gates;
         this._msg(`⚡ "${g.name}" salvato`);
       } catch (err) { this._msg(`Non salvato: ${err.message || err}`); return; }
       close();
+    };
+    wrap.querySelector('[data-f="save"]').onclick = save;
+    // riposiziona: la finestra si nasconde, la barriera si svuota (tratteggiata, col segno di spostamento) e si trascina;
+    // al rilascio resta lì: una barriera già salvata si salva subito, una nuova torna nella finestra per finire
+    wrap.querySelector('[data-f="move"]').onclick = () => {
+      wrap.hidden = true; prev?.remove(); prev = null;
+      this._gateMove(g, (moved) => {
+        if (moved && g.id) { save(); return; }
+        wrap.hidden = false; preview();
+      });
     };
     wrap.querySelector('[data-f="del"]')?.addEventListener("click", async () => {
       if (!confirm(`Eliminare "${g.name}"?`)) return;
@@ -3697,15 +3711,65 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // linea arancione con la freccia del verso (in una sua layerGroup, così la si può togliere)
+  // preview "move": barriera "vuota" mentre la si riposiziona (tratteggiata, freccia solo contorno, segno di spostamento)
   _gateShape(g, preview = false) {
+    const mv = preview === "move";
     const grp = L.layerGroup().addTo(this._gateLayer);
-    L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
-    const ln = L.polyline([g.a, g.b], { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
+    if (!mv) L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
+    const ln = L.polyline([g.a, g.b], mv ? { color: "#ef6c00", weight: 4, opacity: 0.9, dashArray: "8 7", interactive: false }
+      : { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
     const mid = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
     L.marker(mid, { interactive: false, keyboard: false, gateArr: true, gate: preview ? null : g, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
-      html: `<svg class="gatearr" viewBox="0 0 24 24" style="transform:rotate(${this._gateArrowDir(g).toFixed(0)}deg)"><path d="M12 2 20 12h-5v10H9V12H4z" fill="#ef6c00" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>` }) }).addTo(grp);
+      html: `<svg class="gatearr" viewBox="0 0 24 24" style="transform:rotate(${this._gateArrowDir(g).toFixed(0)}deg)"><path d="M12 2 20 12h-5v10H9V12H4z" fill="${mv ? "rgba(255,255,255,.25)" : "#ef6c00"}" stroke="${mv ? "#ef6c00" : "#fff"}" stroke-width="1.6" stroke-linejoin="round"/></svg>` }) }).addTo(grp);
+    if (mv) L.marker(g.a, { interactive: false, keyboard: false, icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="gatemv">✥</div>` }) }).addTo(grp);
     if (!preview && g.id && this._hass?.user?.is_admin) ln.on("click", (e) => { L.DomEvent.stopPropagation(e); this._gateEdit(g); });
     return grp;
+  }
+
+  // riposiziona una barriera: si tiene premuto (ovunque sulla mappa, 2D o 3D) e si trascina, la barriera segue il dito;
+  // al rilascio resta lì. Un tocco senza trascinare non fa niente; "Annulla" (o il tasto destro) la rimette dov'era.
+  _gateMove(g, done) {
+    const wrap = this.$("mapwrap");
+    if (!wrap) { done(false); return; }
+    wrap.querySelector(".gatedraw")?.remove();
+    const A0 = [...g.a], B0 = [...g.b];
+    this._gateMoving = g.id || null; // quella salvata non si disegna, al suo posto c'è quella "vuota"
+    this._drawGates();
+    const ov = document.createElement("div");
+    ov.className = "gatedraw";
+    ov.style.cursor = "move";
+    const hint = document.createElement("div");
+    hint.className = "gatehint";
+    hint.innerHTML = `✥ Tieni premuto e trascina la barriera: al rilascio resta lì<button type="button">Annulla</button>`;
+    wrap.append(ov, hint);
+    let shape = null, st = null, a0 = null, b0 = null, moved = false, over = false;
+    const redraw = () => { shape?.remove(); shape = this._gateShape(g, "move"); this._schedule3d?.(); };
+    const finish = (ok) => {
+      if (over) return;
+      over = true;
+      ov.remove(); hint.remove(); shape?.remove();
+      if (!ok) { g.a = A0; g.b = B0; }
+      this._gateMoving = null;
+      this._drawGates();
+      done(ok);
+    };
+    redraw();
+    ov.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+      try { ov.setPointerCapture(e.pointerId); } catch (x) { /* niente */ }
+      st = this._evLatLng(e); a0 = [...g.a]; b0 = [...g.b];
+    });
+    ov.addEventListener("pointermove", (e) => {
+      if (!st) return;
+      const ll = this._evLatLng(e), dla = ll.lat - st.lat, dlo = ll.lng - st.lng;
+      g.a = [a0[0] + dla, a0[1] + dlo]; g.b = [b0[0] + dla, b0[1] + dlo];
+      moved = true;
+      redraw();
+    });
+    ov.addEventListener("pointerup", () => { if (st && moved) finish(true); st = null; });
+    ov.addEventListener("pointercancel", () => { st = null; });
+    ov.addEventListener("contextmenu", (e) => { e.preventDefault(); finish(false); });
+    hint.querySelector("button").addEventListener("click", () => finish(false));
   }
 
   // in 3D: la barriera geografica (automatismo al passaggio) più vicina al punto toccato, entro 20 px dalla linea
@@ -3732,7 +3796,7 @@ class NavigatorPanel extends HTMLElement {
   _drawGates() {
     if (!this._gateLayer) return;
     this._gateLayer.clearLayers();
-    for (const g of this._gates || []) this._gateShape(g);
+    for (const g of this._gates || []) if (!g.id || g.id !== this._gateMoving) this._gateShape(g);
     this._schedule3d?.();
   }
 
