@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.0";
+const PANEL_VERSION = "1.27.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3603,8 +3603,8 @@ class NavigatorPanel extends HTMLElement {
         <div class="muted" style="margin-top:6px">L'evento contiene il nome della linea e chi è passato: in un'automazione usa il
           trigger "Evento" con tipo <code>navigator_passaggio</code>.</div>
         <div class="row" style="margin-top:12px;gap:8px">
-          <button class="primary" data-f="save" style="flex:1">Salva</button>
           ${g.id ? `<button data-f="del" style="background:#c62828;color:#fff">🗑 Elimina</button>` : ""}
+          <button class="primary" data-f="save" style="flex:1">Salva</button>
         </div></div></div>`;
     wrap.hidden = false;
     preview();
