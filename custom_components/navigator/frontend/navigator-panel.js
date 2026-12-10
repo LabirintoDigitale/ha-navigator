@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.4";
+const PANEL_VERSION = "1.27.5";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -13335,12 +13335,17 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     clearTimeout(this._vehPickT);
-    if (!list.length || (car?.key && list.some((v) => v.car === car.key))) return;
-    // auto che non si fa riconoscere (alcuni schermi e adattatori non danno marca e modello): niente domanda a ogni
-    // avvio, si riprende il mezzo scelto l'ultima volta su questo schermo
-    if (!car?.key) {
+    if (!list.length || list.some((v) => this._carIs(v, car))) return;
+    // niente domanda a ogni avvio: si riprende il mezzo scelto l'ultima volta con quest'auto ("Base" compreso) o,
+    // per un'auto che non si fa riconoscere (alcuni schermi e adattatori non danno marca e modello), su questo schermo
+    {
       let last = null;
-      try { last = localStorage.getItem(`${STORE_KEY}-carveh`); } catch (e) { last = null; }
+      try {
+        if (car?.key) {
+          const m = JSON.parse(localStorage.getItem(`${STORE_KEY}-carvehs`) || "{}") || {};
+          last = [car.key, ...(car.keys || [])].map((k) => m[k]).find((x) => x) || null;
+        } else last = localStorage.getItem(`${STORE_KEY}-carveh`);
+      } catch (e) { last = null; }
       if (last && (last === "base" || list.some((v) => v.id === last))) {
         if (this._vehicleId() !== last) {
           this._vehSel = last;
@@ -13360,7 +13365,16 @@ class NavigatorPanel extends HTMLElement {
       const box = this.$("navveh");
       if (box) box.value = id;
       this._vehSel = id;
-      try { localStorage.setItem(`${STORE_KEY}-veh`, id); localStorage.setItem(`${STORE_KEY}-carveh`, id); } catch (e) { /* storage non disponibile */ }
+      try {
+        localStorage.setItem(`${STORE_KEY}-veh`, id); localStorage.setItem(`${STORE_KEY}-carveh`, id);
+        // scelta ricordata per quest'auto (con tutti i suoi identificativi): al prossimo avvio non si chiede più
+        const c = this._carInfo();
+        if (c?.key) {
+          const m = JSON.parse(localStorage.getItem(`${STORE_KEY}-carvehs`) || "{}") || {};
+          for (const k of [c.key, ...(c.keys || [])]) m[k] = id;
+          localStorage.setItem(`${STORE_KEY}-carvehs`, JSON.stringify(m));
+        }
+      } catch (e) { /* storage non disponibile */ }
       this._hass.callWS({ type: "navigator/garage_select", vehicle_id: id }).catch(() => { /* integrazione vecchia */ });
       this._renderPlanSel();
       this._applyVehicle(true);
@@ -13425,19 +13439,24 @@ class NavigatorPanel extends HTMLElement {
     return list.some((v) => v.id === id) ? id : list[0].id;
   }
 
-  // auto collegata secondo l'app NaviHA ({key, label}) o null
+  // auto collegata secondo l'app NaviHA ({key, label, keys}) o null
   _carInfo() {
     try { const s = window.NaviHAApp?.carInfo?.(); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+  }
+
+  // il veicolo è associato all'auto collegata? (con qualsiasi suo identificativo: Bluetooth o marca/modello)
+  _carIs(v, car) {
+    return !!(v?.car && car?.key && (v.car === car.key || (car.keys || []).includes(v.car)));
   }
 
   // collegandosi a un'auto associata a un veicolo del garage, quel veicolo diventa quello scelto
   _carAutoSelect() {
     const c = this._carInfo();
-    if (c?.key && (this._garage || []).some((x) => x.car === c.key)) { const vp = this.$("vehpop"); if (vp) vp.hidden = true; }
+    if (c?.key && (this._garage || []).some((x) => this._carIs(x, c))) { const vp = this.$("vehpop"); if (vp) vp.hidden = true; }
     else if (c?.key && this._vehPickT && !this._vehAsked) this._carVehiclePick(); // riconosciuta adesso: si chiede subito
     if (!c?.key || this._carSelKey === c.key || !this._garage) return;
     this._carSelKey = c.key;
-    const v = this._garage.find((x) => x.car === c.key);
+    const v = this._garage.find((x) => this._carIs(x, c));
     if (!v || this._vehicleId() === v.id) return;
     this._vehSel = v.id;
     try { localStorage.setItem(`${STORE_KEY}-veh`, v.id); } catch (e) { /* storage non disponibile */ }
@@ -13454,9 +13473,9 @@ class NavigatorPanel extends HTMLElement {
   async _carReassign(id) {
     const car = this._carInfo();
     const v = (this._garage || []).find((x) => x.id === id);
-    if (!car?.key || !v || v.car === car.key) return;
+    if (!car?.key || !v || this._carIs(v, car)) return;
     const l = this._garage.map((x) => ({ ...x }));
-    for (const x of l) if (x.car === car.key) { delete x.car; delete x.carName; }
+    for (const x of l) if (this._carIs(x, car)) { delete x.car; delete x.carName; }
     const t = l.find((x) => x.id === id);
     t.car = car.key;
     t.carName = car.label || "";
@@ -13544,7 +13563,7 @@ class NavigatorPanel extends HTMLElement {
           </div>
           <div class="row gextra">🚗 ${v.car ? `Auto: <b>${esc(v.carName || v.car)}</b>
             <button class="link" data-g="carunlink" data-k="${k}">Togli</button>` : "Nessuna auto associata"}
-            ${car && car.key !== v.car ? `<button class="link" data-g="carlink" data-k="${k}">Associa all'auto collegata (${esc(car.label || "auto")})</button>` : ""}
+            ${car?.key && !this._carIs(v, car) ? `<button class="link" data-g="carlink" data-k="${k}">Associa all'auto collegata (${esc(car.label || "auto")})</button>` : ""}
           </div>
         </div></div>`;
     }).join("");
@@ -13579,7 +13598,7 @@ class NavigatorPanel extends HTMLElement {
           const l = list();
           const car = this._carInfo();
           if (g === "carlink" && car) {
-            for (const x of l) if (x.car === car.key) { delete x.car; delete x.carName; } // un'auto, un veicolo
+            for (const x of l) if (this._carIs(x, car)) { delete x.car; delete x.carName; } // un'auto, un veicolo
             l[k].car = car.key;
             l[k].carName = car.label || "";
           } else { delete l[k].car; delete l[k].carName; }
