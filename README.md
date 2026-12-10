@@ -428,7 +428,8 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   chi è passato, da usare come trigger "Evento" nelle automazioni) e, se l'hai scelta, esegue l'azione scelta come per i pulsanti
   all'arrivo: cerchi l'entità (cancello, porta del garage, luce, interruttore, serratura, pulsante, script, scena,
   automazione…), la tocchi e nella scheda con la descrizione scegli il comando (apri, chiudi, accendi, spegni, inverti, premi,
-  sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **🏠 Automazioni** → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
+  sblocca…). Le azioni possono essere **più d'una**: ogni entità scelta si aggiunge alla lista, che parte nell'ordine
+  indicato; ogni riga ha **▲ / ▼** per spostarla e **🗑** per toglierla. Se ne possono fare quante se ne vogliono: in ⚙ → **🏠 Automazioni** → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
   modificare o eliminare (anche toccando la linea arancione sulla mappa, in 2D e in 3D).
   Le **barriere geografiche** si vedono anche nella **vista 3D**, distese sul terreno con la freccia del verso: toccando la linea
   o la freccia si apre la finestra per modificarla. Con **✥ Riposiziona** la barriera si "svuota" (tratteggiata, col segno ✥

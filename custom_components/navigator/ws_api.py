@@ -642,6 +642,11 @@ GATE_SERVICES = {
         vol.Required("dir"): vol.In([1, -1]),
         vol.Optional("action", default=""): vol.All(str, vol.Length(max=120)),
         vol.Optional("service", default=""): vol.All(str, vol.Length(max=40)),
+        # più azioni, eseguite in ordine (action/service restano la prima, per le barriere salvate prima)
+        vol.Optional("actions"): vol.All([vol.Schema({
+            vol.Required("action"): vol.All(str, vol.Length(min=1, max=120)),
+            vol.Optional("service", default=""): vol.All(str, vol.Length(max=40)),
+        })], vol.Length(max=20)),
     }),
     vol.Optional("remove"): str,
 })
@@ -657,13 +662,18 @@ async def ws_gates(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
                 import secrets as _s
 
                 g["id"] = g.get("id") or _s.token_hex(6)
-                act = g.get("action") or ""
-                if act:
-                    dom = act.split(".", 1)[0]
+                acts = g.get("actions")
+                if acts is None:
+                    acts = [{"action": g["action"], "service": g.get("service", "")}] if g.get("action") else []
+                for x in acts:
+                    dom = x["action"].split(".", 1)[0]
                     if dom not in GATE_SERVICES:
                         raise NavigatorError("entità non comandabile da un automatismo")
-                    if g.get("service") not in GATE_SERVICES[dom]:
-                        g["service"] = GATE_SERVICES[dom][0]
+                    if x.get("service") not in GATE_SERVICES[dom]:
+                        x["service"] = GATE_SERVICES[dom][0]
+                g["actions"] = acts
+                g["action"] = acts[0]["action"] if acts else ""
+                g["service"] = acts[0]["service"] if acts else ""
             return {"gates": trips.set_gate(g, msg.get("remove"))}
         return {"gates": trips.gates}
 
@@ -683,18 +693,27 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
         g = next((x for x in _data(hass).trips.gates if x.get("id") == msg["id"]), None)
         if g is None:
             raise NavigatorError("linea non trovata")
+        acts = g.get("actions")
+        if acts is None:  # barriera salvata prima delle azioni multiple
+            acts = [{"action": g["action"], "service": g.get("service", "")}] if g.get("action") else []
+        ids = [x["action"] for x in acts]
         hass.bus.async_fire("navigator_passaggio", {"gate_id": g["id"], "name": g.get("name", ""), "user_id": uid,
-                                                     "user": name, "action": g.get("action", "")})
-        act = g.get("action") or ""
-        if act:
-            dom = act.split(".", 1)[0]
-            ok = GATE_SERVICES.get(dom) or []
-            svc = g.get("service") if g.get("service") in ok else (ok[0] if ok else None)
-            if svc:
-                await hass.services.async_call(dom, svc, {"entity_id": act}, blocking=False)
+                                                     "user": name, "action": ids[0] if ids else "", "actions": ids})
         from . import debuglog
 
-        debuglog.log(hass, "passaggi", f"{name} ha passato \"{g.get('name', '')}\"{f' → {act}' if act else ''}")
+        # le azioni partono una dopo l'altra, nell'ordine della lista; se una non va le altre partono lo stesso
+        for x in acts:
+            act = x["action"]
+            dom = act.split(".", 1)[0]
+            ok = GATE_SERVICES.get(dom) or []
+            svc = x.get("service") if x.get("service") in ok else (ok[0] if ok else None)
+            if not svc:
+                continue
+            try:
+                await hass.services.async_call(dom, svc, {"entity_id": act}, blocking=False)
+            except Exception as err:  # noqa: BLE001
+                debuglog.log(hass, "passaggi", f"azione {act} non eseguita: {err}")
+        debuglog.log(hass, "passaggi", f"{name} ha passato \"{g.get('name', '')}\"{(' → ' + ', '.join(ids)) if ids else ''}")
         return {"ok": True}
 
     await _run(connection, msg["id"], go())

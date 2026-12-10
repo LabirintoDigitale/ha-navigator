@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.26.1";
+const PANEL_VERSION = "1.27.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1696,6 +1696,8 @@ const STYLE = `
   .gatehint button { margin-left: 10px; pointer-events: auto; }
   .gcur { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 10px;
     border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.12)); font-size: 14px; }
+  .gacts .gcur span { flex: 1; min-width: 0; }
+  .gacts .gcur button.icon { padding: 2px 6px; }
   .gpop { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--primary-color, #03a9f4);
     background: var(--card-background-color, #fff); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
   .gpophd { display: flex; align-items: center; gap: 8px; font-size: 15px; }
@@ -3568,8 +3570,14 @@ class NavigatorPanel extends HTMLElement {
   // freccia del verso: dal centro della linea, a destra (dir 1) o a sinistra (dir -1) di A→B
   _gateArrowDir(g) { return (bearing(g.a, g.b) + (g.dir === 1 ? 90 : -90) + 360) % 360; }
 
+  // azioni di una barriera, in ordine (le barriere salvate prima ne hanno una sola in action/service)
+  _gateActs(g) {
+    return Array.isArray(g.actions) ? g.actions : g.action ? [{ action: g.action, service: g.service || "" }] : [];
+  }
+
   _gateEdit(g0) {
     const g = { ...g0 };
+    g.actions = this._gateActs(g0).map((x) => ({ ...x }));
     const wrap = this.$("gatewrap");
     const gwOpts = [6, 10, 15, 20, 30, 50, 80];
     const gw = gwOpts.reduce((x, y) => (Math.abs(y - distM(g.a, g.b)) < Math.abs(x - distM(g.a, g.b)) ? y : x));
@@ -3586,8 +3594,8 @@ class NavigatorPanel extends HTMLElement {
           <label style="flex:1;display:flex;align-items:center;gap:6px;justify-content:flex-end">Larghezza
           <select data-f="w">${[6, 10, 15, 20, 30, 50, 80].map((m) => `<option value="${m}" ${m === gw ? "selected" : ""}>${m} m</option>`).join("")}</select></label></div>
         <div class="muted" style="margin-top:4px">Scatta solo passando la linea nel verso della freccia (arancione, sulla mappa).</div>
-        <div style="margin-top:12px"><b>Cosa fare al passaggio</b></div>
-        <div data-f="cur" class="gcur"></div>
+        <div style="margin-top:12px"><b>Cosa fare al passaggio</b> <span class="muted">(in quest'ordine)</span></div>
+        <div data-f="cur" class="gacts"></div>
         <input type="search" data-f="q" placeholder="🔍 Cerca: cancello, luce, garage, script…" autocomplete="off"
           style="width:100%;box-sizing:border-box;margin:6px 0 0;padding:9px 10px;font-size:15px;border-radius:8px">
         <div data-f="res" class="arrres"></div>
@@ -3611,12 +3619,21 @@ class NavigatorPanel extends HTMLElement {
     // i tasti per scegliere cosa fare (accendi, spegni, inverti, premi, apri…)
     const cur = wrap.querySelector('[data-f="cur"]'), q = wrap.querySelector('[data-f="q"]');
     const res = wrap.querySelector('[data-f="res"]'), pop = wrap.querySelector('[data-f="pop"]');
+    // elenco delle azioni: ogni riga con ▲ ▼ per cambiare l'ordine e 🗑 per toglierla; con la ricerca se ne aggiungono altre
     const showCur = () => {
-      cur.innerHTML = g.action
-        ? `<span>${GATE_ICON(g.action)} <b>${esc(nameOf(g.action))}</b> → ${esc(GATE_VERB[g.service] || GATE_VERB[GATE_SVC[g.action.split(".")[0]]?.[0]] || "")}</span>
-           <button type="button" class="link" data-f="clear">togli</button>`
-        : `<span>Solo l'evento <code>navigator_passaggio</code> (per le tue automazioni)</span>`;
-      cur.querySelector('[data-f="clear"]')?.addEventListener("click", () => { g.action = ""; g.service = ""; showCur(); });
+      const A = g.actions, n = A.length;
+      cur.innerHTML = n
+        ? A.map((x, i) => `<div class="gcur"><span>${i + 1}. ${GATE_ICON(x.action)} <b>${esc(nameOf(x.action))}</b> → ${
+            esc(GATE_VERB[x.service] || GATE_VERB[GATE_SVC[x.action.split(".")[0]]?.[0]] || "")}</span>
+            <button type="button" class="icon" data-up="${i}" title="Sposta su" ${i ? "" : "disabled"}>▲</button>
+            <button type="button" class="icon" data-dn="${i}" title="Sposta giù" ${i < n - 1 ? "" : "disabled"}>▼</button>
+            <button type="button" class="icon" data-rm="${i}" title="Togli">🗑</button></div>`).join("")
+          + `<div class="muted" style="margin-top:4px">Cerca qui sotto per aggiungerne un'altra.</div>`
+        : `<div class="gcur"><span>Solo l'evento <code>navigator_passaggio</code> (per le tue automazioni)</span></div>`;
+      const sw = (i, j) => { [A[i], A[j]] = [A[j], A[i]]; showCur(); };
+      cur.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => { const i = +b.dataset.up; if (i > 0) sw(i, i - 1); }));
+      cur.querySelectorAll("[data-dn]").forEach((b) => b.addEventListener("click", () => { const i = +b.dataset.dn; if (i < n - 1) sw(i, i + 1); }));
+      cur.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { A.splice(+b.dataset.rm, 1); showCur(); }));
     };
     const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const list = (ids, head) => {
@@ -3642,7 +3659,8 @@ class NavigatorPanel extends HTMLElement {
       pop.hidden = false;
       pop.querySelector('[data-x="p"]').onclick = () => { pop.hidden = true; };
       pop.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => {
-        g.action = id; g.service = b.dataset.sv;
+        if (g.actions.length >= 20) { this._msg("Al massimo 20 azioni per barriera"); return; }
+        g.actions.push({ action: id, service: b.dataset.sv });
         pop.hidden = true; res.innerHTML = ""; q.value = "";
         showCur();
       }));
@@ -3652,7 +3670,8 @@ class NavigatorPanel extends HTMLElement {
     const save = async () => {
       g.name = wrap.querySelector('[data-f="name"]').value.trim() || "Passaggio";
       try {
-        this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir, action: g.action || "", service: g.service || "" } })).gates;
+        this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir,
+          action: g.actions[0]?.action || "", service: g.actions[0]?.service || "", actions: g.actions } })).gates;
         this._msg(`⚡ "${g.name}" salvato`);
       } catch (err) { this._msg(`Non salvato: ${err.message || err}`); return; }
       close();
@@ -3685,7 +3704,7 @@ class NavigatorPanel extends HTMLElement {
         <b>⚡ Automatizza al passaggio</b>.</div>
       ${gs.length ? gs.map((g, i) => `<div class="line" style="gap:6px;align-items:center">
         <span style="flex:1;min-width:0"><b>${esc(g.name || "Passaggio")}</b>
-          <div class="note">${g.action ? `→ ${esc(nameOf(g.action))}: ${esc((GATE_VERB[g.service] || GATE_VERB[GATE_SVC[g.action.split(".")[0]]?.[0]] || "").replace(/^\S+ /, ""))}` : "solo l'evento"}</div></span>
+          <div class="note">${this._gateActs(g).map((x) => `→ ${esc(nameOf(x.action))}: ${esc((GATE_VERB[x.service] || GATE_VERB[GATE_SVC[x.action.split(".")[0]]?.[0]] || "").replace(/^\S+ /, ""))}`).join("<br>") || "solo l'evento"}</div></span>
         <button class="icon" data-gs="${i}" title="Mostra sulla mappa">📍</button>
         ${admin ? `<button class="icon" data-ge="${i}" title="Modifica">✏️</button>
         <button class="icon" data-gd="${i}" title="Elimina">🗑</button>` : ""}</div>`).join("")
