@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.16";
+const PANEL_VERSION = "1.27.17";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5261,7 +5261,7 @@ class NavigatorPanel extends HTMLElement {
   _tunnelVisitors(on) {
     this._tunnelDraw(on);
     if (!on) {
-      clearTimeout(this._tunVisT);
+      clearTimeout(this._tunVisT); clearTimeout(this._tunVehT);
       cancelAnimationFrame(this._tfRaf); this._tfRaf = 0; this._tfList = [];
       this._tunVisOn = false;
       const box = this.$("tfvis");
@@ -5271,20 +5271,38 @@ class NavigatorPanel extends HTMLElement {
     if (this._tunVisOn) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     this._tunVisOn = true;
+    // debug con un visitatore scelto: uno alla volta, il prossimo parte dal fondo quando il precedente è sparito
+    if (this._tfOnly && TF_KINDS[this._tfOnly]) {
+      const one = () => {
+        if (!this._tunVisOn) return;
+        this[TF_KINDS[this._tfOnly][1]]();
+        const wait = () => {
+          if (!this._tunVisOn) return;
+          this._tunVisT = setTimeout((this._tfList || []).length ? wait : one, (this._tfList || []).length ? 250 : 400);
+        };
+        this._tunVisT = setTimeout(wait, 500);
+      };
+      this._tunVisT = setTimeout(one, 1200);
+      return;
+    }
     const spawn = () => {
       if (!this._tunVisOn) return;
       const season = tunnelSeason();
       const r = Math.random();
-      if (this._tfOnly && TF_KINDS[this._tfOnly]) this[TF_KINDS[this._tfOnly][1]](); // debug: solo quello scelto
-      else if (season === "natale" && r < 0.4) this._tfSanta();
+      if (season === "natale" && r < 0.4) this._tfSanta();
       else if (season === "halloween" && r < 0.45) { if (Math.random() < 0.55) this._tfPumpkin(); else this._tfGhost(); }
-      else if (Math.random() < 0.15 && Date.now() - (this._tfVehT || 0) > 90000) { // un mezzo ogni tanto, mai uno dietro l'altro
-        this._tfVehT = Date.now();
-        this[["_tfPolice", "_tfTractor", "_tfBoat"][Math.floor(Math.random() * 3)]]();
-      } else this._tfBats();
+      else this._tfBats();
       this._tunVisT = setTimeout(spawn, this._tfFast ? 2500 + Math.random() * 2000 : 8000 + Math.random() * 12000);
     };
     this._tunVisT = setTimeout(spawn, this._tfFast ? 1200 : 5000 + Math.random() * 4000); // "dopo un po'" (in prova subito)
+    // mezzi (Polizia, trattore, barca): uno solo alla volta, il successivo 20-40 secondi dopo che il precedente è passato
+    const veh = () => {
+      if (!this._tunVisOn) return;
+      this[["_tfPolice", "_tfTractor", "_tfBoat"][Math.floor(Math.random() * 3)]](() => {
+        if (this._tunVisOn) this._tunVehT = setTimeout(veh, 20000 + Math.random() * 20000);
+      });
+    };
+    this._tunVehT = setTimeout(veh, 20000 + Math.random() * 20000);
   }
 
   // un visitatore si avvicina a velocità costante; sullo schermo, come in prospettiva vera, dimensione e distanza dal
@@ -5298,7 +5316,7 @@ class NavigatorPanel extends HTMLElement {
     el.innerHTML = svg;
     box.appendChild(el);
     // TF_SLOW: i visitatori vengono incontro con calma (prima sfrecciavano e quasi non si vedevano)
-    (this._tfList ||= []).push({ el, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
+    (this._tfList ||= []).push({ el, onEnd: o.onEnd, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
     if (this._tfRaf) return;
     const step = (now) => {
       this._tfRaf = 0;
@@ -5307,7 +5325,7 @@ class NavigatorPanel extends HTMLElement {
         const v = list[i];
         const t = (now - v.t0) / v.dur;
         if (t < 0) continue;
-        if (t >= 1 || !v.el.isConnected) { v.el.remove(); list.splice(i, 1); continue; }
+        if (t >= 1 || !v.el.isConnected) { v.el.remove(); list.splice(i, 1); v.onEnd?.(); continue; }
         // grandezza: da lontano (1/z0) fino a "addosso" (1), crescendo in modo graduale per tutto il tragitto
         // (la prospettiva vera, 1/distanza, li teneva minuscoli e poi li ingrandiva di colpo negli ultimi istanti)
         const k0 = 1 / v.z0;
@@ -5339,12 +5357,12 @@ class NavigatorPanel extends HTMLElement {
   // mezzi sulla corsia opposta con le ruote sulla strada: il pavimento della galleria è 25,74 vmin sotto il punto di
   // fuga alla scala degli archi (come yb in _tunnelDraw); il centro del disegno sta sopra di metà altezza meno lo spazio
   // vuoto sotto le ruote. Tutto cresce insieme (posizione e grandezza × k), quindi restano appoggiati per tutto il tragitto.
-  _tfGround(cls, svg, h, bottom, s1, dur, z0) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
-    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0 });
+  _tfGround(cls, svg, h, bottom, s1, dur, z0, onEnd) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
+    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0, onEnd });
   }
-  _tfPolice() { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34); } // veloce
-  _tfTractor() { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30); } // lento
-  _tfBoat() { this._tfGround("tf-boat", TF_BOAT, 13, 0.96, 2.3, 5.5, 30); } // la chiglia nell'acqua, l'acqua sulla strada
+  _tfPolice(onEnd) { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34, onEnd); } // veloce
+  _tfTractor(onEnd) { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30, onEnd); } // lento
+  _tfBoat(onEnd) { this._tfGround("tf-boat", TF_BOAT, 13, 0.96, 2.3, 5.5, 30, onEnd); } // la chiglia nell'acqua, l'acqua sulla strada
 
   _tfPumpkin() {
     this._tfSpawn(TF_PUMPKIN, "tf-pump", { dx: -20, dy: 12, s1: 2.4, dur: 4, z0: 30 });
