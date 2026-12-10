@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.11";
+const PANEL_VERSION = "1.27.12";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2360,8 +2360,12 @@ const STYLE = `
   /* Marte: tutto rosso ruggine; Luna: grigio polvere, un po' più contrastato (i crateri sono le ombre) */
   #map.mars .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.05) sepia(1) saturate(2.6) hue-rotate(-28deg); }
   #map.mars.night .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(.7) sepia(1) saturate(2.4) hue-rotate(-28deg); }
-  #map.moon .leaflet-tile-pane { filter: grayscale(1) contrast(1.05) brightness(1.3); }
-  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) contrast(1.05) brightness(.85); }
+  /* Luna: suolo grigio uniforme con la foto del satellite sopra, grigia e molto trasparente (si intuiscono strade e
+     valli), e sopra i crateri ben visibili */
+  #map.moon { background: #a3a3a3; }
+  #map.moon.night { background: #5e5e5e; }
+  #map.moon .leaflet-tile-pane { filter: grayscale(1); }
+  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) brightness(.8); }
   /* schede del pannello laterale: Viaggio e Archivio */
   .sidetabs.solo { display: none; } /* app NaviHA: solo Viaggio, niente barra delle schede */
   .sidetabs { display: flex; gap: 0; position: sticky; top: 0; z-index: 5; background: var(--card-background-color, var(--primary-background-color));
@@ -2881,6 +2885,7 @@ class NavigatorPanel extends HTMLElement {
     this.$("map")?.classList.toggle("mars", key === "marte");
     this.$("map")?.classList.toggle("moon", key === "luna");
     this._moon2d();
+    this._tiles.setOpacity(key === "luna" ? 0.38 : 1); // Luna: foto trasparente sul suolo grigio
     if (this._3d) this._set3dBase();
   }
 
@@ -6521,6 +6526,15 @@ class NavigatorPanel extends HTMLElement {
     try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
     const moon = this._layer === "luna" && !!window.maplibregl?.addProtocol;
     if (g.getLayer("moon")) g.removeLayer("moon"); // si rimette ogni volta: sopra la foto anche quando questa è ricreata
+    if (g.getLayer("moongray")) g.removeLayer("moongray");
+    if (this._layer === "luna" && g.getLayer("base")) {
+      // suolo grigio sotto la foto (resa trasparente in _basePaint): i crateri sopra si vedono bene
+      if (!g.getSource("desert")) {
+        g.addSource("desert", { type: "geojson", data: { type: "Feature", properties: {},
+          geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } } });
+      }
+      g.addLayer({ id: "moongray", type: "fill", source: "desert", paint: { "fill-color": this._nightOn ? "#5e5e5e" : "#a3a3a3" } }, "base");
+    }
     if (moon) {
       if (!g.getSource("moon")) g.addSource("moon", { type: "raster", tiles: ["navmoon://{z}/{x}/{y}"], tileSize: 256, maxzoom: 20 });
       g.addLayer({ id: "moon", type: "raster", source: "moon", paint: { "raster-fade-duration": 0 } }, "hs");
@@ -13830,7 +13844,7 @@ class NavigatorPanel extends HTMLElement {
     // (in 3D: foto in bianco e nero, il colore sabbia lo dà il velo "desert" steso sopra)
     const desert = this._layer === "deserto" || this._layer === "marte"
       ? { "raster-saturation": -1, "raster-contrast": -0.15, "raster-brightness-min": 0.3 } // alberi scuri → roccia
-      : this._layer === "luna" ? { "raster-saturation": -1, "raster-contrast": 0.05, "raster-brightness-min": 0.28 } : {}; // Luna: grigio chiaro
+      : this._layer === "luna" ? { "raster-saturation": -1, "raster-opacity": 0.38 } : {}; // Luna: foto grigia e trasparente sul suolo grigio
     const dim = this._nightOn && ["sat", "deserto", "marte", "luna", "otm"].includes(this._layer) ? { "raster-brightness-max": 0.6, "raster-saturation": -0.2 } : {};
     return { ...desert, ...dim, ...(desert["raster-saturation"] ? { "raster-saturation": -1 } : {}) };
   }
