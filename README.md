@@ -429,7 +429,13 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   all'arrivo: cerchi l'entità (cancello, porta del garage, luce, interruttore, serratura, pulsante, script, scena,
   automazione…), la tocchi e nella scheda con la descrizione scegli il comando (apri, chiudi, accendi, spegni, inverti, premi,
   sblocca…). Se ne possono fare quante se ne vogliono: in ⚙ → **🏠 Automazioni** → **⚡ Automatismi al passaggio** l'elenco, da vedere sulla mappa,
-  modificare o eliminare (anche toccando la linea arancione sulla mappa in 2D).
+  modificare o eliminare (anche toccando la linea arancione sulla mappa, in 2D e in 3D).
+  Le **barriere geografiche** si vedono anche nella **vista 3D**, distese sul terreno con la freccia del verso: toccando la linea
+  o la freccia si apre la finestra per modificarla. Con **✥ Riposiziona** la barriera si "svuota" (tratteggiata, col segno ✥
+  attaccato alla sbarra): tieni premuto e trascina, al rilascio resta lì e si salva (**Annulla** la rimette dov'era).
+  Quando la attraversi nel verso giusto e Home Assistant l'ha ricevuto, Navigator lo dice a voce: *"Barriera geografica attivata"*.
+
+  <p align="center"><img src="docs/images/screenshots/barriere-3d.jpg" alt="Vista 3D sul satellite con due barriere geografiche arancioni e la freccia del verso" width="460"><br><sub>Barriere geografiche in 3D: toccale per modificarle o riposizionarle</sub></p>
 - **Esci a fine guida**: quando la guida finisce (tasto Ferma o arrivo), nell'app NaviHA compare al centro un grande tasto
   **⏻ Esci** che chiude l'app e ferma tutto (musica, lettore, posizione); se non lo tocchi sparisce dopo 20 secondi.
 - **Naviga inverso**: ogni volta che riapri l'app vicino alla meta dell'ultima guida (arrivato, o chiusa lì), al centro
