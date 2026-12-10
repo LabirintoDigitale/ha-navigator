@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.14";
+const PANEL_VERSION = "1.27.15";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1037,11 +1037,21 @@ function tunnelSeason(d = new Date()) {
 
 // disegni dei "visitatori" della galleria (SVG: si vedono uguali su ogni telefono)
 const TF_BAT = `<svg viewBox="0 0 100 50"><path d="M50 17c-3 0-5 2-6 5-6-8-16-12-28-10 6 3 9 7 9 12-5-2-11-1-16 3 8 1 14 5 17 11 3-4 8-6 13-6 2 4 6 7 11 7s9-3 11-7c5 0 10 2 13 6 3-6 9-10 17-11-5-4-11-5-16-3 0-5 3-9 9-12-12-2-22 2-28 10-1-3-3-5-6-5z" fill="#221c17" stroke="#7a6650" stroke-width="1.3"/><path d="M46 19l-2-7 4 4M54 19l2-7-4 4" fill="#221c17" stroke="#7a6650" stroke-width="1"/><circle cx="46.8" cy="23.5" r="1.7" fill="#ffcc33"/><circle cx="53.2" cy="23.5" r="1.7" fill="#ffcc33"/></svg>`;
+// visitatori della galleria provabili dal debug: chiave → [nome, funzione]
+const TF_KINDS = { pipistrelli: ["🦇 Pipistrelli", "_tfBats"], polizia: ["🚓 Polizia", "_tfPolice"], trattore: ["🚜 Trattore", "_tfTractor"],
+  barca: ["⛵ Barca a vela", "_tfBoat"], talpa: ["🛠️ Talpa (fresa)", "_tfTbm"], babbo: ["🎅 Babbo Natale", "_tfSanta"],
+  zucca: ["🎃 Zucca", "_tfPumpkin"], fantasma: ["👻 Fantasma", "_tfGhost"] };
 // rallentamento dei "visitatori" della galleria (pipistrelli, Babbo Natale, zucche, fantasmi)
 const TF_SLOW = 2.5;
 // tasti all'arrivo senza navigazione: compaiono dopo essere stati oltre questa distanza da Casa (metri)
 const ARR_ARM_M = 100;
-const TF_SANTA = `<svg viewBox="0 0 120 90"><path d="M38 30h44l-4 14H42z" fill="#c62828" stroke="#7f1010" stroke-width="1.2"/><path d="M36 44c2 4 6 5 10 5h28c4 0 8-1 10-5" fill="none" stroke="#ffcf3f" stroke-width="2.6" stroke-linecap="round"/><path d="M39 30h42" stroke="#ffcf3f" stroke-width="2"/><ellipse cx="60" cy="27" rx="11" ry="9" fill="#d32f2f"/><circle cx="60" cy="15" r="6" fill="#f6c9a8"/><path d="M54 16c0 7 3 10 6 10s6-3 6-10c-2 2-4 3-6 3s-4-1-6-3z" fill="#fff"/><circle cx="58" cy="14" r=".9" fill="#222"/><circle cx="62" cy="14" r=".9" fill="#222"/><path d="M53 12c1-6 6-9 12-7l3 8z" fill="#d32f2f"/><circle cx="68.5" cy="13" r="2.3" fill="#fff"/><rect x="53" y="10.5" width="14" height="2.6" rx="1.3" fill="#fff"/><path d="M52 30L33 46M68 30L87 46" stroke="#5d3a1a" stroke-width="1.1"/><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1"><ellipse cx="33" cy="67" rx="10" ry="12"/><ellipse cx="87" cy="67" rx="10" ry="12"/><ellipse cx="33" cy="49" rx="6" ry="7"/><ellipse cx="87" cy="49" rx="6" ry="7"/></g><g stroke="#6d4520" stroke-width="1.7" fill="none" stroke-linecap="round"><path d="M29 44l-4-8m2 4l-5-1M37 44l4-8m-2 4l5-1M83 44l-4-8m2 4l-5-1M91 44l4-8m-2 4l5-1"/></g><circle cx="33" cy="54" r="5" fill="#ff2a2a" opacity=".35"/><circle cx="33" cy="54" r="2.5" fill="#ff2a2a"/><circle cx="87" cy="54" r="2" fill="#3b2412"/><g fill="#111"><circle cx="31" cy="48" r="1"/><circle cx="35" cy="48" r="1"/><circle cx="85" cy="48" r="1"/><circle cx="89" cy="48" r="1"/></g></svg>`;
+const TF_SANTA = `<svg viewBox="0 0 160 120"><defs> <radialGradient id="tfsn"><stop offset="0" stop-color="#fff"/><stop offset=".3" stop-color="#ff3030"/><stop offset="1" stop-color="#ff3030" stop-opacity="0"/></radialGradient> <linearGradient id="tfss" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#8e1414"/></linearGradient> <linearGradient id="tfsc" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs> <path d="M98 22c10-4 22 2 22 14 0 9-8 14-18 13-8-1-12-7-11-14 0-6 3-11 7-13z" fill="#8d6e3f" stroke="#5d4527" stroke-width="1.2"/> <path d="M100 20l4-6 4 6" fill="#8d6e3f" stroke="#5d4527"/> <rect x="104" y="30" width="9" height="8" fill="#1e88e5"/><rect x="108" y="29" width="1.6" height="10" fill="#ffd54f"/> <path d="M58 36c0-10 10-16 22-16s22 6 22 16v14H58z" fill="url(#tfsc)"/> <rect x="58" y="44" width="44" height="5" fill="#222"/><rect x="76" y="43" width="8" height="7" rx="1" fill="#ffca28" stroke="#8a6d00" stroke-width=".8"/> <g class="wave"><path d="M60 30c-8 2-12-4-14-10" stroke="#d32f2f" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="45" cy="17" r="4.5" fill="#fff"/></g> <circle cx="80" cy="16" r="9" fill="#f6c9a8"/> <path d="M70 17c0 11 4 17 10 17s10-6 10-17c-3 3-6 4-10 4s-7-1-10-4z" fill="#fff"/> <path d="M74 22c2 1.5 4 1.5 6 0 2 1.5 4 1.5 6 0" stroke="#eee" stroke-width="2.4" fill="none" stroke-linecap="round"/> <circle cx="76.5" cy="14.5" r="1.1" fill="#222"/><circle cx="83.5" cy="14.5" r="1.1" fill="#222"/><circle cx="80" cy="18" r="1.6" fill="#f19b8a"/> <path d="M70 11c2-9 10-13 18-10l8 12z" fill="#d32f2f"/><rect x="69" y="8.5" width="22" height="4" rx="2" fill="#fff"/><circle cx="96.5" cy="13.5" r="3" fill="#fff"/> <path d="M44 48h72c3 0 5 2 4 5l-6 18c-1 3-3 4-6 4H52c-3 0-5-1-6-4l-6-18c-1-3 1-5 4-5z" fill="url(#tfss)" stroke="#5e0b0b" stroke-width="1.3"/> <path d="M50 56c10 6 50 6 60 0" stroke="#ffcf3f" stroke-width="2.2" fill="none"/><circle cx="80" cy="62" r="3" fill="#ffcf3f"/> <path d="M48 76c-4 4-6 8-2 10h68c4-2 2-6-2-10" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/> <path d="M44 86c-6 0-8-5-4-7" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M116 86c6 0 8-5 4-7" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/> <path d="M56 60L30 78M104 60l26 18" stroke="#6d4520" stroke-width="1.4"/><path d="M56 60L30 78M104 60l26 18" stroke="#ffcf3f" stroke-width=".6" stroke-dasharray="1.5 3"/> <g><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1.1"><ellipse cx="30" cy="96" rx="13" ry="16"/><path d="M22 84c0-8 3-12 8-12s8 4 8 12z"/><ellipse cx="30" cy="74" rx="8" ry="9"/></g> <path d="M22 112v6M38 112v6" stroke="#4e2f14" stroke-width="3" stroke-linecap="round"/> <g stroke="#6d4520" stroke-width="2" fill="none" stroke-linecap="round"><path d="M25 67l-6-12m3 6l-7-2m4-4l-2-6M35 67l6-12m-3 6l7-2m-4-4l2-6"/></g> <ellipse cx="22" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(-25 22 70)"/><ellipse cx="38" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(25 38 70)"/> <circle cx="27" cy="72" r="1.3" fill="#111"/><circle cx="33" cy="72" r="1.3" fill="#111"/><ellipse cx="30" cy="80" rx="4.5" ry="3.5" fill="#d7b58a"/> <circle class="rnose" cx="30" cy="79" r="9" fill="url(#tfsn)"/><circle cx="30" cy="79" r="2.8" fill="#ff1f1f"/> <path d="M18 88c4 3 20 3 24 0" stroke="#c62828" stroke-width="3" fill="none"/><circle cx="30" cy="91" r="2" fill="#ffcf3f"/></g> <g><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1.1"><ellipse cx="130" cy="96" rx="13" ry="16"/><path d="M122 84c0-8 3-12 8-12s8 4 8 12z"/><ellipse cx="130" cy="74" rx="8" ry="9"/></g> <path d="M122 112v6M138 112v6" stroke="#4e2f14" stroke-width="3" stroke-linecap="round"/> <g stroke="#6d4520" stroke-width="2" fill="none" stroke-linecap="round"><path d="M125 67l-6-12m3 6l-7-2m4-4l-2-6M135 67l6-12m-3 6l7-2m-4-4l2-6"/></g> <ellipse cx="122" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(-25 122 70)"/><ellipse cx="138" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(25 138 70)"/> <circle cx="127" cy="72" r="1.3" fill="#111"/><circle cx="133" cy="72" r="1.3" fill="#111"/><ellipse cx="130" cy="80" rx="4.5" ry="3.5" fill="#d7b58a"/><circle cx="130" cy="79" r="2.4" fill="#3b2412"/> <path d="M118 88c4 3 20 3 24 0" stroke="#c62828" stroke-width="3" fill="none"/><circle cx="130" cy="91" r="2" fill="#ffcf3f"/></g> <g fill="#fff6c2"><circle cx="66" cy="96" r="1.2"/><circle cx="94" cy="100" r="1"/><circle cx="80" cy="106" r="1.4"/><circle cx="58" cy="108" r=".9"/><circle cx="102" cy="110" r="1.1"/></g> </svg>`;
+// mezzi che passano nella corsia opposta: Polizia con i lampeggianti, trattore, barca a vela (per gioco), la "talpa"
+// che scava le gallerie con la testa che gira
+const TF_POLICE = `<svg viewBox="0 0 140 96"><defs><radialGradient id="tfpb"><stop offset="0" stop-color="#cfe6ff"/><stop offset=".35" stop-color="#2f7dff"/><stop offset="1" stop-color="#2f7dff" stop-opacity="0"/></radialGradient><radialGradient id="tfph"><stop offset="0" stop-color="#fffbe6"/><stop offset=".4" stop-color="#ffe9a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient></defs>  <rect x="46" y="10" width="48" height="8" rx="3" fill="#20262e"/><rect x="48" y="11" width="20" height="6" rx="2" fill="#1b4fa8"/><rect x="72" y="11" width="20" height="6" rx="2" fill="#1b4fa8"/><g class="la"><circle cx="56" cy="14" r="22" fill="url(#tfpb)"/><rect x="48" y="11" width="20" height="6" rx="2" fill="#8fd0ff"/></g><g class="lb"><circle cx="84" cy="14" r="22" fill="url(#tfpb)"/><rect x="72" y="11" width="20" height="6" rx="2" fill="#8fd0ff"/></g> <path d="M34 34l10-16h52l10 16z" fill="#e9eef3" stroke="#8a96a3" stroke-width="1.2"/><path d="M40 33l8-12h44l8 12z" fill="#1d2833"/><path d="M48 23h20l-6 9H42z" fill="#3c5266" opacity=".6"/> <rect x="18" y="33" width="104" height="32" rx="9" fill="#f4f7fa" stroke="#8a96a3" stroke-width="1.2"/> <rect x="18" y="49" width="104" height="9" fill="#1f5fbf"/><text x="70" y="56.6" font-size="7.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="sans-serif" letter-spacing="1">POLIZIA</text> <rect x="46" y="38" width="48" height="8" rx="2" fill="#2b333c"/><g stroke="#56616c" stroke-width="1"><path d="M50 40h40M50 43h40"/></g> <ellipse cx="30" cy="42" rx="9" ry="5" fill="#fff8d6" stroke="#9aa5b0"/><ellipse cx="110" cy="42" rx="9" ry="5" fill="#fff8d6" stroke="#9aa5b0"/> <circle cx="30" cy="42" r="15" fill="url(#tfph)"/><circle cx="110" cy="42" r="15" fill="url(#tfph)"/> <rect x="22" y="64" width="16" height="12" rx="3" fill="#15191d"/><rect x="102" y="64" width="16" height="12" rx="3" fill="#15191d"/><rect x="50" y="60" width="40" height="6" rx="1.5" fill="#fff" stroke="#333" stroke-width=".6"/> <path d="M12 36h8v6h-8zM120 36h8v6h-8z" fill="#e9eef3" stroke="#8a96a3"/></svg>`;
+const TF_TRACTOR = `<svg viewBox="0 0 140 110"><defs><radialGradient id="tftb"><stop offset="0" stop-color="#fff3c4"/><stop offset=".35" stop-color="#ff9800"/><stop offset="1" stop-color="#ff9800" stop-opacity="0"/></radialGradient><radialGradient id="tfth"><stop offset="0" stop-color="#fffbe6"/><stop offset=".4" stop-color="#ffe9a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient></defs> <circle class="bcn" cx="70" cy="9" r="16" fill="url(#tftb)"/><rect x="66" y="6" width="8" height="7" rx="2" fill="#ffb300" stroke="#8a5a00"/> <rect x="36" y="13" width="68" height="6" rx="2" fill="#2e7d32" stroke="#1b4d1e"/> <rect x="42" y="19" width="56" height="34" fill="#a5c8d8" opacity=".45" stroke="#2b3a2b" stroke-width="2"/><path d="M42 19v34M98 19v34" stroke="#1d1d1d" stroke-width="3"/><circle cx="70" cy="40" r="6" fill="#3a2a1d"/><rect x="62" y="44" width="16" height="9" rx="3" fill="#4a6fa5"/> <g fill="#1b1b1b" stroke="#3a3a3a" stroke-width="1.5"><rect x="18" y="38" width="24" height="62" rx="9"/><rect x="98" y="38" width="24" height="62" rx="9"/></g> <g stroke="#444" stroke-width="2"><path d="M20 46h20M20 54h20M20 62h20M20 70h20M20 78h20M20 86h20M20 94h20M100 46h20M100 54h20M100 62h20M100 70h20M100 78h20M100 86h20M100 94h20"/></g> <path d="M16 42c0-8 6-12 14-12s14 4 14 12z" fill="#2e7d32" stroke="#1b4d1e"/><path d="M96 42c0-8 6-12 14-12s14 4 14 12z" fill="#2e7d32" stroke="#1b4d1e"/> <path d="M50 53h40l-3 30H53z" fill="#388e3c" stroke="#1b4d1e" stroke-width="1.3"/><g stroke="#1b4d1e" stroke-width="1.6"><path d="M57 60h26M57 65h26M57 70h26M58 75h24"/></g> <rect x="92" y="2" width="4" height="30" fill="#555"/><rect x="91" y="0" width="6" height="4" rx="1" fill="#333"/> <rect x="48" y="55" width="8" height="6" rx="2" fill="#fff8d6" stroke="#666"/><rect x="84" y="55" width="8" height="6" rx="2" fill="#fff8d6" stroke="#666"/><circle cx="52" cy="58" r="12" fill="url(#tfth)"/><circle cx="88" cy="58" r="12" fill="url(#tfth)"/> <g fill="#1b1b1b" stroke="#3a3a3a" stroke-width="1.5"><rect x="38" y="78" width="14" height="26" rx="5"/><rect x="88" y="78" width="14" height="26" rx="5"/></g> <rect x="52" y="86" width="36" height="5" fill="#424242"/><rect x="44" y="82" width="52" height="3" fill="#c62828"/></svg>`;
+const TF_BOAT = `<svg viewBox="0 0 100 100"><path d="M50 6v62" stroke="#6d4c2f" stroke-width="2.2"/><path d="M50 8l12 3-12 3z" fill="#e53935"/><path d="M51 14c14 12 22 30 24 50H51z" fill="#fafafa" stroke="#b0bec5" stroke-width="1"/><path d="M51 30h18M51 46h22" stroke="#cfd8dc" stroke-width=".8"/><path d="M49 18c-10 12-17 28-19 46h19z" fill="#e3f2fd" stroke="#90a4ae" stroke-width="1"/><path d="M22 66h56l-6 12H28z" fill="#fff" stroke="#78909c" stroke-width="1.2"/><path d="M24 70h52" stroke="#1565c0" stroke-width="3"/><circle cx="36" cy="74" r="1.6" fill="#455a64"/><circle cx="64" cy="74" r="1.6" fill="#455a64"/><g class="wv"><path d="M4 80c6-4 10-4 16 0s10 4 16 0 10-4 16 0 10 4 16 0 10-4 16 0 10 4 12 1v12H4z" fill="#1e88e5" opacity=".85"/><path d="M4 84c6-3 10-3 16 0s10 3 16 0 10-3 16 0 10 3 16 0 10-3 16 0 10 3 12 1" stroke="#bbdefb" stroke-width="1.6" fill="none"/></g></svg>`;
+const TF_TBM = `<svg viewBox="0 0 100 100"><defs><radialGradient id="tfkl"><stop offset="0" stop-color="#ffe082"/><stop offset=".4" stop-color="#ffb300" stop-opacity=".6"/><stop offset="1" stop-color="#ffb300" stop-opacity="0"/></radialGradient></defs><circle cx="50" cy="50" r="49" fill="#546e7a" stroke="#263238" stroke-width="2"/><circle cx="50" cy="50" r="44" fill="#37474f"/><g class="cut"><circle cx="50" cy="50" r="42" fill="#fbc02d" stroke="#8d6e00" stroke-width="1.5"/><g stroke="#5d4400" stroke-width="5" stroke-linecap="round"><path d="M50 10v80M10 50h80M22 22l56 56M78 22L22 78"/></g><g fill="#424242" stroke="#111" stroke-width=".8"><circle cx="50" cy="20" r="3.4"/><circle cx="50" cy="80" r="3.4"/><circle cx="20" cy="50" r="3.4"/><circle cx="80" cy="50" r="3.4"/><circle cx="29" cy="29" r="3"/><circle cx="71" cy="71" r="3"/><circle cx="71" cy="29" r="3"/><circle cx="29" cy="71" r="3"/><circle cx="50" cy="32" r="2.6"/><circle cx="50" cy="68" r="2.6"/><circle cx="32" cy="50" r="2.6"/><circle cx="68" cy="50" r="2.6"/></g><g fill="#6d5100"><path d="M60 14l6 3-3 6zM86 60l-3 6-6-3zM40 86l-6-3 3-6zM14 40l3-6 6 3z"/></g><circle cx="50" cy="50" r="10" fill="#f9a825" stroke="#5d4400" stroke-width="2"/><circle cx="50" cy="50" r="4" fill="#5d4400"/></g><circle class="bcn" cx="12" cy="10" r="9" fill="url(#tfkl)"/><circle cx="12" cy="10" r="3" fill="#ffca28"/><circle class="bcn" cx="88" cy="10" r="9" fill="url(#tfkl)"/><circle cx="88" cy="10" r="3" fill="#ffca28"/></svg>`;
 const TF_PUMPKIN = `<svg viewBox="0 0 60 56"><path d="M30 10c-2-5-1-8 3-9" stroke="#4e7a1e" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="30" cy="32" rx="27" ry="22" fill="#f57c00" stroke="#a84300" stroke-width="1.5"/><path d="M30 10c-9 0-12 10-12 22s3 22 12 22M30 10c9 0 12 10 12 22s-3 22-12 22" fill="none" stroke="#c75c00" stroke-width="1.4"/><path d="M16 27l6-7 6 7zM32 27l6-7 6 7z" fill="#ffe066"/><path d="M14 36c4 9 28 9 32 0l-4 2-3-3-3 3-3-3-3 3-3-3-3 3-3-3-3 3z" fill="#ffe066"/></svg>`;
 const TF_GHOST = `<svg viewBox="0 0 50 60"><path d="M25 3C12 3 5 13 5 26v30l6-5 6 5 8-5 8 5 6-5 6 5V26C45 13 38 3 25 3z" fill="#f4f6f8" fill-opacity=".92" stroke="#c9d1d8" stroke-width="1"/><ellipse cx="18" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="32" cy="25" rx="3.6" ry="5" fill="#222"/><ellipse cx="25" cy="38" rx="4" ry="5.5" fill="#222"/></svg>`;
 
@@ -2319,10 +2329,27 @@ const STYLE = `
   .tf-v svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .tf-bat { width: 10vmin; height: 5vmin; margin: -2.5vmin 0 0 -5vmin; }
   .tf-bat svg { transform-origin: 50% 45%; animation: tf-flap .19s ease-in-out infinite alternate; }
-  .tf-santa { width: 17vmin; height: 13vmin; margin: -6.5vmin 0 0 -8.5vmin; }
+  .tf-santa { width: 19vmin; height: 14.25vmin; margin: -7.1vmin 0 0 -9.5vmin; }
+  .tf-santa .wave { transform-box: fill-box; transform-origin: 100% 100%; animation: tf-wave .5s ease-in-out infinite alternate; }
+  .tf-santa .rnose { transform-box: fill-box; transform-origin: 50% 50%; animation: tf-pulse .6s ease-in-out infinite alternate; }
+  .tf-pol { width: 16vmin; height: 11vmin; margin: -5.5vmin 0 0 -8vmin; }
+  .tf-pol .la { animation: tf-blink .5s steps(1) infinite; }
+  .tf-pol .lb { animation: tf-blink .5s steps(1) infinite -.25s; }
+  .tf-trac { width: 14vmin; height: 11vmin; margin: -5.5vmin 0 0 -7vmin; }
+  .tf-trac svg { animation: tf-bob .22s ease-in-out infinite alternate; }
+  .tf-trac .bcn, .tf-tbm .bcn { transform-box: fill-box; transform-origin: 50% 50%; animation: tf-pulse .4s ease-in-out infinite alternate; }
+  .tf-boat { width: 13vmin; height: 13vmin; margin: -6.5vmin 0 0 -6.5vmin; }
+  .tf-boat svg { transform-origin: 50% 80%; animation: tf-rock 1.4s ease-in-out infinite alternate; }
+  .tf-tbm { width: 15vmin; height: 15vmin; margin: -7.5vmin 0 0 -7.5vmin; }
+  .tf-tbm .cut { transform-box: fill-box; transform-origin: 50% 50%; animation: tf-spin 3s linear infinite; }
   .tf-santa svg { animation: tf-bob .45s ease-in-out infinite alternate; filter: drop-shadow(0 0 3px rgba(255,220,150,.5)); }
   .tf-pump svg { animation: tf-bob .32s ease-in-out infinite alternate; filter: drop-shadow(0 0 5px #ffb300); }
   .tf-ghost svg { animation: tf-sway .9s ease-in-out infinite alternate; filter: drop-shadow(0 0 6px rgba(220,235,255,.6)); }
+  @keyframes tf-blink { 0% { opacity: 1; } 50% { opacity: .08; } }
+  @keyframes tf-wave { from { transform: rotate(-14deg); } to { transform: rotate(16deg); } }
+  @keyframes tf-pulse { from { opacity: .45; transform: scale(.8); } to { opacity: 1; transform: scale(1.15); } }
+  @keyframes tf-rock { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+  @keyframes tf-spin { to { transform: rotate(360deg); } }
   @keyframes tf-flap { from { transform: scaleY(1); } to { transform: scaleY(.35); } }
   @keyframes tf-bob { from { transform: translateY(0); } to { transform: translateY(-9%); } }
   @keyframes tf-sway { from { transform: translateX(-9%) rotate(-7deg); } to { transform: translateX(9%) rotate(7deg); } }
@@ -5121,10 +5148,12 @@ class NavigatorPanel extends HTMLElement {
       this._tunnelVisitors(false);
       delete window.__naviSeason;
       this._tfFast = false;
+      this._tfOnly = "";
       if (this._dbgTap) { window.removeEventListener("pointerdown", this._dbgTap, true); this._dbgTap = null; }
       return;
     }
     this._dbgTun = true;
+    this._tfOnly = this._tfPick || "";
     delete window.__naviSeason;
     const d = new Date(`${dateStr}T12:00:00`);
     window.__naviSeason = tunnelSeason(d) || "nessuna"; // stagione della data scelta (anche "nessuna": pipistrelli)
@@ -5138,7 +5167,7 @@ class NavigatorPanel extends HTMLElement {
     if (this._dbgTap) window.removeEventListener("pointerdown", this._dbgTap, true);
     this._dbgTap = () => this._debugTunnel(null);
     setTimeout(() => { if (this._dbgTun && this._dbgTap) window.addEventListener("pointerdown", this._dbgTap, true); }, 600);
-    const lab = { natale: "Natale", halloween: "Halloween", nessuna: "giorno normale" }[window.__naviSeason];
+    const lab = this._tfOnly ? TF_KINDS[this._tfOnly][0] : { natale: "Natale", halloween: "Halloween", nessuna: "giorno normale" }[window.__naviSeason];
     this.$("tunrem").textContent = `Prova · ${d.toLocaleDateString("it-IT")} · ${lab}`;
     this._msg("Prova della galleria: tocca lo schermo per finire");
     this._dbgTunT = setTimeout(() => this._debugTunnel(null), 40000);
@@ -5250,9 +5279,11 @@ class NavigatorPanel extends HTMLElement {
       if (!this._tunVisOn) return;
       const season = tunnelSeason();
       const r = Math.random();
-      if (season === "natale" && r < 0.45) this._tfSanta();
-      else if (season === "halloween" && r < 0.5) { if (Math.random() < 0.55) this._tfPumpkin(); else this._tfGhost(); }
-      else this._tfBats();
+      if (this._tfOnly && TF_KINDS[this._tfOnly]) this[TF_KINDS[this._tfOnly][1]](); // debug: solo quello scelto
+      else if (season === "natale" && r < 0.4) this._tfSanta();
+      else if (season === "halloween" && r < 0.45) { if (Math.random() < 0.55) this._tfPumpkin(); else this._tfGhost(); }
+      else if (Math.random() < 0.6) this._tfBats();
+      else this[["_tfPolice", "_tfTractor", "_tfBoat", "_tfTbm"][Math.floor(Math.random() * 4)]](); // ogni tanto un mezzo
       this._tunVisT = setTimeout(spawn, this._tfFast ? 2500 + Math.random() * 2000 : 8000 + Math.random() * 12000);
     };
     this._tunVisT = setTimeout(spawn, this._tfFast ? 1200 : 5000 + Math.random() * 4000); // "dopo un po'" (in prova subito)
@@ -5306,6 +5337,12 @@ class NavigatorPanel extends HTMLElement {
   _tfSanta() { // la slitta vola a mezz'altezza
     this._tfSpawn(TF_SANTA, "tf-santa", { dx: -20, dy: 0, s1: 2.3, dur: 4.6, z0: 32 });
   }
+
+  // mezzi sulla corsia opposta, appoggiati alla strada (la barca "galleggia" un po' più su)
+  _tfPolice() { this._tfSpawn(TF_POLICE, "tf-pol", { dx: -20, dy: 13, s1: 2.3, dur: 2.6, z0: 34 }); } // veloce
+  _tfTractor() { this._tfSpawn(TF_TRACTOR, "tf-trac", { dx: -20, dy: 10, s1: 2.4, dur: 6.5, z0: 30 }); } // lento
+  _tfBoat() { this._tfSpawn(TF_BOAT, "tf-boat", { dx: -20, dy: 6, s1: 2.4, dur: 5.5, z0: 30 }); }
+  _tfTbm() { this._tfSpawn(TF_TBM, "tf-tbm", { dx: -18, dy: 2, s1: 2.6, dur: 7.5, z0: 30 }); } // la talpa, piano piano
 
   _tfPumpkin() {
     this._tfSpawn(TF_PUMPKIN, "tf-pump", { dx: -20, dy: 12, s1: 2.4, dur: 4, z0: 30 });
@@ -9613,6 +9650,9 @@ class NavigatorPanel extends HTMLElement {
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
         <label class="line"><span>Prova animazione galleria<div class="note">I visitatori dipendono dalla data: Natale (5 dic → 4 gen),
           Halloween (11 ott → 10 nov), altrimenti pipistrelli</div></span><input type="date" data-dbgdate value="${new Date().toISOString().slice(0, 10)}"></label>
+        <label class="line"><span>Visitatore<div class="note">"Secondo la data" li sceglie come in guida; altrimenti passa solo quello scelto</div></span>
+          <select data-dbgvis><option value="">Secondo la data</option>${Object.entries(TF_KINDS).map(([k, [n]]) =>
+            `<option value="${k}" ${this._tfPick === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <div class="row" style="gap:8px"><button data-dbg="tunnel">▶ Avvia prova galleria</button><button data-dbg="tunnelstop">■ Ferma</button></div>
         <h3 style="margin-top:14px">Registro degli add-on</h3>
         <div class="note">Cosa fanno gli add-on (pagine in sottofondo, lettori, comandi, errori), ultime 150 righe.</div>
@@ -9697,6 +9737,7 @@ class NavigatorPanel extends HTMLElement {
     });
     wrap.querySelector('[data-dbg="tunnel"]')?.addEventListener("click", () => {
       const d = wrap.querySelector("[data-dbgdate]")?.value;
+      this._tfPick = wrap.querySelector("[data-dbgvis]")?.value || "";
       wrap.hidden = true; // si chiudono le impostazioni: la prova si vede sulla mappa
       this._debugTunnel(d);
     });
