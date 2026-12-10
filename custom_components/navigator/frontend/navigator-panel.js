@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.5";
+const PANEL_VERSION = "1.27.6";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3034,7 +3034,7 @@ class NavigatorPanel extends HTMLElement {
         this._meKeepInView();
         this._autoDestCheck(this._me);
         this._reverseOffer(this._me);
-        if ((pos.coords.accuracy || 0) <= 50) this._gateCheck(lat, lon); // automatizza al passaggio
+        this._gateCheck(lat, lon, pos.coords.accuracy || 0); // automatizza al passaggio
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
         this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
@@ -3821,31 +3821,77 @@ class NavigatorPanel extends HTMLElement {
     this._schedule3d?.();
   }
 
-  // passaggio sopra una linea nel verso della freccia: fra la posizione di prima e quella di adesso
-  _gateCheck(lat, lon) {
+  // passaggio sopra una linea nel verso della freccia: fra la posizione di prima e quella di adesso.
+  // Contro le letture sbagliate del GPS (un salto oltre la linea e ritorno) il passaggio non scatta subito:
+  // - si scartano le posizioni imprecise (oltre 25 m) e i salti impossibili (oltre ~200 km/h);
+  // - il movimento deve andare nel verso della freccia (entro ±60°);
+  // - dopo l'attraversamento le letture successive devono arrivare a breve ed essere sempre più lontane dalla linea,
+  //   dalla parte della freccia: con 2 conferme scatta; il controllo dura al massimo 3 secondi, poi si decide
+  //   (scatta solo se almeno una lettura ha confermato ed è ad almeno 8 m oltre la linea, altrimenti nulla).
+  _gateCheck(lat, lon, acc = 0) {
+    if (!this._gates?.length) return;
+    if ((acc || 0) > 25) return; // posizione troppo imprecisa: non conta né per l'attraversamento né per la conferma
+    const now = Date.now();
     const P = this._gatePrev;
-    this._gatePrev = [lat, lon];
-    if (!P || !this._gates?.length || (P[0] === lat && P[1] === lon)) return;
+    if (P && P[0] === lat && P[1] === lon) return;
+    if (P && now > P[2]) {
+      const v = distM(P, [lat, lon]) / ((now - P[2]) / 1000);
+      if (v > 55 && distM(P, [lat, lon]) > 30) { this._dl?.(`passaggio: salto GPS scartato (${Math.round(v * 3.6)} km/h)`); return; }
+    }
+    this._gatePrev = [lat, lon, now];
     const kx = Math.cos((lat * Math.PI) / 180);
-    const xy = (p) => [p[1] * kx, p[0]];
+    const xy = (p) => [p[1] * kx * 111320, p[0] * 111320]; // metri
     const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const p1 = xy(P), p2 = xy([lat, lon]);
+    const p2 = xy([lat, lon]);
+    // distanza oltre la linea dalla parte della freccia (negativa = prima della linea)
+    const depth = (g, pt) => { const a = xy(g.a), b = xy(g.b); const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return (g.dir === 1 ? -1 : 1) * cr(a, b, pt) / len; };
+    // conferma di un attraversamento in sospeso
+    const pend = this._gatePend;
+    if (pend) {
+      const g = pend.g, d = depth(g, p2);
+      if (d > pend.d + 1 && d > 0) {
+        pend.d = d; pend.n++;
+        if (pend.n >= 2) this._gateFire(pend, `confermato da ${pend.n} letture, ${Math.round(d)} m oltre`);
+      } else {
+        this._dl?.(`passaggio ${g.name}: annullato, lettura non più lontana (${d.toFixed(1)} m)`);
+        clearTimeout(pend.timer); this._gatePend = null;
+      }
+      return;
+    }
+    if (!P) return;
+    const p1 = xy(P);
     for (const g of this._gates) {
       const a = xy(g.a), b = xy(g.b);
       const s1 = cr(a, b, p1), s2 = cr(a, b, p2), s3 = cr(p1, p2, a), s4 = cr(p1, p2, b);
       if (!(s1 * s2 < 0 && s3 * s4 < 0)) continue; // i due tratti non si incrociano
-      // freccia a destra di A→B (dir 1) = lato con prodotto negativo: si scatta solo arrivando da quella parte
-      const wantSide = g.dir === 1 ? -1 : 1;
-      if (Math.sign(s2) !== wantSide) continue;
+      if (depth(g, p2) <= 0) continue; // attraversata nel verso contrario alla freccia
+      const dd = ((((bearing(P, [lat, lon]) - this._gateArrowDir(g)) % 360) + 540) % 360) - 180;
+      if (Math.abs(dd) > 60) { this._dl?.(`passaggio ${g.name}: ignorato, movimento di traverso (${Math.round(dd)}°)`); continue; }
       const last = (this._gateLast ||= {})[g.id] || 0;
-      if (Date.now() - last < 60000) continue; // una volta al minuto al massimo
-      this._gateLast[g.id] = Date.now();
-      this._dl?.(`passaggio: ${g.name}`);
-      // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
-      this._hass.callWS({ type: "navigator/gate_pass", id: g.id })
-        .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); this._speak("Barriera geografica attivata", true, true); })
-        .catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
+      if (now - last < 60000) continue; // una volta al minuto al massimo
+      const pd = { g, d: depth(g, p2), n: 0 };
+      pd.timer = setTimeout(() => {
+        if (this._gatePend !== pd) return;
+        if (pd.n >= 1 && pd.d >= 8) this._gateFire(pd, `confermato da ${pd.n} lettura in 3 s, ${Math.round(pd.d)} m oltre`);
+        else { this._dl?.(`passaggio ${g.name}: annullato, nessuna conferma in 3 s`); this._gatePend = null; }
+      }, 3000);
+      this._gatePend = pd;
+      this._dl?.(`passaggio ${g.name}: attraversata, in attesa di conferma`);
+      return;
     }
+  }
+
+  _gateFire(pd, why) {
+    clearTimeout(pd.timer);
+    this._gatePend = null;
+    const g = pd.g;
+    (this._gateLast ||= {})[g.id] = Date.now();
+    this._dl?.(`passaggio: ${g.name} (${why})`);
+    // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
+    this._hass.callWS({ type: "navigator/gate_pass", id: g.id })
+      .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); this._speak("Barriera geografica attivata", true, true); })
+      .catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
   }
 
   // riga sulla mappa nel popup: con il satellite la data dello scatto della foto in quel punto (metadati Esri),
@@ -4561,7 +4607,7 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopArrival(fix);
-    if (!fix.est) this._gateCheck(fix.lat, fix.lon); // automatizza al passaggio
+    if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0); // automatizza al passaggio
     // traccia del giorno in guida: un punto ogni ~25 m (al massimo uno ogni 2 s), non solo ogni 10 s con il Live: a
     // 70-80 km/h erano 200 m fra un punto e l'altro e le curve diventavano corde dritte
     if (!fix.est && (fix.acc || 0) <= 50) {
