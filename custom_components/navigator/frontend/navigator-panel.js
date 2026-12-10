@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.25.6";
+const PANEL_VERSION = "1.25.7";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3702,10 +3702,26 @@ class NavigatorPanel extends HTMLElement {
     L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
     const ln = L.polyline([g.a, g.b], { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
     const mid = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
-    L.marker(mid, { interactive: false, keyboard: false, gateArr: true, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
+    L.marker(mid, { interactive: false, keyboard: false, gateArr: true, gate: preview ? null : g, icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
       html: `<svg class="gatearr" viewBox="0 0 24 24" style="transform:rotate(${this._gateArrowDir(g).toFixed(0)}deg)"><path d="M12 2 20 12h-5v10H9V12H4z" fill="#ef6c00" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>` }) }).addTo(grp);
     if (!preview && g.id && this._hass?.user?.is_admin) ln.on("click", (e) => { L.DomEvent.stopPropagation(e); this._gateEdit(g); });
     return grp;
+  }
+
+  // in 3D: la barriera geografica (automatismo al passaggio) più vicina al punto toccato, entro 20 px dalla linea
+  _gate3dAt(pt) {
+    const g = this._g3;
+    if (!g || !pt || !this._hass?.user?.is_admin) return null;
+    let best = null, bd = 20;
+    for (const gt of this._gates || []) {
+      if (!gt.id) continue;
+      const a = g.project([gt.a[1], gt.a[0]]), b = g.project([gt.b[1], gt.b[0]]);
+      const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / l2)) : 0;
+      const d = Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy));
+      if (d < bd) { bd = d; best = gt; }
+    }
+    return best;
   }
 
   async _gatesLoad() {
@@ -5662,7 +5678,12 @@ class NavigatorPanel extends HTMLElement {
       this._from3d = true;
       try { this._map.setView([cc.lat, cc.lng], g.getZoom() - Z3D, { animate: false }); } finally { setTimeout(() => { this._from3d = false; }, 0); }
     });
-    g.on("click", (e) => { if (Date.now() - (this._longAt || 0) >= 900) this._mapTap(e.originalEvent); });
+    g.on("click", (e) => {
+      if (Date.now() - (this._longAt || 0) < 900) return;
+      const gate = this._gate3dAt(e.point); // barriera geografica toccata: si apre in modifica, come in 2D
+      if (gate) { this._gateEdit(gate); return; }
+      this._mapTap(e.originalEvent);
+    });
     g.on("contextmenu", (e) => {
       e.originalEvent?.preventDefault?.();
       if (Date.now() - (this._longAt || 0) < 900) return;
@@ -6319,6 +6340,12 @@ class NavigatorPanel extends HTMLElement {
         if (up) el.classList.add("wx3d");
         // freccia degli automatismi: distesa sulla mappa e girata con lei (punta sempre nel verso giusto della strada)
         const flat = l.options.gateArr ? { anchor: "center", offset: [0, 0], rotationAlignment: "map", pitchAlignment: "map" } : {};
+        // toccando la freccia (sta sopra la mappa e si prende il tocco) la barriera si apre in modifica, come la linea
+        const gt = l.options.gate;
+        if (gt?.id && this._hass?.user?.is_admin) {
+          el.style.cursor = "pointer";
+          el.addEventListener("click", (ev) => { ev.stopPropagation(); this._gateEdit(gt); });
+        }
         this._g3markers.push(new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
           .setLngLat([ll.lng, ll.lat]).addTo(g));
       });
