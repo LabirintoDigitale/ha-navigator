@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.10";
+const PANEL_VERSION = "1.27.11";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -209,13 +209,13 @@ function moonDraw(ctx, z, x, y, size) {
     const i0 = Math.floor(x0 / cell) - 1, i1 = Math.floor((x0 + 1 / Z) / cell) + 1;
     const j0 = Math.floor(y0 / cell) - 1, j1 = Math.floor((y0 + 1 / Z) / cell) + 1;
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-      if (moonHash(k, i, j, 0) > 0.2) continue; // pochi per livello: la strada sotto deve restare leggibile
-      const r = cell * (0.1 + 0.32 * moonHash(k, i, j, 1) ** 1.5) * px;
+      if (moonHash(k, i, j, 0) > 0.26) continue; // pochi per livello: la strada sotto deve restare leggibile
+      const r = cell * (0.14 + 0.36 * moonHash(k, i, j, 1) ** 1.5) * px;
       if (r < 1.6) continue;
       const cx = ((i + 0.15 + 0.7 * moonHash(k, i, j, 2)) * cell - x0) * px;
       const cy = ((j + 0.15 + 0.7 * moonHash(k, i, j, 3)) * cell - y0) * px;
       if (cx + r * 1.8 < 0 || cy + r * 1.8 < 0 || cx - r * 1.8 > size || cy - r * 1.8 > size) continue;
-      const a = Math.min(1, (r - 1.6) / 5) * Math.max(0, Math.min(1, (1400 - r) / 900)) * (0.45 + 0.4 * moonHash(k, i, j, 4));
+      const a = Math.min(1, (r - 1.6) / 5) * Math.max(0, Math.min(1, (1400 - r) / 900)) * (0.75 + 0.25 * moonHash(k, i, j, 4));
       if (a <= 0.02) continue;
       // alone di detriti chiari intorno
       if (r > 3) {
@@ -225,12 +225,12 @@ function moonDraw(ctx, z, x, y, size) {
       }
       // conca: ombra verso nord-ovest, luce verso sud-est
       const sh = ctx.createLinearGradient(cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7);
-      sh.addColorStop(0, `rgba(0,0,0,${0.62 * a})`); sh.addColorStop(0.55, `rgba(0,0,0,${0.16 * a})`); sh.addColorStop(1, `rgba(255,255,255,${0.32 * a})`);
+      sh.addColorStop(0, `rgba(0,0,0,${0.78 * a})`); sh.addColorStop(0.55, `rgba(0,0,0,${0.22 * a})`); sh.addColorStop(1, `rgba(255,255,255,${0.45 * a})`);
       ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
       // bordo rialzato: chiaro dove prende il sole (fuori, a nord-ovest), scuro dall'altra parte
       const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-      rim.addColorStop(0, `rgba(255,255,255,${0.55 * a})`); rim.addColorStop(1, `rgba(0,0,0,${0.35 * a})`);
-      ctx.strokeStyle = rim; ctx.lineWidth = Math.max(0.8, r * 0.13); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+      rim.addColorStop(0, `rgba(255,255,255,${0.75 * a})`); rim.addColorStop(1, `rgba(0,0,0,${0.5 * a})`);
+      ctx.strokeStyle = rim; ctx.lineWidth = Math.max(1, r * 0.16); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
       // picco centrale nei crateri grandi
       if (r > 35 && moonHash(k, i, j, 5) < 0.6) {
         ctx.fillStyle = `rgba(255,255,255,${0.35 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.04, cy + r * 0.04, r * 0.07, 0, 7); ctx.fill();
