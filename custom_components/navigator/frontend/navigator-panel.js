@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.1";
+const PANEL_VERSION = "1.27.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -12141,11 +12141,15 @@ class NavigatorPanel extends HTMLElement {
       box.querySelector("[data-x]").addEventListener("click", () => box.remove());
       box.querySelector(".all").addEventListener("click", (e) => {
         const b = e.target.closest("button[data-num]");
-        if (!b) return;
+        if (!b || box._busy) return; // un tocco solo: niente richieste doppie all'app
+        box._busy = true;
         let ok = false;
         try { ok = window.NaviHAApp.phoneAction("route", b.dataset.num); } catch (err) { ok = false; }
         this._alog(`${a.id}: route ${b.dataset.num} → ${ok ? "ok" : "non riuscito"}`);
-        setTimeout(render, 150); // aggiorna l'evidenziazione quando l'app conferma l'uscita
+        if (ok) { box.remove(); return; } // uscita scelta: la finestra si chiude da sola
+        box._busy = false;
+        this._msg(`Audio su ${b.textContent.trim()}: non riuscito, riprova`);
+        setTimeout(render, 150);
       });
       this._phrtFull = render; // richiamato dagli aggiornamenti del telefono
     }
