@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.26.0";
+const PANEL_VERSION = "1.26.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3715,6 +3715,8 @@ class NavigatorPanel extends HTMLElement {
   _gateShape(g, preview = false) {
     const mv = preview === "move";
     const grp = L.layerGroup().addTo(this._gateLayer);
+    // remove() di Leaflet la toglie solo dalla mappa 2D, ma resta nel gruppo che il 3D ricopia: copie rimaste a ogni spostamento
+    grp.remove = () => { this._gateLayer.removeLayer(grp); return grp; };
     if (!mv) L.polyline([g.a, g.b], { color: "#fff", weight: 9, opacity: 0.9, interactive: false }).addTo(grp);
     const ln = L.polyline([g.a, g.b], mv ? { color: "#ef6c00", weight: 4, opacity: 0.9, dashArray: "8 7", interactive: false }
       : { color: preview ? "#ff6f00" : "#ef6c00", weight: 5, opacity: 1, interactive: !preview }).addTo(grp);
