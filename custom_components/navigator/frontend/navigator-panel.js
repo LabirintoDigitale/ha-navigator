@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.9";
+const PANEL_VERSION = "1.27.10";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -191,6 +191,59 @@ function ofmTemplateNow() {
   try { return localStorage.getItem("navigator-ofm-tpl"); } catch (e) { return null; }
 }
 
+// Luna: crateri disegnati sopra la foto del satellite in bianco e nero (la morfologia vera resta sotto).
+// Sono sempre gli stessi in ogni punto del mondo: per ogni livello di grandezza si divide il mondo in celle e da un
+// "dado" fisso della cella (hash delle coordinate) escono presenza, centro e raggio del cratere. Così un cratere a
+// cavallo di due riquadri combacia, e zoomando compaiono quelli più piccoli. Luce del sole da nord-ovest: parete
+// interna in ombra verso nord-ovest, illuminata verso sud-est, bordo rialzato e alone di detriti chiari.
+function moonHash(k, i, j, n) {
+  let h = Math.imul(k + 0x9e37, 0x85ebca6b) ^ Math.imul(i, 0xc2b2ae35) ^ Math.imul(j + 0x27d4, 0x165667b1) ^ Math.imul(n + 7, 0x27d4eb2d);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+}
+function moonDraw(ctx, z, x, y, size) {
+  const Z = 2 ** z, x0 = x / Z, y0 = y / Z, px = Z * size; // riquadro in coordinate mondo 0..1; pixel per unità
+  for (let k = Math.max(2, z - 3); k <= z + 4; k++) {
+    const cell = 1 / 2 ** k;
+    const i0 = Math.floor(x0 / cell) - 1, i1 = Math.floor((x0 + 1 / Z) / cell) + 1;
+    const j0 = Math.floor(y0 / cell) - 1, j1 = Math.floor((y0 + 1 / Z) / cell) + 1;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      if (moonHash(k, i, j, 0) > 0.2) continue; // pochi per livello: la strada sotto deve restare leggibile
+      const r = cell * (0.1 + 0.32 * moonHash(k, i, j, 1) ** 1.5) * px;
+      if (r < 1.6) continue;
+      const cx = ((i + 0.15 + 0.7 * moonHash(k, i, j, 2)) * cell - x0) * px;
+      const cy = ((j + 0.15 + 0.7 * moonHash(k, i, j, 3)) * cell - y0) * px;
+      if (cx + r * 1.8 < 0 || cy + r * 1.8 < 0 || cx - r * 1.8 > size || cy - r * 1.8 > size) continue;
+      const a = Math.min(1, (r - 1.6) / 5) * Math.max(0, Math.min(1, (1400 - r) / 900)) * (0.45 + 0.4 * moonHash(k, i, j, 4));
+      if (a <= 0.02) continue;
+      // alone di detriti chiari intorno
+      if (r > 3) {
+        const ej = ctx.createRadialGradient(cx, cy, r * 0.9, cx, cy, r * 1.8);
+        ej.addColorStop(0, `rgba(255,255,255,${0.22 * a})`); ej.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = ej; ctx.beginPath(); ctx.arc(cx, cy, r * 1.8, 0, 7); ctx.fill();
+      }
+      // conca: ombra verso nord-ovest, luce verso sud-est
+      const sh = ctx.createLinearGradient(cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7);
+      sh.addColorStop(0, `rgba(0,0,0,${0.62 * a})`); sh.addColorStop(0.55, `rgba(0,0,0,${0.16 * a})`); sh.addColorStop(1, `rgba(255,255,255,${0.32 * a})`);
+      ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+      // bordo rialzato: chiaro dove prende il sole (fuori, a nord-ovest), scuro dall'altra parte
+      const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      rim.addColorStop(0, `rgba(255,255,255,${0.55 * a})`); rim.addColorStop(1, `rgba(0,0,0,${0.35 * a})`);
+      ctx.strokeStyle = rim; ctx.lineWidth = Math.max(0.8, r * 0.13); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+      // picco centrale nei crateri grandi
+      if (r > 35 && moonHash(k, i, j, 5) < 0.6) {
+        ctx.fillStyle = `rgba(255,255,255,${0.35 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.04, cy + r * 0.04, r * 0.07, 0, 7); ctx.fill();
+        ctx.fillStyle = `rgba(0,0,0,${0.3 * a})`; ctx.beginPath(); ctx.arc(cx + r * 0.1, cy + r * 0.1, r * 0.06, 0, 7); ctx.fill();
+      }
+    }
+  }
+}
+function moonCanvas(size) {
+  if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(size, size);
+  const c = document.createElement("canvas"); c.width = size; c.height = size; return c;
+}
+
 let maplibreLoading = null;
 function loadMaplibre() {
   if (window.maplibregl) return Promise.resolve(window.maplibregl);
@@ -213,6 +266,17 @@ function loadMaplibre() {
             return { data: buf };
           });
         } catch (e) { /* versione senza protocolli: si usa la rete come prima */ }
+        // 3D Luna: riquadri dei crateri disegnati al momento (navmoon://z/x/y)
+        try {
+          window.maplibregl.addProtocol("navmoon", async (params) => {
+            const m = params.url.match(/navmoon:\/\/(\d+)\/(\d+)\/(\d+)/);
+            if (!m) throw new Error("riquadro non valido");
+            const c = moonCanvas(256);
+            moonDraw(c.getContext("2d"), +m[1], +m[2], +m[3], 256);
+            const blob = c.convertToBlob ? await c.convertToBlob({ type: "image/png" }) : await new Promise((ok2) => c.toBlob(ok2, "image/png"));
+            return { data: await blob.arrayBuffer() };
+          });
+        } catch (e) { /* senza protocolli: Luna senza crateri in 3D */ }
         ok(window.maplibregl);
       };
       sc.onerror = () => { maplibreLoading = null; ko(new Error("libreria 3D non caricata")); };
@@ -2794,6 +2858,19 @@ class NavigatorPanel extends HTMLElement {
     if (this._points.every((p) => p)) this._compute(true);
   }
 
+  // Luna in 2D: strato dei crateri sopra la foto (in 3D li disegna MapLibre, vedi _desertVeil)
+  _moon2d() {
+    const on = this._layer === "luna" && !this._3d;
+    if (!on) { if (this._moonTiles) this._map.removeLayer(this._moonTiles); this._moonTiles = null; return; }
+    if (this._moonTiles) return;
+    const Moon = L.GridLayer.extend({ createTile(c) {
+      const t = document.createElement("canvas"); t.width = 256; t.height = 256;
+      try { moonDraw(t.getContext("2d"), c.z, c.x, c.y, 256); } catch (e) { /* riquadro vuoto */ }
+      return t;
+    } });
+    this._moonTiles = new Moon({ maxZoom: 22, zIndex: 5 }).addTo(this._map);
+  }
+
   _setLayer(key) {
     const [, url, maxZoom, attribution] = LAYERS[this._effLayer(key)];
     if (this._tiles) this._map.removeLayer(this._tiles);
@@ -2803,6 +2880,7 @@ class NavigatorPanel extends HTMLElement {
     this.$("map")?.classList.toggle("desert", key === "deserto");
     this.$("map")?.classList.toggle("mars", key === "marte");
     this.$("map")?.classList.toggle("moon", key === "luna");
+    this._moon2d();
     if (this._3d) this._set3dBase();
   }
 
@@ -5497,6 +5575,7 @@ class NavigatorPanel extends HTMLElement {
         }
       }
       if (this._tiles && this._map.hasLayer(this._tiles)) this._map.removeLayer(this._tiles);
+      this._moon2d();
       this.$("gattr").hidden = true;
       this._arrowLayer?.clearLayers();
       this._poiKey = null;
@@ -5511,6 +5590,7 @@ class NavigatorPanel extends HTMLElement {
       this.$("gattr").hidden = !this._isGuida();
       this._placePitchCtl();
       if (this._tiles && !this._map.hasLayer(this._tiles)) this._tiles.addTo(this._map);
+      this._moon2d();
     }
     this._settings.view3d = this._3d;
     this._saveSettings();
@@ -6439,6 +6519,12 @@ class NavigatorPanel extends HTMLElement {
     const g = this._g3;
     if (!g) return;
     try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
+    const moon = this._layer === "luna" && !!window.maplibregl?.addProtocol;
+    if (g.getLayer("moon")) g.removeLayer("moon"); // si rimette ogni volta: sopra la foto anche quando questa è ricreata
+    if (moon) {
+      if (!g.getSource("moon")) g.addSource("moon", { type: "raster", tiles: ["navmoon://{z}/{x}/{y}"], tileSize: 256, maxzoom: 20 });
+      g.addLayer({ id: "moon", type: "raster", source: "moon", paint: { "raster-fade-duration": 0 } }, "hs");
+    }
     const on = this._layer === "deserto" || this._layer === "marte";
     if (!on) { if (g.getLayer("desert")) g.removeLayer("desert"); return; }
     if (!g.getSource("desert")) {
