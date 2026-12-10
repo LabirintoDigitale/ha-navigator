@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.18";
+const PANEL_VERSION = "1.27.19";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5262,7 +5262,7 @@ class NavigatorPanel extends HTMLElement {
     this._tunnelDraw(on);
     if (!on) {
       clearTimeout(this._tunVisT); clearTimeout(this._tunVehT);
-      cancelAnimationFrame(this._tfRaf); this._tfRaf = 0; this._tfList = [];
+      cancelAnimationFrame(this._tfRaf); this._tfRaf = 0; this._tfList = []; this._tfPart = [];
       this._tunVisOn = false;
       const box = this.$("tfvis");
       if (box) box.innerHTML = "";
@@ -5316,7 +5316,7 @@ class NavigatorPanel extends HTMLElement {
     el.innerHTML = svg;
     box.appendChild(el);
     // TF_SLOW: i visitatori vengono incontro con calma (prima sfrecciavano e quasi non si vedevano)
-    (this._tfList ||= []).push({ el, onEnd: o.onEnd, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
+    (this._tfList ||= []).push({ el, onEnd: o.onEnd, fx: o.fx, fxT: 0, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
     if (this._tfRaf) return;
     const step = (now) => {
       this._tfRaf = 0;
@@ -5331,11 +5331,71 @@ class NavigatorPanel extends HTMLElement {
         const k0 = 1 / v.z0;
         const k = k0 + (1 - k0) * t * t;
         v.el.style.transform = `translate(${(v.dx * k).toFixed(2)}vmin, ${(v.dy * k).toFixed(2)}vmin) scale(${(v.s1 * k).toFixed(3)})`;
-        v.el.style.opacity = Math.max(0, Math.min(1, t / 0.08, (1 - k) / 0.2)).toFixed(2); // compare piano, sparisce solo quando ci è addosso
+        const op = Math.max(0, Math.min(1, t / 0.08, (1 - k) / 0.2));
+        v.el.style.opacity = op.toFixed(2); // compare piano, sparisce solo quando ci è addosso
+        if (v.fx && op > 0.05 && now - v.fxT > v.fx.every) { v.fxT = now; this._tfEmit(v, k, op); }
       }
-      if (list.length) this._tfRaf = requestAnimationFrame(step);
+      const parts = this._tfParticles(now);
+      if (list.length || parts) this._tfRaf = requestAnimationFrame(step);
     };
     this._tfRaf = requestAnimationFrame(step);
+  }
+
+  // Particelle dei visitatori: fumo dello scappamento dei mezzi, scia di luci della slitta. Ogni particella resta
+  // dov'è stata lasciata (alla sua distanza k): il mezzo va avanti e lei rimane indietro, sale e si allarga, sfuma.
+  // Disegnate su un canvas sotto i visitatori; coordinate come i visitatori (vmin dal punto di fuga, × k).
+  _tfEmit(v, k, op) {
+    const f = v.fx, P = (this._tfPart ||= []);
+    if (P.length > 260) return;
+    for (const [ex, ey] of f.at) {
+      P.push({ kind: f.kind, k, op, t0: performance.now(), life: f.life * (0.8 + Math.random() * 0.4),
+        x: v.dx + ex * f.w * v.s1 + (Math.random() - 0.5) * f.jit, y: v.dy + ey * f.h * v.s1 + (Math.random() - 0.5) * f.jit,
+        vx: (Math.random() - 0.5) * f.spread, vy: f.rise * (0.7 + Math.random() * 0.6), r: f.r * (0.7 + Math.random() * 0.6),
+        hue: Math.random() });
+    }
+  }
+
+  _tfParticles(now) {
+    const P = this._tfPart || [];
+    const box = this.$("tfvis");
+    let cv = box?.querySelector(".tf-pc");
+    if (!box) return 0;
+    if (!cv) {
+      if (!P.length) return 0;
+      cv = document.createElement("canvas");
+      cv.className = "tf-pc";
+      cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+      box.prepend(cv); // sotto i visitatori
+    }
+    const W = box.clientWidth, H = box.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const vm = Math.min(window.innerWidth, window.innerHeight) / 100, cx = W / 2, vy = H * 0.45;
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i], a = (now - p.t0) / p.life;
+      if (a >= 1) { P.splice(i, 1); continue; }
+      const sx = cx + (p.x + p.vx * a) * p.k * vm, sy = vy + (p.y + p.vy * a) * p.k * vm;
+      if (p.kind === "smoke" || p.kind === "dark") { // sbuffo che si allarga e sfuma
+        const r = Math.max(0.6, p.r * (1 + 2.2 * a) * p.k * vm);
+        const al = (p.kind === "dark" ? 0.5 : 0.32) * p.op * (1 - a) * Math.min(1, a / 0.1 + 0.3);
+        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        const c = p.kind === "dark" ? "70,70,74" : "205,205,210";
+        g.addColorStop(0, `rgba(${c},${al.toFixed(3)})`); g.addColorStop(1, `rgba(${c},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
+      } else { // scintilla della slitta: punto luminoso che brilla e cade piano
+        const tw = 0.6 + 0.4 * Math.sin(now / 70 + p.hue * 20);
+        const r = Math.max(0.8, p.r * p.k * vm * (1 - a * 0.5));
+        const al = p.op * (1 - a) * tw;
+        const col = p.hue < 0.5 ? "255,230,140" : p.hue < 0.8 ? "255,255,255" : "255,170,90";
+        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 3);
+        g.addColorStop(0, `rgba(${col},${al.toFixed(3)})`); g.addColorStop(0.35, `rgba(${col},${(al * 0.5).toFixed(3)})`); g.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r * 3, 0, 7); ctx.fill();
+      }
+    }
+    if (!P.length) cv.remove();
+    return P.length;
   }
 
   _tfBats() {
@@ -5351,17 +5411,22 @@ class NavigatorPanel extends HTMLElement {
 
   // le sorprese passano sopra la corsia opposta (a sinistra, centro a -20): dentro la galleria, non nel muro
   _tfSanta() { // la slitta vola a mezz'altezza
-    this._tfSpawn(TF_SANTA, "tf-santa", { dx: -20, dy: 0, s1: 2.3, dur: 4.6, z0: 32 });
+    // scia di luci dorate e bianche che resta indietro dalla slitta e dai pattini
+    this._tfSpawn(TF_SANTA, "tf-santa", { dx: -20, dy: 0, s1: 2.3, dur: 4.6, z0: 32,
+      fx: { kind: "spark", every: 28, w: 19, h: 14.25, at: [[-0.2, 0.22], [0.2, 0.22], [0, 0.3]], life: 1500, r: 0.7, rise: 4, spread: 3, jit: 2.5 } });
   }
 
   // mezzi sulla corsia opposta con le ruote sulla strada: il pavimento della galleria è 25,74 vmin sotto il punto di
   // fuga alla scala degli archi (come yb in _tunnelDraw); il centro del disegno sta sopra di metà altezza meno lo spazio
   // vuoto sotto le ruote. Tutto cresce insieme (posizione e grandezza × k), quindi restano appoggiati per tutto il tragitto.
-  _tfGround(cls, svg, h, bottom, s1, dur, z0, onEnd) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
-    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0, onEnd });
+  _tfGround(cls, svg, h, bottom, s1, dur, z0, onEnd, fx) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
+    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0, onEnd, fx });
   }
-  _tfPolice(onEnd) { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34, onEnd); } // veloce
-  _tfTractor(onEnd) { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30, onEnd); } // lento
+  // Polizia: fumo chiaro dallo scappamento dietro (in basso a destra); trattore: sbuffi scuri dal tubo in cima, che salgono
+  _tfPolice(onEnd) { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34, onEnd,
+    { kind: "smoke", every: 45, w: 16, h: 11, at: [[0.3, 0.27]], life: 1000, r: 3, rise: -4, spread: 6, jit: 1 }); } // veloce
+  _tfTractor(onEnd) { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30, onEnd,
+    { kind: "dark", every: 110, w: 14, h: 11, at: [[94 / 140 - 0.5, -0.49]], life: 2000, r: 2.6, rise: -12, spread: 5, jit: 0.4 }); } // lento
   _tfBoat(onEnd) { this._tfGround("tf-boat", TF_BOAT, 13, 0.885, 2.9, 5.5, 30, onEnd); } // la chiglia sulla strada // la chiglia nell'acqua, l'acqua sulla strada
 
   _tfPumpkin() {
