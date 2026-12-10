@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.8";
+const PANEL_VERSION = "1.27.9";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2296,8 +2296,8 @@ const STYLE = `
   /* Marte: tutto rosso ruggine; Luna: grigio polvere, un po' più contrastato (i crateri sono le ombre) */
   #map.mars .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.05) sepia(1) saturate(2.6) hue-rotate(-28deg); }
   #map.mars.night .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(.7) sepia(1) saturate(2.4) hue-rotate(-28deg); }
-  #map.moon .leaflet-tile-pane { filter: grayscale(1) contrast(1.15) brightness(.95); }
-  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) contrast(1.15) brightness(.65); }
+  #map.moon .leaflet-tile-pane { filter: grayscale(1) contrast(1.05) brightness(1.3); }
+  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) contrast(1.05) brightness(.85); }
   /* schede del pannello laterale: Viaggio e Archivio */
   .sidetabs.solo { display: none; } /* app NaviHA: solo Viaggio, niente barra delle schede */
   .sidetabs { display: flex; gap: 0; position: sticky; top: 0; z-index: 5; background: var(--card-background-color, var(--primary-background-color));
@@ -2920,8 +2920,9 @@ class NavigatorPanel extends HTMLElement {
 
   // ----------------------------------------------------------------- luogo selezionato
 
-  // posizione aperta da un'altra app (link "geo:" o di Google Maps, es. da WhatsApp): si mostra sulla mappa con la sua
-  // scheda (Portami qui, tappa, partenza…). Solo testo (indirizzo): si cerca e si mostra il primo risultato
+  // posizione aperta da un'altra app (link "geo:" o di Google Maps, es. da WhatsApp): diventa subito la destinazione,
+  // con partenza dalla propria posizione (in guida invece si mostra con la sua scheda, per non cambiare il viaggio in
+  // corso). Solo testo (indirizzo): si cerca e si usa il primo risultato
   async _takePlace() {
     let raw = "";
     try { raw = window.NaviHAApp?.takePlace?.() || ""; } catch (e) { raw = ""; }
@@ -2930,8 +2931,8 @@ class NavigatorPanel extends HTMLElement {
     try { p = JSON.parse(raw); } catch (e) { return; }
     this._dl?.(`posizione da un'altra app: ${raw.slice(0, 200)}`);
     if (Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
-      this._showPlace({ name: p.name || "📍 Posizione condivisa", address: p.name ? `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : "",
-        lat: p.lat, lon: p.lon }, true);
+      this._placeGo({ name: p.name || "📍 Posizione condivisa", address: p.name ? `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` : "",
+        lat: p.lat, lon: p.lon });
       return;
     }
     if (p.q) {
@@ -2939,10 +2940,17 @@ class NavigatorPanel extends HTMLElement {
         const c = this._map.getCenter();
         const r = await this._hass.callWS({ type: "navigator/search", query: p.q, lat: c.lat, lon: c.lng });
         const f = r?.results?.[0];
-        if (f) { this._showPlace({ name: f.name || p.q, address: f.address || "", lat: f.lat, lon: f.lon }, true); return; }
+        if (f) { this._placeGo({ name: f.name || p.q, address: f.address || "", lat: f.lat, lon: f.lon }); return; }
       } catch (e) { /* ricerca non riuscita */ }
       this._msg(`Posizione non trovata: ${p.q}`);
     }
+  }
+
+  _placeGo(p) {
+    if (this._nav) { this._showPlace(p, true); return; }
+    this._points[0] = this._mePoint();
+    this._placeAction("dest", p);
+    this._msg(`➜ Destinazione: ${p.name}`);
   }
 
   _showPlace(p, fly) {
@@ -13736,7 +13744,7 @@ class NavigatorPanel extends HTMLElement {
     // (in 3D: foto in bianco e nero, il colore sabbia lo dà il velo "desert" steso sopra)
     const desert = this._layer === "deserto" || this._layer === "marte"
       ? { "raster-saturation": -1, "raster-contrast": -0.15, "raster-brightness-min": 0.3 } // alberi scuri → roccia
-      : this._layer === "luna" ? { "raster-saturation": -1, "raster-contrast": 0.15 } : {}; // Luna: grigio, crateri in ombra
+      : this._layer === "luna" ? { "raster-saturation": -1, "raster-contrast": 0.05, "raster-brightness-min": 0.28 } : {}; // Luna: grigio chiaro
     const dim = this._nightOn && ["sat", "deserto", "marte", "luna", "otm"].includes(this._layer) ? { "raster-brightness-max": 0.6, "raster-saturation": -0.2 } : {};
     return { ...desert, ...dim, ...(desert["raster-saturation"] ? { "raster-saturation": -1 } : {}) };
   }
