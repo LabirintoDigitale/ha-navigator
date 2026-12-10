@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.7";
+const PANEL_VERSION = "1.27.8";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -47,6 +47,11 @@ const LAYERS = {
     "Immagini &copy; Esri, Maxar, Earthstar Geographics"],
   // le stesse foto del satellite ricolorate color sabbia: prati e boschi diventano deserto, le montagne dune
   deserto: ["Deserto (satellite)", `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 19,
+    "Immagini &copy; Esri, Maxar, Earthstar Geographics (ricolorate)"],
+  // per gioco: le foto del satellite tutte rosse come Marte, o grigie come la Luna (con il cielo di là in 3D)
+  marte: ["Marte (satellite)", `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 19,
+    "Immagini &copy; Esri, Maxar, Earthstar Geographics (ricolorate)"],
+  luna: ["Luna (satellite)", `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 19,
     "Immagini &copy; Esri, Maxar, Earthstar Geographics (ricolorate)"],
   otm: ["Escursionistica (OpenTopoMap)", "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
     `${OSM_C}, SRTM | &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a>`],
@@ -2288,6 +2293,11 @@ const STYLE = `
      così boschi e alberi scuri diventano roccia/sassi invece che macchie quasi nere */
   #map.desert .leaflet-tile-pane { filter: grayscale(1) contrast(.75) brightness(1.2) sepia(1) saturate(1.35) hue-rotate(-12deg); }
   #map.desert.night .leaflet-tile-pane { filter: grayscale(1) contrast(.8) brightness(.75) sepia(1) saturate(1.3) hue-rotate(-12deg); }
+  /* Marte: tutto rosso ruggine; Luna: grigio polvere, un po' più contrastato (i crateri sono le ombre) */
+  #map.mars .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.05) sepia(1) saturate(2.6) hue-rotate(-28deg); }
+  #map.mars.night .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(.7) sepia(1) saturate(2.4) hue-rotate(-28deg); }
+  #map.moon .leaflet-tile-pane { filter: grayscale(1) contrast(1.15) brightness(.95); }
+  #map.moon.night .leaflet-tile-pane { filter: grayscale(1) contrast(1.15) brightness(.65); }
   /* schede del pannello laterale: Viaggio e Archivio */
   .sidetabs.solo { display: none; } /* app NaviHA: solo Viaggio, niente barra delle schede */
   .sidetabs { display: flex; gap: 0; position: sticky; top: 0; z-index: 5; background: var(--card-background-color, var(--primary-background-color));
@@ -2791,6 +2801,8 @@ class NavigatorPanel extends HTMLElement {
     if (!this._3d) this._tiles.addTo(this._map); // in 3D le mappe le scarica solo MapLibre
     this._layer = key;
     this.$("map")?.classList.toggle("desert", key === "deserto");
+    this.$("map")?.classList.toggle("mars", key === "marte");
+    this.$("map")?.classList.toggle("moon", key === "luna");
     if (this._3d) this._set3dBase();
   }
 
@@ -3905,7 +3917,7 @@ class NavigatorPanel extends HTMLElement {
     if (!box) return;
     const key = this._effLayer(this._layer);
     const name = LAYERS[key]?.[0] || "";
-    if (key !== "sat" && key !== "deserto") {
+    if (!["sat", "deserto", "marte", "luna"].includes(key)) {
       box.textContent = `Mappa ${name}: dati aggiornati di continuo`;
       box.hidden = false;
       return;
@@ -6418,13 +6430,17 @@ class NavigatorPanel extends HTMLElement {
   _desertVeil() {
     const g = this._g3;
     if (!g) return;
-    const on = this._layer === "deserto";
+    try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
+    const on = this._layer === "deserto" || this._layer === "marte";
     if (!on) { if (g.getLayer("desert")) g.removeLayer("desert"); return; }
     if (!g.getSource("desert")) {
       g.addSource("desert", { type: "geojson", data: { type: "Feature", properties: {},
         geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } } });
     }
-    const paint = { "fill-color": this._nightOn ? "#8a6a3c" : "#e0a95e", "fill-opacity": this._nightOn ? 0.4 : 0.55 };
+    const mars = this._layer === "marte";
+    const paint = mars
+      ? { "fill-color": this._nightOn ? "#6e2410" : "#c1440e", "fill-opacity": this._nightOn ? 0.5 : 0.6 }
+      : { "fill-color": this._nightOn ? "#8a6a3c" : "#e0a95e", "fill-opacity": this._nightOn ? 0.4 : 0.55 };
     if (g.getLayer("desert")) g.removeLayer("desert");
     g.addLayer({ id: "desert", type: "fill", source: "desert", paint }, "hs");
   }
@@ -13718,13 +13734,22 @@ class NavigatorPanel extends HTMLElement {
   _basePaint() {
     // deserto: verde → sabbia (rotazione del colore), meno saturo e con le ombre schiarite, come dune
     // (in 3D: foto in bianco e nero, il colore sabbia lo dà il velo "desert" steso sopra)
-    const desert = this._layer === "deserto"
-      ? { "raster-saturation": -1, "raster-contrast": -0.15, "raster-brightness-min": 0.3 } : {}; // alberi scuri → roccia
-    const dim = this._nightOn && ["sat", "deserto", "otm"].includes(this._layer) ? { "raster-brightness-max": 0.6, "raster-saturation": -0.2 } : {};
+    const desert = this._layer === "deserto" || this._layer === "marte"
+      ? { "raster-saturation": -1, "raster-contrast": -0.15, "raster-brightness-min": 0.3 } // alberi scuri → roccia
+      : this._layer === "luna" ? { "raster-saturation": -1, "raster-contrast": 0.15 } : {}; // Luna: grigio, crateri in ombra
+    const dim = this._nightOn && ["sat", "deserto", "marte", "luna", "otm"].includes(this._layer) ? { "raster-brightness-max": 0.6, "raster-saturation": -0.2 } : {};
     return { ...desert, ...dim, ...(desert["raster-saturation"] ? { "raster-saturation": -1 } : {}) };
   }
 
   _skySpec() {
+    // Marte: cielo color caramello di giorno, bruno di notte; Luna: cielo nero sempre (non c'è atmosfera)
+    if (this._layer === "marte") return this._nightOn
+      ? { "sky-color": "#1c0f0b", "horizon-color": "#3a1d12", "fog-color": "#2a150d", "sky-horizon-blend": 0.6,
+        "horizon-fog-blend": 0.5, "fog-ground-blend": 0.85, "atmosphere-blend": 0.4 }
+      : { "sky-color": "#c9936a", "horizon-color": "#e6bf95", "fog-color": "#d9a37a", "sky-horizon-blend": 0.6,
+        "horizon-fog-blend": 0.5, "fog-ground-blend": 0.85, "atmosphere-blend": 0.6 };
+    if (this._layer === "luna") return { "sky-color": "#020308", "horizon-color": "#15171d", "fog-color": "#22242a",
+      "sky-horizon-blend": 0.3, "horizon-fog-blend": 0.4, "fog-ground-blend": 0.9, "atmosphere-blend": 0.1 };
     return this._nightOn
       ? { "sky-color": "#0b1630", "horizon-color": "#1d2b4f", "fog-color": "#0e1526", "sky-horizon-blend": 0.6,
         "horizon-fog-blend": 0.5, "fog-ground-blend": 0.85, "atmosphere-blend": 0.4 }
