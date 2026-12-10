@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.6";
+const PANEL_VERSION = "1.27.7";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3825,9 +3825,12 @@ class NavigatorPanel extends HTMLElement {
   // Contro le letture sbagliate del GPS (un salto oltre la linea e ritorno) il passaggio non scatta subito:
   // - si scartano le posizioni imprecise (oltre 25 m) e i salti impossibili (oltre ~200 km/h);
   // - il movimento deve andare nel verso della freccia (entro ±60°);
-  // - dopo l'attraversamento le letture successive devono arrivare a breve ed essere sempre più lontane dalla linea,
-  //   dalla parte della freccia: con 2 conferme scatta; il controllo dura al massimo 3 secondi, poi si decide
-  //   (scatta solo se almeno una lettura ha confermato ed è ad almeno 8 m oltre la linea, altrimenti nulla).
+  // - dopo l'attraversamento le letture successive (a breve) devono restare oltre la linea, dalla parte della freccia:
+  //   se una torna prima della linea o salta indietro di oltre 1,5 m, nulla. Bastano pochi metri (la linea a 2-3 m da
+  //   dove si parte, il cancello 2 m dopo: lì ci si ferma se non si apre, e fermarsi va bene).
+  //   Scatta con 2 letture che si allontanano (anche di poco) o, al massimo dopo 3 secondi, se almeno una lettura è
+  //   rimasta oltre; in tutti e due i casi ci si dev'essere spostati di almeno 2 m nel verso della freccia (non il GPS
+  //   che "balla" da fermi a cavallo della linea).
   _gateCheck(lat, lon, acc = 0) {
     if (!this._gates?.length) return;
     if ((acc || 0) > 25) return; // posizione troppo imprecisa: non conta né per l'attraversamento né per la conferma
@@ -3850,13 +3853,15 @@ class NavigatorPanel extends HTMLElement {
     const pend = this._gatePend;
     if (pend) {
       const g = pend.g, d = depth(g, p2);
-      if (d > pend.d + 1 && d > 0) {
-        pend.d = d; pend.n++;
-        if (pend.n >= 2) this._gateFire(pend, `confermato da ${pend.n} letture, ${Math.round(d)} m oltre`);
-      } else {
-        this._dl?.(`passaggio ${g.name}: annullato, lettura non più lontana (${d.toFixed(1)} m)`);
+      if (d <= 0 || d < pend.d - 1.5) {
+        this._dl?.(`passaggio ${g.name}: annullato, lettura tornata indietro (${d.toFixed(1)} m)`);
         clearTimeout(pend.timer); this._gatePend = null;
+        return;
       }
+      pend.seen++;
+      if (d > pend.d + 0.3) pend.n++;
+      pend.d = Math.max(pend.d, d);
+      if (pend.n >= 2 && pend.d - pend.d0 >= 2) this._gateFire(pend, `confermato da ${pend.n} letture, ${pend.d.toFixed(1)} m oltre`);
       return;
     }
     if (!P) return;
@@ -3870,11 +3875,11 @@ class NavigatorPanel extends HTMLElement {
       if (Math.abs(dd) > 60) { this._dl?.(`passaggio ${g.name}: ignorato, movimento di traverso (${Math.round(dd)}°)`); continue; }
       const last = (this._gateLast ||= {})[g.id] || 0;
       if (now - last < 60000) continue; // una volta al minuto al massimo
-      const pd = { g, d: depth(g, p2), n: 0 };
+      const pd = { g, d: depth(g, p2), d0: depth(g, p1), n: 0, seen: 0 };
       pd.timer = setTimeout(() => {
         if (this._gatePend !== pd) return;
-        if (pd.n >= 1 && pd.d >= 8) this._gateFire(pd, `confermato da ${pd.n} lettura in 3 s, ${Math.round(pd.d)} m oltre`);
-        else { this._dl?.(`passaggio ${g.name}: annullato, nessuna conferma in 3 s`); this._gatePend = null; }
+        if (pd.seen >= 1 && pd.d - pd.d0 >= 2) this._gateFire(pd, `${pd.seen} letture oltre la linea in 3 s, ${pd.d.toFixed(1)} m oltre`);
+        else { this._dl?.(`passaggio ${g.name}: annullato, ${pd.seen ? "spostamento troppo piccolo" : "nessuna conferma"} in 3 s`); this._gatePend = null; }
       }, 3000);
       this._gatePend = pd;
       this._dl?.(`passaggio ${g.name}: attraversata, in attesa di conferma`);
