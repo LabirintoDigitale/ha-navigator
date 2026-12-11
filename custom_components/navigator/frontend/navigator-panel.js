@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.46";
+const PANEL_VERSION = "1.27.47";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7917,8 +7917,10 @@ class NavigatorPanel extends HTMLElement {
     if (near && near.length) this._bldNearN = n;
     this._bldNearOn = R > 0;
     const vis = (id, on) => { if (g.getLayer(id)) { try { if ((g.getLayoutProperty(id, "visibility") || "visible") !== (on ? "visible" : "none")) g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } } };
-    const heavy = this._g3heavyOn !== false;
-    vis("bld", !R); vis("bld-roof", !R); // (non legati ai gesti: ogni cambio ricarica tutta la mappa) vis("bldnear", heavy && !!R); vis("bldnear-roof", heavy && !!R);
+    // non legati ai gesti (ogni cambio di "bld" ricarica tutta la mappa); "bldnear" sempre, anche subito dopo il
+    // cambio giorno/notte (che rifà i livelli degli edifici)
+    vis("bld", !R); vis("bld-roof", !R);
+    vis("bldnear", !!R); vis("bldnear-roof", !!R);
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
     if (this._debug && (this._bldMsgR !== `${R}${!!near}${n > 0}` || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
       this._bldMsgR = `${R}${!!near}${n > 0}`;
@@ -8017,8 +8019,8 @@ class NavigatorPanel extends HTMLElement {
       // Solo gli strati leggeri (dati del pannello). Gli edifici della mappa ("bld") NON si spengono e riaccendono più
       // durante i gesti: in MapLibre ogni cambio di visibilità fa ricaricare e ricalcolare tutti i riquadri della
       // sorgente, due volte per ogni spostamento (blocchi, edifici che ricomparivano tutti)
-      for (const id of ["bldnear", "bldnear-roof", "poi-bld"]) {
-        const show = on && (id.startsWith("bldnear") ? !!this._bldNearOn : true);
+      for (const id of ["poi-bld"]) {
+        const show = on;
         if (g.getLayer(id)) { try { if ((g.getLayoutProperty(id, "visibility") || "visible") !== (show ? "visible" : "none")) g.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
       }
     }
