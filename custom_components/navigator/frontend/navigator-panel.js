@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.53";
+const PANEL_VERSION = "1.27.54";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7854,11 +7854,12 @@ class NavigatorPanel extends HTMLElement {
       const camB = (g.getBearing() * Math.PI) / 180;
       let dB = ((ang - tail / 2 - camB) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
       if (M && Math.abs(dB) < Math.PI / 2 + 0.6) {
-        const dir = ((this._veh3dPos?.()?.dir || 0) * Math.PI) / 180;
-        const hl = 2.5 * carM, hw = 1.1 * carM, hh = 2.0 * carM; // metà lunghezza, metà larghezza, altezza (con margine)
+        // cilindro attorno all'auto (raggio = dove comincia il fascio, alto come l'auto): la sagoma che copre il fascio è
+        // tonda come il suo giro (con una scatola si vedeva il passaggio da cerchio a rettangolo)
+        const hh = 2.0 * carM;
         const pts = [];
-        for (const [fx, fy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-          const ex = fx * hl * Math.sin(dir) + fy * hw * Math.cos(dir), ny = fx * hl * Math.cos(dir) - fy * hw * Math.sin(dir);
+        for (let i = 0; i < 32; i++) {
+          const a = (i / 32) * 2 * Math.PI, ex = Math.sin(a) * R0, ny = Math.cos(a) * R0;
           for (const up of [0, hh]) pts.push(projLL(p.lon + ex / kx, p.lat + ny / 111320, up));
         }
         // inviluppo convesso dei punti sullo schermo
