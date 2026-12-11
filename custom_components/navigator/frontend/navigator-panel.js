@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.34";
+const PANEL_VERSION = "1.27.35";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6295,7 +6295,7 @@ class NavigatorPanel extends HTMLElement {
     const style = this._settings.bldStyle || "colorati";
     if (g.getLayer("bld") && (!want || this._bldApplied !== style)) {
       g.removeLayer("bld");
-      for (const id of ["bld-roof", "bldnear", "bldnear-roof"]) if (g.getLayer(id)) g.removeLayer(id);
+      if (g.getLayer("bld-roof")) g.removeLayer("bld-roof");
     }
     if (want && !g.getLayer("bld")) {
       g.addLayer({ id: "bld", type: "fill-extrusion", source: "ofm", "source-layer": "building", minzoom: 14,
@@ -6304,16 +6304,6 @@ class NavigatorPanel extends HTMLElement {
       // una lastra sottile di colore pieno sopra ogni edificio copre il tetto
       if (style === "finestre") {
         g.addLayer({ id: "bld-roof", type: "fill-extrusion", source: "ofm", "source-layer": "building", minzoom: 14,
-          paint: this._roofPaint() }, "lines");
-      }
-      // edifici vicini (limite di distanza): stessi colori, da una sorgente scelta qui (vedi _bldDistSync)
-      if (!g.getSource("bldnear")) {
-        g.addSource("bldnear", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      }
-      g.addLayer({ id: "bldnear", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" },
-        paint: this._bldPaint(style) }, "lines");
-      if (style === "finestre") {
-        g.addLayer({ id: "bldnear-roof", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" },
           paint: this._roofPaint() }, "lines");
       }
       this._bldApplied = style;
@@ -7786,7 +7776,8 @@ class NavigatorPanel extends HTMLElement {
     const g = this._g3;
     if (!g || !this._g3ok || !g.getLayer("bld")) return;
     const R = { m300: 300, m500: 500, vicini: 1000, medi: 2000 }[this._settings.bldDist || "medi"] || 0;
-    const p = this._veh3dPos?.() || (() => { const c = g.getCenter(); return { lat: c.lat, lon: c.lng }; })();
+    let p = this._veh3dPos?.();
+    if (!Number.isFinite(p?.lat) || !Number.isFinite(p?.lon)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
     const at = this._bldDistAt;
     if (!force && at && at.R === R && (R === 0 || distM([at.lat, at.lon], [p.lat, p.lon]) < R / 4)) return;
     if (!force && at && performance.now() - at.t < 2000) { this._bldDistLater(); return; }
@@ -7794,10 +7785,6 @@ class NavigatorPanel extends HTMLElement {
     // (la scelta degli edifici vicini nel pannello leggeva tutti gli edifici caricati e bloccava l'app: tolta)
     this._bldNearOn = false;
     const n = 0;
-    const heavy = this._g3heavyOn !== false;
-    for (const [id, on] of [["bld", heavy], ["bld-roof", heavy], ["bldnear", false], ["bldnear-roof", false]]) {
-      if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
-    }
     const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
     for (const id of ["bld", "bld-roof"]) {
       if (!g.getLayer(id)) continue;
@@ -7831,10 +7818,8 @@ class NavigatorPanel extends HTMLElement {
     this._g3heavyOn = on;
     const g = this._g3;
     if (g && this._g3ok) {
-      for (const id of ["bld", "bld-roof", "bldnear", "bldnear-roof", "poi-bld"]) {
-        // con il limite di distanza si vedono solo gli edifici vicini ("bldnear"); senza, quelli completi ("bld")
-        const show = on && (id.startsWith("bldnear") ? this._bldNearOn : id.startsWith("bld") ? !this._bldNearOn : true);
-        if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
+      for (const id of ["bld", "bld-roof", "poi-bld"]) {
+        if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
       }
     }
     this.$("map3d")?.classList.toggle("g3busy", !on);
