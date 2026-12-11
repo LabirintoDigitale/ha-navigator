@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.27";
+const PANEL_VERSION = "1.27.28";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -126,7 +126,24 @@ async function tileClear() {
   try { db.transaction("t", "readwrite").objectStore("t").clear(); } catch (e) { /* niente */ }
 }
 // riquadro: prima quello salvato (se recente o se manca la rete), altrimenti dalla rete e si salva
+// riquadri usati di recente tenuti in memoria (circa 60 MB al massimo): spostando la mappa avanti e indietro tornano
+// subito, senza ripassare dalla memoria del telefono (IndexedDB, lenta) né dalla rete
+const TILE_MEM = new Map();
+let tileMemBytes = 0;
+function tileMemPut(k, buf) {
+  if (!buf) return;
+  if (TILE_MEM.has(k)) { tileMemBytes -= TILE_MEM.get(k).byteLength; TILE_MEM.delete(k); }
+  TILE_MEM.set(k, buf); tileMemBytes += buf.byteLength;
+  while (tileMemBytes > 60e6 && TILE_MEM.size) { const [k0, b0] = TILE_MEM.entries().next().value; TILE_MEM.delete(k0); tileMemBytes -= b0.byteLength; }
+}
 async function tileFetch(url, signal) {
+  const mk = tileKey(url), mem = TILE_MEM.get(mk);
+  if (mem) { TILE_MEM.delete(mk); TILE_MEM.set(mk, mem); return mem.slice(0); } // copia: MapLibre la consuma
+  const buf = await tileFetchSlow(url, signal);
+  tileMemPut(mk, buf);
+  return buf ? buf.slice(0) : buf;
+}
+async function tileFetchSlow(url, signal) {
   const hit = await tileGet(url);
   const online = window.navigator.onLine !== false;
   if (hit && (!online || Date.now() - hit.at < TILE_AGE)) return hit.b;
@@ -2983,7 +3000,7 @@ class NavigatorPanel extends HTMLElement {
         .catch(() => done(null, t)); // riquadro vuoto
       return t;
     } });
-    this._moonTiles = new Moon({ maxZoom: 22, zIndex: 5 }).addTo(this._map);
+    this._moonTiles = new Moon({ maxZoom: 22, zIndex: 5, keepBuffer: 6 }).addTo(this._map);
   }
 
   _setLayer(key) {
@@ -2991,7 +3008,7 @@ class NavigatorPanel extends HTMLElement {
     if (this._tiles) this._map.removeLayer(this._tiles);
     // Luna, Marte, Deserto: la foto è grigia e trasparente, i dettagli più fini non servono: oltre lo zoom 17 si
     // ingrandiscono i riquadri già scaricati (molti meno riquadri da scaricare e disegnare)
-    this._tiles = cachedTileLayer(url, { maxZoom, attribution, subdomains: "abc", ...(GROUNDS[key] ? { maxNativeZoom: 17 } : {}) }); // con la memoria delle mappe
+    this._tiles = cachedTileLayer(url, { maxZoom, attribution, subdomains: "abc", keepBuffer: 6, ...(GROUNDS[key] ? { maxNativeZoom: 17 } : {}) }); // con la memoria delle mappe
     if (!this._3d) this._tiles.addTo(this._map); // in 3D le mappe le scarica solo MapLibre
     this._layer = key;
     this.$("map")?.classList.toggle("desert", key === "deserto");
@@ -6040,6 +6057,7 @@ class NavigatorPanel extends HTMLElement {
     const dem = { type: "raster-dem", tiles: [ml.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: 256, maxzoom: 15, encoding: "terrarium" };
     const g = new ml.Map({
       container: el, center: [c.lng, c.lat], zoom: this._map.getZoom() + Z3D, pitch: this._pitch3d(), maxPitch: 80,
+      maxTileCacheSize: 600, // più riquadri già pronti (con i loro effetti) quando si torna su una zona appena vista
       attributionControl: { compact: true },
       style: {
         version: 8,
@@ -7749,7 +7767,21 @@ class NavigatorPanel extends HTMLElement {
     if (force && at && at.R === R && R === 0) return;
     this._bldDistAt = { lat: p.lat, lon: p.lon, R, t: performance.now() };
     const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
-    for (const id of ["bld", "bld-roof"]) { if (g.getLayer(id)) { try { g.setFilter(id, f); } catch (e) { /* versione senza "distance" */ } } }
+    for (const id of ["bld", "bld-roof"]) {
+      if (!g.getLayer(id)) continue;
+      try { g.setFilter(id, f); } catch (e) { this._dl?.(`edifici: limite non applicato (${e.message || e})`); }
+    }
+    this._dl?.(`edifici: fino a ${R ? `${R} m` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
+    // con il debug attivo un cerchio tratteggiato mostra fin dove arrivano gli edifici
+    try {
+      const ring = this._debug && R ? [...Array(65)].map((_, i) => { const a = (i / 64) * 2 * Math.PI;
+        return [p.lon + (R * Math.sin(a)) / (111320 * Math.cos((p.lat * Math.PI) / 180)), p.lat + (R * Math.cos(a)) / 111320]; }) : null;
+      if (!g.getSource("bldring")) {
+        g.addSource("bldring", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        g.addLayer({ id: "bldring", type: "line", source: "bldring", paint: { "line-color": "#ff1744", "line-width": 3, "line-dasharray": [2, 2] } });
+      }
+      g.getSource("bldring").setData(ring ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: ring } } : { type: "FeatureCollection", features: [] });
+    } catch (e) { /* solo prova */ }
   }
 
   _g3Heavy(on) {
@@ -9276,7 +9308,7 @@ class NavigatorPanel extends HTMLElement {
       while (i < urls.length && this._nav && window.navigator.onLine !== false) {
         const u = urls[i++];
         const hit = await tileGet(u);
-        if (!hit) { await tileFetch(u); await new Promise((r) => setTimeout(r, 120)); } // con calma
+        if (!hit) { await tileFetchSlow(u); await new Promise((r) => setTimeout(r, 120)); } // con calma
       }
     };
     Promise.all([worker(), worker(), worker()]).finally(() => {
