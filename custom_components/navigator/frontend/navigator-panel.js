@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.36";
+const PANEL_VERSION = "1.27.37";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7797,7 +7797,9 @@ class NavigatorPanel extends HTMLElement {
       let got = "";
       try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
       const ml = window.maplibregl?.getVersion?.() || "?";
-      this._msg(`🐞 ${PANEL_VERSION} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · filtro ${got}${err ? ` · ERRORE ${err.slice(0, 80)}` : ""}`);
+      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · filtro ${got}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
+      this._msg(`🐞 ${line}`);
+      this._alog?.(line); // anche nel "Registro degli add-on" delle impostazioni (Debug), da copiare
     }
     // con il debug attivo un cerchio tratteggiato mostra fin dove arrivano gli edifici
     try {
