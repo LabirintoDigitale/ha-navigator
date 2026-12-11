@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.28";
+const PANEL_VERSION = "1.27.29";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2431,6 +2431,10 @@ const STYLE = `
   .lanes .ln.on { background: rgba(255,255,255,.18); box-shadow: inset 0 0 0 2px #fff; }
   .lanes .ln.on svg { stroke: #fff; }
   /* punti di interesse: icona colorata in 2D, icona che fluttua sopra l'edificio in 3D */
+  /* numero dei punti raggruppati, in un tondino sull'icona */
+  .pcnt { position: absolute; top: -7px; right: -9px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;
+    background: #fff; color: #111; font: 800 11px/18px sans-serif; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .poim, .poi3d .pb { position: relative; }
   .poim { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; display: flex; align-items: center; justify-content: center;
     font-size: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
   /* l'animazione sta nell'elemento interno: su quello esterno MapLibre usa transform per posizionare l'icona */
@@ -14457,9 +14461,27 @@ class NavigatorPanel extends HTMLElement {
     return out.slice(0, 150);
   }
 
+  // Punti dello stesso tipo ammucchiati (a meno di ~55 pixel l'uno dall'altro) diventano un'icona sola con il numero,
+  // senza l'asta in 3D; toccandola la mappa si avvicina e si separano. Si raggruppa in metri secondo lo zoom.
+  _poiGroups(items) {
+    const g3 = this._3d && this._g3;
+    const z = g3 ? this._g3.getZoom() : this._map.getZoom();
+    const lat0 = (g3 ? this._g3.getCenter().lat : this._map.getCenter().lat) * Math.PI / 180;
+    const mpp = (g3 ? 78271.5 : 156543) * Math.cos(lat0) / 2 ** z; // metri per pixel
+    const R = 55 * mpp;
+    const groups = [];
+    for (const it of items) {
+      const near = groups.find((gr) => gr.k === it.k && distM([gr.lat, gr.lon], [it.lat, it.lon]) < R);
+      if (near) { near.items.push(it); near.lat += (it.lat - near.lat) / near.items.length; near.lon += (it.lon - near.lon) / near.items.length; }
+      else groups.push({ k: it.k, lat: it.lat, lon: it.lon, items: [it] });
+    }
+    return { groups, z };
+  }
+
   _renderPois() {
     const items = this._poiItems();
-    const key = `${this._3d ? 3 : 2}|${items.map((i) => i.id).join(",")}`;
+    const zk = Math.round(((this._3d && this._g3) ? this._g3.getZoom() : this._map.getZoom()) * 2); // gruppi diversi a ogni mezzo zoom
+    const key = `${this._3d ? 3 : 2}|${zk}|${items.map((i) => i.id).join(",")}`;
     if (key === this._poiKey) return;
     this._poiKey = key;
     this._poiMapLayer.clearLayers();
@@ -14468,24 +14490,33 @@ class NavigatorPanel extends HTMLElement {
     this._poiShown = items;
     this._poiMarkerEl = new Map();
     const open = (it) => this._openPoi(it);
+    const { groups, z } = this._poiGroups(items);
+    const zoomIn = (gr) => {
+      if (this._3d && this._g3) this._g3.easeTo({ center: [gr.lon, gr.lat], zoom: z + 1.5, duration: 600 });
+      else this._map.setView([gr.lat, gr.lon], Math.min(19, z + 2));
+    };
     if (this._3d && this._g3 && window.maplibregl) {
-      for (const it of items) {
+      for (const gr of groups) {
+        const it = gr.items[0], n = gr.items.length;
         const [label, ico, col] = POI_KINDS[it.k];
         const el = document.createElement("div");
         el.className = "poi3d";
-        el.title = `${it.name || label} · ${label}`;
-        el.innerHTML = `<div class="pi"><div class="pb" style="background:${col}">${ico}</div><div class="ps"></div></div>`;
-        el.addEventListener("click", (e) => { e.stopPropagation(); open(it); });
-        this._poi3dMarkers.push(new window.maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([it.lon, it.lat]).addTo(this._g3));
+        el.title = n > 1 ? `${n} × ${label}` : `${it.name || label} · ${label}`;
+        el.innerHTML = n > 1
+          ? `<div class="pi"><div class="pb" style="background:${col}">${ico}<span class="pcnt">${n}</span></div></div>`
+          : `<div class="pi"><div class="pb" style="background:${col}">${ico}</div><div class="ps"></div></div>`;
+        el.addEventListener("click", (e) => { e.stopPropagation(); if (n > 1) zoomIn(gr); else open(it); });
+        this._poi3dMarkers.push(new window.maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([gr.lon, gr.lat]).addTo(this._g3));
       }
       this._poiBuildings();
     } else {
-      for (const it of items) {
+      for (const gr of groups) {
+        const it = gr.items[0], n = gr.items.length;
         const [label, ico, col] = POI_KINDS[it.k];
-        const mk = L.marker([it.lat, it.lon], { title: `${it.name || label} · ${label}`,
-          icon: L.divIcon({ className: "", html: `<div class="poim" style="background:${col}">${ico}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
-          .on("click", () => open(it)).addTo(this._poiMapLayer);
-        this._poiMarkerEl.set(it.id, mk.getElement());
+        const mk = L.marker([gr.lat, gr.lon], { title: n > 1 ? `${n} × ${label}` : `${it.name || label} · ${label}`,
+          icon: L.divIcon({ className: "", html: `<div class="poim" style="background:${col}">${ico}${n > 1 ? `<span class="pcnt">${n}</span>` : ""}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
+          .on("click", () => (n > 1 ? zoomIn(gr) : open(it))).addTo(this._poiMapLayer);
+        if (n === 1) this._poiMarkerEl.set(it.id, mk.getElement());
       }
     }
   }
