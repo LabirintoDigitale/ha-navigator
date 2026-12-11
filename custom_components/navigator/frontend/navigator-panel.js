@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.41";
+const PANEL_VERSION = "1.27.42";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6813,7 +6813,7 @@ class NavigatorPanel extends HTMLElement {
     // crateri sopra la foto (Luna tanti, Marte pochi)
     if (gr.crat > 0 && NAVML?.addProtocol) {
       const sid = `crat-${Math.round(gr.crat * 100)}`;
-      if (!g.getSource(sid)) g.addSource(sid, { type: "raster", tiles: [`navmoon://{z}/{x}/{y}?d=${Math.round(gr.crat * 100)}`], tileSize: 256, maxzoom: 20 });
+      if (!g.getSource(sid)) g.addSource(sid, { type: "raster", tiles: [`navmoon://{z}/{x}/{y}?d=${Math.round(gr.crat * 100)}`], tileSize: 256, maxzoom: 16 }); // oltre il 16 si ingrandiscono: da vicino troppe immagini nuove nella scheda grafica (riquadri neri)
       g.addLayer({ id: "moon", type: "raster", source: sid, paint: { "raster-fade-duration": 0 } }, "hs");
     }
   }
