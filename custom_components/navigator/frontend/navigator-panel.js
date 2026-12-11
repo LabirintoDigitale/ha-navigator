@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.54";
+const PANEL_VERSION = "1.27.55";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7846,7 +7846,12 @@ class NavigatorPanel extends HTMLElement {
       // solo il fascio con la sua scia, che parte da sotto l'auto (posizione del mezzo mostrato)
       // il fulcro resta l'auto, ma il disegno comincia fuori dal mezzo (R0): sopra l'auto sembrava finto
       // appena oltre il modellino: è lungo ~4,5 m × l'ingrandimento (c.meters, fino a 9 a zoom bassi), metà più margine
-      const R0 = 2.4 * carM + 0.5; // appena fuori dalla sagoma (metà del modellino lungo ~4,5 m × ingrandimento)
+      // sagoma dell'auto come ellisse (lunga ~4,6 m, larga ~2 m, × ingrandimento del modellino): il fascio comincia sul
+      // suo bordo, in ogni direzione, e la stessa ellisse (alta come l'auto) lo copre quando passa dietro
+      const dirC = ((p.dir || this._veh3dPos?.()?.dir || 0) * Math.PI) / 180;
+      const eA = 2.35 * carM, eB = 1.05 * carM, eH = 1.8 * carM;
+      const r0At = (a) => { const t = a - dirC; return 1 / Math.sqrt((Math.cos(t) / eA) ** 2 + (Math.sin(t) / eB) ** 2); };
+      const R0 = eA;
       const tail = 0.9, steps = 18;
       // L'auto 3D è alta: quando il fascio va dalla parte opposta alla telecamera passa DIETRO l'auto, che lo deve
       // coprire. Si toglie dal disegno la sagoma dell'auto sullo schermo (8 spigoli del suo ingombro, a terra e in alto).
@@ -7856,11 +7861,10 @@ class NavigatorPanel extends HTMLElement {
       if (M && Math.abs(dB) < Math.PI / 2 + 0.6) {
         // cilindro attorno all'auto (raggio = dove comincia il fascio, alto come l'auto): la sagoma che copre il fascio è
         // tonda come il suo giro (con una scatola si vedeva il passaggio da cerchio a rettangolo)
-        const hh = 2.0 * carM;
         const pts = [];
         for (let i = 0; i < 32; i++) {
-          const a = (i / 32) * 2 * Math.PI, ex = Math.sin(a) * R0, ny = Math.cos(a) * R0;
-          for (const up of [0, hh]) pts.push(projLL(p.lon + ex / kx, p.lat + ny / 111320, up));
+          const a = (i / 32) * 2 * Math.PI, rr = r0At(a), ex = Math.sin(a) * rr, ny = Math.cos(a) * rr;
+          for (const up of [0, eH]) pts.push(projLL(p.lon + ex / kx, p.lat + ny / 111320, up));
         }
         // inviluppo convesso dei punti sullo schermo
         pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -7878,11 +7882,11 @@ class NavigatorPanel extends HTMLElement {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
         ctx.beginPath();
         for (let k = 0; k <= 3; k++) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } // arco esterno
-        for (let k = 3; k >= 0; k--) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R0); ctx.lineTo(x, y); } // arco interno
+        for (let k = 3; k >= 0; k--) { const aa = a0 + (a1 - a0) * (k / 3); const [x, y] = at(aa, r0At(aa)); ctx.lineTo(x, y); } // bordo dell'auto
         ctx.closePath();
         ctx.fillStyle = `rgba(80,255,140,${(0.34 * (1 - i / steps)).toFixed(3)})`; ctx.fill();
       }
-      const [sx, sy] = at(ang, R0), [ex, ey] = at(ang, R);
+      const [sx, sy] = at(ang, r0At(ang)), [ex, ey] = at(ang, R);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
       ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.shadowColor = "#5dff9a"; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
       ctx.restore();
