@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.44";
+const PANEL_VERSION = "1.27.45";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2884,7 +2884,8 @@ class NavigatorPanel extends HTMLElement {
     const dbgShared = () => {
       let until = 0;
       try { until = +localStorage.getItem("navigator-debug-until") || 0; } catch (e) { /* storage non disponibile */ }
-      if (until > Date.now() && !this._debug) { this._debug = true; this._bldDistSync?.(true); this._msg("🐞 Debug attivo (acceso dal telefono)"); }
+      if (until > Date.now() && !this._debug) { this._debug = true; this._dbgShared = true; this._bldDistSync?.(true); this._msg("🐞 Debug attivo (acceso dal telefono)"); }
+      else if (until <= Date.now() && this._debug && this._dbgShared) { this._debug = false; this._dbgShared = false; this._bldDistSync?.(true); this._msg("🐞 Debug spento"); }
     };
     dbgShared();
     window.addEventListener("storage", (e) => { if (e.key === "navigator-debug-until") dbgShared(); });
@@ -7786,6 +7787,16 @@ class NavigatorPanel extends HTMLElement {
 
   // durante un gesto con le dita in 3D: nasconde edifici e punti di interesse (pesanti da ridisegnare a ogni fotogramma);
   // li rimette appena si molla, così la rotazione/lo spostamento resta fluido
+  // spegne il debug qui e, tramite la memoria condivisa, anche sullo schermo dell'auto (entro pochi secondi)
+  _debugOff() {
+    this._debug = false;
+    try { localStorage.setItem("navigator-debug-until", "0"); } catch (e) { /* storage non disponibile */ }
+    this._bldMsgR = null;
+    this._bldDistSync?.(true); // toglie il cerchio rosso
+    this._msg("🐞 Debug spento");
+    this._openSettings();
+  }
+
   // Edifici 3D solo entro una certa distanza (300 m, 500 m, ~1 km, ~2 km o tutti). Il filtro "distance" di MapLibre sullo
   // schermo dell'auto non veniva applicato (gli edifici restavano fino all'orizzonte): ora gli edifici vicini si scelgono
   // qui, fra quelli dei riquadri già caricati, e si disegnano in un livello a parte ("bldnear"); quello completo ("bld")
@@ -10035,6 +10046,7 @@ class NavigatorPanel extends HTMLElement {
       ${this._addonsHtml()}
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
+        <div class="row" style="margin:6px 0"><button data-dbg="off">🐞 Spegni il debug (anche sullo schermo dell'auto)</button></div>
         <label class="line"><span>Prova animazione galleria<div class="note">I visitatori dipendono dalla data: Natale (5 dic → 4 gen),
           Halloween (11 ott → 10 nov), altrimenti pipistrelli</div></span><input type="date" data-dbgdate value="${new Date().toISOString().slice(0, 10)}"></label>
         <label class="line"><span>Visitatore<div class="note">"Secondo la data" li sceglie come in guida; altrimenti passa solo quello scelto</div></span>
@@ -10130,6 +10142,7 @@ class NavigatorPanel extends HTMLElement {
       this._debugTunnel(d);
     });
     wrap.querySelector('[data-dbg="tunnelstop"]')?.addEventListener("click", () => this._debugTunnel(null));
+    wrap.querySelector('[data-dbg="off"]')?.addEventListener("click", () => this._debugOff());
     wrap.querySelector('[data-dbg="alogclear"]')?.addEventListener("click", () => { this._alogLines = []; this._openSettings(); });
     wrap.querySelector('[data-dbg="alogcopy"]')?.addEventListener("click", async () => {
       const txt = (this._alogLines || []).join("\n");
