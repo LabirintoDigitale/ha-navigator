@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.26";
+const PANEL_VERSION = "1.27.27";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7741,7 +7741,7 @@ class NavigatorPanel extends HTMLElement {
   _bldDistSync(force = false) {
     const g = this._g3;
     if (!g || !this._g3ok || !g.getLayer("bld")) return;
-    const R = { vicini: 1000, medi: 2000 }[this._settings.bldDist || "medi"] || 0;
+    const R = { m300: 300, m500: 500, vicini: 1000, medi: 2000 }[this._settings.bldDist || "medi"] || 0;
     const p = this._veh3dPos?.() || (() => { const c = g.getCenter(); return { lat: c.lat, lon: c.lng }; })();
     const at = this._bldDistAt;
     if (!force && at && at.R === R && (R === 0 || distM([at.lat, at.lon], [p.lat, p.lon]) < R / 4)) return;
@@ -9797,7 +9797,7 @@ class NavigatorPanel extends HTMLElement {
         ${s.b3d !== false ? `<label class="line"><span>Stile degli edifici</span><select data-s="bldStyle">${
           BLD_STYLES.map(([v, n]) => `<option value="${v}" ${(s.bldStyle || "colorati") === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
         ${s.b3d !== false ? `<label class="line"><span>Edifici fino a<div class="note">Più vicini = mappa più leggera e tocchi più pronti; il terreno e le strade restano fino all'orizzonte</div></span><select data-s="bldDist">${
-          [["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
+          [["m300", "300 m"], ["m500", "500 m"], ["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
             `<option value="${v}" ${(s.bldDist || "medi") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
         ${sw("wx3d", "Pioggia, neve e nebbia in 3D", "Animazioni sulla vista 3D quando nella zona piove, nevica o c'è nebbia (adesso o prevista sul percorso). Spegnile se la guida rallenta")}
         ${sw("names3d", "Nomi dei paesi in 3D", "Il nome di città, paesi e frazioni a grandi lettere bianche in rilievo, sopra il paese e sempre girate verso di te")}
