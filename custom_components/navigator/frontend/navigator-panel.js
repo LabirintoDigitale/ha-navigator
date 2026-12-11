@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.29";
+const PANEL_VERSION = "1.27.30";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2871,6 +2871,15 @@ class NavigatorPanel extends HTMLElement {
 
     // schermo intero e schermo sempre acceso
     $("fullbtn").addEventListener("click", () => this._toggleFull());
+    // debug acceso dal telefono: lo schermo dell'auto (dove la versione non si vede) lo prende dalla memoria condivisa
+    const dbgShared = () => {
+      let until = 0;
+      try { until = +localStorage.getItem("navigator-debug-until") || 0; } catch (e) { /* storage non disponibile */ }
+      if (until > Date.now() && !this._debug) { this._debug = true; this._bldDistSync?.(true); this._msg("🐞 Debug attivo (acceso dal telefono)"); }
+    };
+    dbgShared();
+    window.addEventListener("storage", (e) => { if (e.key === "navigator-debug-until") dbgShared(); });
+    setInterval(dbgShared, 5000);
     // debug: 20 tocchi di fila sulla versione (meno di 3 s tra uno e l'altro); vale fino alla prossima apertura del pannello
     let verTaps = 0, verAt = 0;
     $("verlbl").addEventListener("click", () => {
@@ -2880,6 +2889,9 @@ class NavigatorPanel extends HTMLElement {
       if (this._debug) return;
       if (verTaps >= 20) {
         this._debug = true;
+        // vale anche per lo schermo dell'auto (stessa app, stessa memoria del telefono) per le prossime 3 ore
+        try { localStorage.setItem("navigator-debug-until", String(Date.now() + 3 * 3600e3)); } catch (e) { /* storage non disponibile */ }
+        this._bldDistSync?.(true);
         this._msg("🐞 Debug attivo fino al riavvio: Impostazioni → Debug");
         this._bgRetry(); // le pagine in sottofondo si riaprono, così il registro vede tutto dall'inizio
       } else if (verTaps >= 15) this._msg(`Ancora ${20 - verTaps} tocchi per il debug`);
