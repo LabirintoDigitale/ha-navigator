@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.37";
+const PANEL_VERSION = "1.27.38";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -318,17 +318,25 @@ function moonTile(z, x, y, size, dens) {
 }
 
 let maplibreLoading = null;
+// La libreria 3D è sempre la copia di Navigator: prima, se un'altra scheda di Home Assistant ne aveva già caricata una
+// (anche vecchia) si usava quella, e funzioni nuove come il filtro "distance" degli edifici non c'erano. La nostra si
+// carica a parte e la globale di prima, se c'era, si rimette com'era (le altre schede continuano con la loro).
+let NAVML = null;
 function loadMaplibre() {
-  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  if (NAVML) return Promise.resolve(NAVML);
   if (!maplibreLoading) {
     maplibreLoading = new Promise((ok, ko) => {
+      const prev = window.maplibregl;
+      try { delete window.maplibregl; } catch (e) { window.maplibregl = undefined; }
       const sc = document.createElement("script");
       sc.src = MAPLIBRE_JS;
       sc.onload = () => {
-        if (!window.maplibregl) { ko(new Error("libreria 3D non caricata")); return; }
+        NAVML = window.maplibregl || null;
+        if (prev && prev !== NAVML) window.maplibregl = prev;
+        if (!NAVML) { ko(new Error("libreria 3D non caricata")); return; }
         // 3D: i riquadri "navc://…" passano dalla memoria delle mappe del telefono
         try {
-          window.maplibregl.addProtocol("navc", async (params, abort) => {
+          NAVML.addProtocol("navc", async (params, abort) => {
             const real = params.url.replace(/^navc:\/\//, "https://");
             const carve = /[?&]carve=\d+/.test(real);
             let buf = await tileFetch(real.replace(/[?&]carve=\d+/, ""), abort?.signal);
@@ -341,7 +349,7 @@ function loadMaplibre() {
         } catch (e) { /* versione senza protocolli: si usa la rete come prima */ }
         // 3D Luna: riquadri dei crateri disegnati al momento (navmoon://z/x/y)
         try {
-          window.maplibregl.addProtocol("navmoon", async (params) => {
+          NAVML.addProtocol("navmoon", async (params) => {
             const m = params.url.match(/navmoon:\/\/(\d+)\/(\d+)\/(\d+)\?d=(\d+)/);
             if (!m) throw new Error("riquadro non valido");
             // immagine pronta per la scheda grafica (niente PNG), disegnata nel worker
@@ -352,7 +360,7 @@ function loadMaplibre() {
             return { data: await blob.arrayBuffer() };
           });
         } catch (e) { /* senza protocolli: Luna senza crateri in 3D */ }
-        ok(window.maplibregl);
+        ok(NAVML);
       };
       sc.onerror = () => { maplibreLoading = null; ko(new Error("libreria 3D non caricata")); };
       document.head.appendChild(sc);
@@ -3750,8 +3758,8 @@ class NavigatorPanel extends HTMLElement {
     this._popup3d?.remove();
     this._popup3d = null;
     let popup = null;
-    if (this._3d && this._g3 && window.maplibregl) {
-      this._popup3d = new window.maplibregl.Popup({ maxWidth: "300px", className: "pop3d", focusAfterOpen: false })
+    if (this._3d && this._g3 && NAVML) {
+      this._popup3d = new NAVML.Popup({ maxWidth: "300px", className: "pop3d", focusAfterOpen: false })
         .setLngLat([latlng.lng, latlng.lat]).setDOMContent(el).addTo(this._g3);
     } else {
       popup = L.popup({ maxWidth: 300 }).setLatLng(latlng).setContent(el).openOn(this._map);
@@ -6053,7 +6061,7 @@ class NavigatorPanel extends HTMLElement {
   _baseSource() {
     const [, url, maxZoom, attribution] = LAYERS[this._effLayer(this._layer)] || LAYERS.strade;
     const tiles = (url.includes("{s}") ? ["a", "b", "c"].map((x) => url.replace("{s}", x)) : [url])
-      .map((u) => (window.maplibregl?.addProtocol ? u.replace(/^https:\/\//, "navc://") : u)); // memoria delle mappe
+      .map((u) => (NAVML?.addProtocol ? u.replace(/^https:\/\//, "navc://") : u)); // memoria delle mappe
     return { type: "raster", tiles, tileSize: 256, maxzoom: GROUNDS[this._layer] ? Math.min(17, maxZoom) : maxZoom, attribution };
   }
 
@@ -6246,7 +6254,7 @@ class NavigatorPanel extends HTMLElement {
     if (!g.getSource("ofm")) {
       // con l'indirizzo dei riquadri già noto: dalla memoria del telefono (funziona anche senza rete); altrimenti come prima
       const tpl = ofmTemplateNow();
-      g.addSource("ofm", tpl && window.maplibregl?.addProtocol
+      g.addSource("ofm", tpl && NAVML?.addProtocol
         ? { type: "vector", tiles: [tpl.replace(/^https:\/\//, "navc://")], minzoom: 0, maxzoom: 14, attribution: OFM_ATTR }
         : { type: "vector", url: OFM_URL, attribution: OFM_ATTR });
       ofmTemplate(); // aggiorna l'indirizzo per la prossima volta
@@ -6497,7 +6505,7 @@ class NavigatorPanel extends HTMLElement {
       const x = Math.sin(a * 127.1 + b * 311.7 + k * 74.7) * 43758.5453;
       return x - Math.floor(x);
     };
-    const MC = window.maplibregl.MercatorCoordinate;
+    const MC = NAVML.MercatorCoordinate;
     const dist2 = (la, lo) => (la - lat0) ** 2 + ((lo - lon0) * 0.7) ** 2;
     let ground = 0; // quota del terreno al centro (già col rilievo accentuato): le nuvole stanno sopra
     try { ground = this._g3.queryTerrainElevation([lon0, lat0]) || 0; } catch (e) { /* senza rilievo */ }
@@ -6587,10 +6595,10 @@ class NavigatorPanel extends HTMLElement {
     let cam;
     try { // posizione della telecamera (MapLibre 5: dalla trasformazione della vista)
       const t = g.transform;
-      cam = window.maplibregl.MercatorCoordinate.fromLngLat(t.getCameraLngLat(), t.getCameraAltitude());
+      cam = NAVML.MercatorCoordinate.fromLngLat(t.getCameraLngLat(), t.getCameraAltitude());
     } catch (e) { return; }
     if (!cam) return;
-    const MC = window.maplibregl.MercatorCoordinate;
+    const MC = NAVML.MercatorCoordinate;
     const u = MC.fromLngLat(g.getCenter(), 0).meterInMercatorCoordinateUnits();
     const b = (g.getBearing() * Math.PI) / 180, p = (g.getPitch() * Math.PI) / 180;
     const fov = ((g.transform?.fov || 36.87) * Math.PI) / 180;
@@ -6796,7 +6804,7 @@ class NavigatorPanel extends HTMLElement {
     }
     g.addLayer({ id: "moongray", type: "fill", source: "desert", paint: { "fill-color": this._nightOn ? gr.night : gr.day } }, "base");
     // crateri sopra la foto (Luna tanti, Marte pochi)
-    if (gr.crat > 0 && window.maplibregl?.addProtocol) {
+    if (gr.crat > 0 && NAVML?.addProtocol) {
       const sid = `crat-${Math.round(gr.crat * 100)}`;
       if (!g.getSource(sid)) g.addSource(sid, { type: "raster", tiles: [`navmoon://{z}/{x}/{y}?d=${Math.round(gr.crat * 100)}`], tileSize: 256, maxzoom: 20 });
       g.addLayer({ id: "moon", type: "raster", source: sid, paint: { "raster-fade-duration": 0 } }, "hs");
@@ -6885,7 +6893,7 @@ class NavigatorPanel extends HTMLElement {
           el.style.cursor = "pointer";
           el.addEventListener("click", (ev) => { ev.stopPropagation(); this._gateEdit(gt); });
         }
-        const mk = new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
+        const mk = new NAVML.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
           .setLngLat([ll.lng, ll.lat]).addTo(g);
         (keep.get(key) || keep.set(key, []).get(key)).push(mk);
       });
@@ -7048,7 +7056,7 @@ class NavigatorPanel extends HTMLElement {
       if (!this._me3d) {
         const el = document.createElement("div");
         el.innerHTML = `<div class="nav-car">${this._vehSvg()}</div>`;
-        this._me3d = new window.maplibregl.Marker({ element: el, rotationAlignment: "map", pitchAlignment: "map" })
+        this._me3d = new NAVML.Marker({ element: el, rotationAlignment: "map", pitchAlignment: "map" })
           .setLngLat([f.lon, f.lat]).addTo(g);
       }
       this._me3d.setLngLat([f.lon, f.lat]).setRotation(this._nav.dir ?? 0);
@@ -7145,7 +7153,7 @@ class NavigatorPanel extends HTMLElement {
         const mtx = Array.isArray(args) ? args : (args?.defaultProjectionData?.mainMatrix || args?.modelViewProjectionMatrix);
         if (!mtx) return;
         const tr = self._g3.transform;
-        const ml = window.maplibregl;
+        const ml = NAVML;
         // quota: la matrice mercatore mette a terra il punto al CENTRO della vista (quota tr.elevation); il mezzo non
         // è mai proprio al centro (in guida sta più in basso) e, appena partiti, il centro può avere ancora la quota
         // vecchia: si usa la quota del terreno sotto il mezzo meno quella del centro, ricalcolata a ogni fotogramma.
@@ -7215,7 +7223,7 @@ class NavigatorPanel extends HTMLElement {
       render(gl, args) {
         const r = self._pl3Renderer;
         if (!r) return;
-        const g3 = self._g3, tr = g3.transform, ml = window.maplibregl;
+        const g3 = self._g3, tr = g3.transform, ml = NAVML;
         { // la tela segue la grandezza della mappa
           const mcv = g3.getCanvas(), w = mcv.clientWidth, h = mcv.clientHeight, pr = Math.min(2, window.devicePixelRatio || 1);
           if (self._pl3Size !== `${w}x${h}x${pr}`) { self._pl3Size = `${w}x${h}x${pr}`; r.setPixelRatio(pr); r.setSize(w, h, false); }
@@ -7796,7 +7804,7 @@ class NavigatorPanel extends HTMLElement {
       this._bldMsgR = R;
       let got = "";
       try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
-      const ml = window.maplibregl?.getVersion?.() || "?";
+      const ml = NAVML?.getVersion?.() || "?";
       const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · filtro ${got}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
       this._msg(`🐞 ${line}`);
       this._alog?.(line); // anche nel "Registro degli add-on" delle impostazioni (Debug), da copiare
@@ -7843,7 +7851,7 @@ class NavigatorPanel extends HTMLElement {
       const el = document.createElement("div");
       el.className = "plate3d";
       // viewport: la targa resta sempre dritta verso lo schermo e NON ruota/inclina con la mappa
-      this._plate3d = new window.maplibregl.Marker({ element: el, anchor: "center", rotationAlignment: "viewport", pitchAlignment: "viewport" }).setLngLat([f.lon, f.lat]).addTo(g);
+      this._plate3d = new NAVML.Marker({ element: el, anchor: "center", rotationAlignment: "viewport", pitchAlignment: "viewport" }).setLngLat([f.lon, f.lat]).addTo(g);
     }
     const el = this._plate3d.getElement();
     if (el.dataset.t !== at.text) { el.dataset.t = at.text; el.innerHTML = `<span class="eu">I</span><b>${esc(at.text)}</b><span class="eu"></span>`; }
@@ -7880,7 +7888,7 @@ class NavigatorPanel extends HTMLElement {
   // Margine piccolo apposta: con uno più largo la vista restava troppo alta e lo zoom con le dita veniva annullato.
   _clearCamera(opts, min = 35) {
     const g = this._g3;
-    const ml = window.maplibregl;
+    const ml = NAVML;
     // la prova si fa su una copia della telecamera: spostare la vista vera interromperebbe l'animazione in corso
     // (zoom e inclinazione restavano a metà strada, e Ricentra sembrava non avvicinare)
     if (!g || !ml || !g.getTerrain() || typeof g.transform?.clone !== "function") return opts;
@@ -7981,7 +7989,7 @@ class NavigatorPanel extends HTMLElement {
     for (let t = 0.25; t <= 1.001; t += 0.075) {
       const ll = [cam.lng + (c.lng - cam.lng) * t, cam.lat + (c.lat - cam.lat) * t];
       try {
-        const px = tr.locationToScreenPoint(window.maplibregl.LngLat.convert(ll));
+        const px = tr.locationToScreenPoint(NAVML.LngLat.convert(ll));
         if (!(px.x >= 0 && px.x <= w && px.y >= 0 && px.y <= h)) continue;
       } catch (e) { continue; }
       const e = q(ll);
@@ -10200,7 +10208,7 @@ class NavigatorPanel extends HTMLElement {
   async _carveSync() {
     const g = this._g3;
     const rt = this._result?.routes?.[this._sel];
-    const on = this._settings.carve !== false && !!rt && !!window.maplibregl?.addProtocol;
+    const on = this._settings.carve !== false && !!rt && !!NAVML?.addProtocol;
     const key = on ? `${rt.shape.length}|${rt.shape[0]}|${rt.shape[rt.shape.length - 1]}` : "";
     // gallerie del percorso (si scoprono man mano che si caricano le mappe): cambiate, si rifà solo il profilo
     const tkey = on ? JSON.stringify(this._tunnelRanges(this._geom(rt))) : "";
@@ -14526,7 +14534,7 @@ class NavigatorPanel extends HTMLElement {
       if (this._3d && this._g3) this._g3.easeTo({ center: [gr.lon, gr.lat], zoom: z + 1.5, duration: 600 });
       else this._map.setView([gr.lat, gr.lon], Math.min(19, z + 2));
     };
-    if (this._3d && this._g3 && window.maplibregl) {
+    if (this._3d && this._g3 && NAVML) {
       for (const gr of groups) {
         const it = gr.items[0], n = gr.items.length;
         const [label, ico, col] = POI_KINDS[it.k];
@@ -14537,7 +14545,7 @@ class NavigatorPanel extends HTMLElement {
           ? `<div class="pi"><div class="pb" style="background:${col}">${ico}<span class="pcnt">${n}</span></div></div>`
           : `<div class="pi"><div class="pb" style="background:${col}">${ico}</div><div class="ps"></div></div>`;
         el.addEventListener("click", (e) => { e.stopPropagation(); if (n > 1) zoomIn(gr); else open(it); });
-        this._poi3dMarkers.push(new window.maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([gr.lon, gr.lat]).addTo(this._g3));
+        this._poi3dMarkers.push(new NAVML.Marker({ element: el, anchor: "bottom" }).setLngLat([gr.lon, gr.lat]).addTo(this._g3));
       }
       this._poiBuildings();
     } else {
