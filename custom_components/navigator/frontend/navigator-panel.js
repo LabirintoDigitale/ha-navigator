@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.42";
+const PANEL_VERSION = "1.27.43";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1980,7 +1980,8 @@ const STYLE = `
   .ctl .sidebtn { font-size: 22px; }
   .fsico { width: 18px; height: 18px; display: block; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
   /* vista 3D: la mappa MapLibre copre quella di Leaflet, che resta sotto (nascosta) e guida tutto il resto */
-  #map3d { position: absolute; inset: 0; z-index: 450; }
+  /* dietro la mappa 3D: finché non arrivano i riquadri (all'avvio) si vede questo colore di terra invece del nero */
+  #map3d { position: absolute; inset: 0; z-index: 450; background: #a59c88; }
   #map3d[hidden] { display: none; }
   #map.under3d { visibility: hidden; }
   #map3d .maplibregl-ctrl-attrib { font-size: 10px; }
@@ -6803,6 +6804,8 @@ class NavigatorPanel extends HTMLElement {
     try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
     for (const id of ["moon", "moongray", "desert"]) if (g.getLayer(id)) g.removeLayer(id); // si rimettono ogni volta (foto ricreata)
     const gr = GROUNDS[this._layer];
+    const m3 = this.$("map3d"); // sfondo di riserva (all'avvio, prima dei riquadri) del colore del suolo, non nero
+    if (m3) m3.style.background = gr ? (this._nightOn ? gr.night : gr.day) : (this._nightOn ? "#3a3c40" : "");
     if (!gr || !g.getLayer("base")) return;
     // suolo pieno sotto la foto (resa grigia e trasparente in _basePaint)
     if (!g.getSource("desert")) {
