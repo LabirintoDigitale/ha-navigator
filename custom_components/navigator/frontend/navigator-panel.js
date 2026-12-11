@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.19";
+const PANEL_VERSION = "1.27.20";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2536,6 +2536,11 @@ class NavigatorPanel extends HTMLElement {
     try {
       const s = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
       if (Array.isArray(s.points) && s.points.length >= 2) this._points = s.points;
+      this._itinOn = !!s.itin; // percorso preso da un itinerario salvato: la sua partenza resta
+      // Sul telefono (app NaviHA o browser del telefono) si parte sempre da dove si è: alla riapertura la partenza torna
+      // "La mia posizione", tranne quando il percorso viene da un itinerario salvato
+      const phone = !!window.NaviHAApp || (window.matchMedia?.("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 820);
+      if (phone && !this._itinOn && this._points[0] && !this._points[0].me) this._points[0] = null; // poi diventa la mia posizione
       if (s.mode) this._mode = s.mode;
       if (s.avoid) this._avoid = { ...this._avoid, ...s.avoid };
       if (Array.isArray(s.excluded)) this._excluded = s.excluded;
@@ -2546,7 +2551,7 @@ class NavigatorPanel extends HTMLElement {
   _saveState() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
-        points: this._points, mode: this._mode, avoid: this._avoid, excluded: this._excluded, layer: this._layer,
+        points: this._points, mode: this._mode, avoid: this._avoid, excluded: this._excluded, layer: this._layer, itin: !!this._itinOn,
       }));
     } catch (e) { /* storage non disponibile */ }
   }
@@ -2849,6 +2854,7 @@ class NavigatorPanel extends HTMLElement {
     $("swap").addEventListener("click", () => { this._points.reverse(); this._afterPointsChange(); });
     $("clear").addEventListener("click", () => {
       this._points = [this._mePoint(), null];
+      this._itinOn = false;
       this._excluded = [];
       this._blocked = [];
       this._result = null;
@@ -3474,6 +3480,7 @@ class NavigatorPanel extends HTMLElement {
     const pt = { name: p.name, address: p.address || "", lat: p.lat, lon: p.lon };
     if (action === "dest") {
       this._points[this._points.length - 1] = pt;
+      this._itinOn = false; // nuova destinazione scelta a mano: non è più l'itinerario salvato
       if (!this._points[0]) this._points[0] = this._mePoint();
     } else if (action === "start") {
       this._points[0] = pt;
@@ -4159,6 +4166,7 @@ class NavigatorPanel extends HTMLElement {
     const pts = (it.points || []).map((p) => (!p ? null : p.me ? this._mePoint() : { ...p }));
     while (pts.length < 2) pts.push(null);
     this._points = pts;
+    this._itinOn = true;
     if (it.mode && MODES.some((m) => m[0] === it.mode)) this._mode = it.mode;
     if (it.avoid) {
       this._avoid = { ...this._avoid, ...it.avoid };
