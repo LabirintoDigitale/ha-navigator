@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.47";
+const PANEL_VERSION = "1.27.48";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7824,25 +7824,19 @@ class NavigatorPanel extends HTMLElement {
       ctx.clearRect(0, 0, W, H);
       let p = this._veh3dPos?.();
       if (!Number.isFinite(p?.lat)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
-      const R = { m300: 300, m500: 500, vicini: 1000, medi: 1000 }[this._settings.bldDist || "medi"] || 600;
+      const R = 150; // corto: solo attorno all'auto (più lungo la punta finiva oltre l'orizzonte e si deformava)
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
       const at = (ang, r) => { const q = g.project([p.lon + (Math.sin(ang) * r) / kx, p.lat + (Math.cos(ang) * r) / 111320]); return [q.x, q.y]; };
-      const ang = ((now / 1000) * 1.4) % (2 * Math.PI); // un giro ogni ~4,5 s (angolo da nord, in senso orario)
-      // cerchi della distanza
-      ctx.lineWidth = 2;
-      for (const f of [1 / 3, 2 / 3, 1]) {
-        ctx.beginPath();
-        for (let i = 0; i <= 64; i++) { const [x, y] = at((i / 64) * 2 * Math.PI, R * f); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-        ctx.strokeStyle = "rgba(80,255,140,.35)"; ctx.stroke();
-      }
-      // settore con la scia
+      const ang = ((now / 1000) * 0.6) % (2 * Math.PI); // lento: un giro ogni ~10 s (angolo da nord, in senso orario)
+      // solo il fascio con la sua scia, che parte da sotto l'auto (posizione del mezzo mostrato)
       const o = g.project([p.lon, p.lat]);
       const tail = 0.9, steps = 18;
       for (let i = 0; i < steps; i++) {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
-        const [x0, y0] = at(a0, R), [x1, y1] = at(a1, R);
-        ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(x0, y0); ctx.lineTo(x1, y1); ctx.closePath();
-        ctx.fillStyle = `rgba(80,255,140,${(0.32 * (1 - i / steps)).toFixed(3)})`; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(o.x, o.y);
+        for (let k = 0; k <= 3; k++) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R); ctx.lineTo(x, y); } // arco, non corda
+        ctx.closePath();
+        ctx.fillStyle = `rgba(80,255,140,${(0.34 * (1 - i / steps)).toFixed(3)})`; ctx.fill();
       }
       const [ex, ey] = at(ang, R);
       ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(ex, ey);
@@ -7860,7 +7854,7 @@ class NavigatorPanel extends HTMLElement {
             if (da < 0) da += 2 * Math.PI;
             if (da < 1.2) best = Math.max(best, 1 - da / 1.2);
           }
-          const v = Math.round(best * 10) / 10;
+          const v = Math.round(best * 10) / 10; // (solo gli edifici entro 150 m dall'auto)
           if ((lit.get(id) || 0) !== v) {
             lit.set(id, v);
             try { g.setFeatureState({ source: "bldnear", id }, { radar: v }); } catch (e) { /* sorgente rifatta */ }
@@ -10063,7 +10057,7 @@ class NavigatorPanel extends HTMLElement {
           [["m300", "300 m"], ["m500", "500 m"], ["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
             `<option value="${v}" ${(s.bldDist || "medi") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
         ${sw("wx3d", "Pioggia, neve e nebbia in 3D", "Animazioni sulla vista 3D quando nella zona piove, nevica o c'è nebbia (adesso o prevista sul percorso). Spegnile se la guida rallenta")}
-        ${sw("radar3d", "Radar", "Un fascio verde gira attorno al tuo mezzo come sullo schermo di un radar, con i cerchi della distanza; gli edifici vicini si accendono al suo passaggio (con \"Edifici fino a\" limitato)")}
+        ${sw("radar3d", "Radar", "Un fascio verde gira lentamente attorno al tuo mezzo, fino a 150 m, come sullo schermo di un radar; gli edifici che tocca si accendono (con \"Edifici fino a\" limitato)")}
         ${sw("names3d", "Nomi dei paesi in 3D", "Il nome di città, paesi e frazioni a grandi lettere bianche in rilievo, sopra il paese e sempre girate verso di te")}
         ${sw("clouds3d", "Nuvole in 3D", "In cielo, a 1–2 km di quota, tante quante la nuvolosità prevista nella zona (Open-Meteo); grigie dove piove")}
       </div>
