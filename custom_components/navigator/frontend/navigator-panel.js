@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.43";
+const PANEL_VERSION = "1.27.44";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7803,27 +7803,28 @@ class NavigatorPanel extends HTMLElement {
     // Edifici vicini letti SOLO dai riquadri della mappa che toccano il cerchio (1–4, non tutti quelli caricati come
     // la prova che bloccava l'app) e disegnati in un livello a parte; quello completo si spegne. Il filtro "distance"
     // della mappa, sul telefono, non tagliava gli edifici veri. Se la lettura non riesce si torna al filtro.
-    let err = "", n = 0;
+    // Niente più filtri sulla mappa: cambiare il filtro di "bld" faceva ricaricare e ricalcolare TUTTI i riquadri
+    // (blocchi, edifici che comparivano tutti e poi sparivano). Con un limite si mostra solo "bldnear"; se la lettura
+    // non trova niente (riquadri ancora in arrivo) si tengono gli edifici di prima e si riprova all'arrivo dei riquadri.
+    const err = "";
+    let n = 0;
     const t0 = performance.now();
     const near = R ? this._bldNearRead(g, p, R) : null;
     const ms = Math.round(performance.now() - t0);
-    this._bldNearOn = !!near;
-    if (near) { n = near.length; g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near }); }
-    const vis = (id, on) => { if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } } };
+    if (near && near.length) { n = near.length; g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near }); }
+    else if (R) { n = this._bldNearN || 0; this._bldDistAt = at; } // niente di nuovo: resta tutto com'era, si riprova
+    if (near && near.length) this._bldNearN = n;
+    this._bldNearOn = R > 0;
+    const vis = (id, on) => { if (g.getLayer(id)) { try { if ((g.getLayoutProperty(id, "visibility") || "visible") !== (on ? "visible" : "none")) g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } } };
     const heavy = this._g3heavyOn !== false;
-    vis("bld", heavy && !near); vis("bld-roof", heavy && !near); vis("bldnear", heavy && !!near); vis("bldnear-roof", heavy && !!near);
-    const f = R && !near ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
-    for (const id of ["bld", "bld-roof"]) {
-      if (!g.getLayer(id)) continue;
-      try { g.setFilter(id, f); } catch (e) { err = String(e.message || e); this._dl?.(`edifici: limite non applicato (${err})`); }
-    }
+    vis("bld", !R); vis("bld-roof", !R); // (non legati ai gesti: ogni cambio ricarica tutta la mappa) vis("bldnear", heavy && !!R); vis("bldnear-roof", heavy && !!R);
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
     if (this._debug && (this._bldMsgR !== `${R}${!!near}${n > 0}` || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
       this._bldMsgR = `${R}${!!near}${n > 0}`;
       let got = "";
       try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
       const ml = NAVML?.getVersion?.() || "?";
-      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · ${near ? `vicini ${n} in ${ms} ms` : `filtro ${got}`} · ${this._bldInfo || ""}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
+      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · ${near ? `vicini ${n} in ${ms} ms` : "lettura non riuscita"} · ${this._bldInfo || ""}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
       this._msg(`🐞 ${line}`);
       this._alog?.(line); // anche nel "Registro degli add-on" delle impostazioni (Debug), da copiare
     }
@@ -7899,8 +7900,7 @@ class NavigatorPanel extends HTMLElement {
         }
       }
       this._bldInfo = `riquadri ${tiles.length}, toccati ${info.join(" ") || "nessuno"}`;
-      // nessun edificio trovato: meglio il filtro (che almeno li mostra) che una mappa senza edifici
-      return any && out.length ? out : null;
+      return any ? out : null;
     } catch (e) { this._dl?.(`edifici: lettura riquadri non riuscita (${e.message || e})`); return null; }
   }
 
@@ -7915,10 +7915,12 @@ class NavigatorPanel extends HTMLElement {
     this._g3heavyOn = on;
     const g = this._g3;
     if (g && this._g3ok) {
-      for (const id of ["bld", "bld-roof", "bldnear", "bldnear-roof", "poi-bld"]) {
-        // con gli edifici vicini attivi si vede "bldnear", altrimenti "bld"
-        const show = on && (id.startsWith("bldnear") ? !!this._bldNearOn : id.startsWith("bld") ? !this._bldNearOn : true);
-        if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
+      // Solo gli strati leggeri (dati del pannello). Gli edifici della mappa ("bld") NON si spengono e riaccendono più
+      // durante i gesti: in MapLibre ogni cambio di visibilità fa ricaricare e ricalcolare tutti i riquadri della
+      // sorgente, due volte per ogni spostamento (blocchi, edifici che ricomparivano tutti)
+      for (const id of ["bldnear", "bldnear-roof", "poi-bld"]) {
+        const show = on && (id.startsWith("bldnear") ? !!this._bldNearOn : true);
+        if (g.getLayer(id)) { try { if ((g.getLayoutProperty(id, "visibility") || "visible") !== (show ? "visible" : "none")) g.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
       }
     }
     this.$("map3d")?.classList.toggle("g3busy", !on);
