@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.38";
+const PANEL_VERSION = "1.27.39";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6303,7 +6303,7 @@ class NavigatorPanel extends HTMLElement {
     const style = this._settings.bldStyle || "colorati";
     if (g.getLayer("bld") && (!want || this._bldApplied !== style)) {
       g.removeLayer("bld");
-      if (g.getLayer("bld-roof")) g.removeLayer("bld-roof");
+      for (const id of ["bld-roof", "bldnear", "bldnear-roof"]) if (g.getLayer(id)) g.removeLayer(id);
     }
     if (want && !g.getLayer("bld")) {
       g.addLayer({ id: "bld", type: "fill-extrusion", source: "ofm", "source-layer": "building", minzoom: 14,
@@ -6314,6 +6314,13 @@ class NavigatorPanel extends HTMLElement {
         g.addLayer({ id: "bld-roof", type: "fill-extrusion", source: "ofm", "source-layer": "building", minzoom: 14,
           paint: this._roofPaint() }, "lines");
       }
+      if (!g.getSource("bldnear")) {
+        g.addSource("bldnear", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        // riquadri nuovi arrivati: si rilegge (una volta sola, a caricamento finito) se c'è un limite di distanza
+        g.on("sourcedata", (e) => { if (e.sourceId === "ofm" && e.tile && (this._settings.bldDist || "medi") !== "lontani") this._bldDistLater(); });
+      }
+      g.addLayer({ id: "bldnear", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: this._bldPaint(style) }, "lines");
+      if (style === "finestre") g.addLayer({ id: "bldnear-roof", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: this._roofPaint() }, "lines");
       this._bldApplied = style;
       this._bldDistAt = null; // livelli nuovi: il limite di distanza va rimesso
     }
@@ -7790,22 +7797,30 @@ class NavigatorPanel extends HTMLElement {
     if (!force && at && at.R === R && (R === 0 || distM([at.lat, at.lon], [p.lat, p.lon]) < R / 4)) return;
     if (!force && at && performance.now() - at.t < 2000) { this._bldDistLater(); return; }
     this._bldDistAt = { lat: p.lat, lon: p.lon, R, t: performance.now() };
-    // (la scelta degli edifici vicini nel pannello leggeva tutti gli edifici caricati e bloccava l'app: tolta)
-    this._bldNearOn = false;
-    const n = 0;
-    const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
-    let err = "";
+    // Edifici vicini letti SOLO dai riquadri della mappa che toccano il cerchio (1–4, non tutti quelli caricati come
+    // la prova che bloccava l'app) e disegnati in un livello a parte; quello completo si spegne. Il filtro "distance"
+    // della mappa, sul telefono, non tagliava gli edifici veri. Se la lettura non riesce si torna al filtro.
+    let err = "", n = 0;
+    const t0 = performance.now();
+    const near = R ? this._bldNearRead(g, p, R) : null;
+    const ms = Math.round(performance.now() - t0);
+    this._bldNearOn = !!near;
+    if (near) { n = near.length; g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near }); }
+    const vis = (id, on) => { if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } } };
+    const heavy = this._g3heavyOn !== false;
+    vis("bld", heavy && !near); vis("bld-roof", heavy && !near); vis("bldnear", heavy && !!near); vis("bldnear-roof", heavy && !!near);
+    const f = R && !near ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
     for (const id of ["bld", "bld-roof"]) {
       if (!g.getLayer(id)) continue;
       try { g.setFilter(id, f); } catch (e) { err = String(e.message || e); this._dl?.(`edifici: limite non applicato (${err})`); }
     }
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
-    if (this._debug && (this._bldMsgR !== R || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
-      this._bldMsgR = R;
+    if (this._debug && (this._bldMsgR !== `${R}${!!near}` || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
+      this._bldMsgR = `${R}${!!near}`;
       let got = "";
       try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
       const ml = NAVML?.getVersion?.() || "?";
-      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · filtro ${got}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
+      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · ${near ? `vicini ${n} in ${ms} ms` : `filtro ${got}`}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
       this._msg(`🐞 ${line}`);
       this._alog?.(line); // anche nel "Registro degli add-on" delle impostazioni (Debug), da copiare
     }
@@ -7821,6 +7836,49 @@ class NavigatorPanel extends HTMLElement {
     } catch (e) { /* solo prova */ }
   }
 
+  // Edifici entro R metri da p, letti direttamente dai riquadri vettoriali già caricati della sorgente "ofm" che toccano il
+  // cerchio. Si guarda solo il primo punto di ogni edificio (in coordinate del riquadro, senza convertire niente) e si
+  // converte in GeoJSON solo chi è dentro. null = non si può (versione della libreria diversa): si usa il filtro.
+  _bldNearRead(g, p, R) {
+    try {
+      const tm = g.style?.tileManagers?.ofm || g.style?.sourceCaches?.ofm;
+      // MapLibre 5: riquadri in vista in _inViewTiles (prima direttamente in _tiles)
+      const tiles = tm?._inViewTiles?.getAllTiles?.() || (tm?._tiles ? Object.values(tm._tiles) : null);
+      if (!tiles || !g.getSource("bldnear")) return null;
+      const out = [], done = new Set();
+      const mx = (p.lon + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + (p.lat * Math.PI) / 360)) / Math.PI) / 2;
+      const mPerWorld = 40075016.7 * Math.cos((p.lat * Math.PI) / 180);
+      let any = false;
+      for (const t of tiles) {
+        const c = t.tileID?.canonical, fi = t.latestFeatureIndex;
+        if (!c || !fi?.loadVTLayers) continue;
+        any = true;
+        const key = `${c.z}/${c.x}/${c.y}`;
+        if (done.has(key)) continue; // lo stesso riquadro ingrandito a zoom diversi
+        const n = 2 ** c.z;
+        const span = mPerWorld / n; // metri per lato del riquadro
+        const tx = mx * n - c.x, ty = my * n - c.y; // posizione in frazioni del riquadro
+        const rr = R / span;
+        if (tx + rr < 0 || tx - rr > 1 || ty + rr < 0 || ty - rr > 1) continue; // il cerchio non lo tocca
+        done.add(key);
+        const L = fi.loadVTLayers().building;
+        if (!L) continue;
+        const ext = L.extent || 4096, px = tx * ext, py = ty * ext, r2 = (rr * ext) ** 2;
+        for (let i = 0; i < L.length; i++) {
+          const f = L.feature(i);
+          const ring = f.loadGeometry()[0];
+          const q = ring?.[0];
+          if (!q) continue;
+          const dx = q.x - px, dy = q.y - py;
+          if (dx * dx + dy * dy > r2) continue;
+          const gj = f.toGeoJSON(c.x, c.y, c.z);
+          out.push({ type: "Feature", properties: gj.properties, geometry: gj.geometry });
+        }
+      }
+      return any ? out : null;
+    } catch (e) { this._dl?.(`edifici: lettura riquadri non riuscita (${e.message || e})`); return null; }
+  }
+
   // riquadri degli edifici appena arrivati (o richiesta troppo ravvicinata): si rifà la scelta poco dopo
   _bldDistLater() {
     clearTimeout(this._bldLaterT);
@@ -7832,8 +7890,10 @@ class NavigatorPanel extends HTMLElement {
     this._g3heavyOn = on;
     const g = this._g3;
     if (g && this._g3ok) {
-      for (const id of ["bld", "bld-roof", "poi-bld"]) {
-        if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
+      for (const id of ["bld", "bld-roof", "bldnear", "bldnear-roof", "poi-bld"]) {
+        // con gli edifici vicini attivi si vede "bldnear", altrimenti "bld"
+        const show = on && (id.startsWith("bldnear") ? !!this._bldNearOn : id.startsWith("bld") ? !this._bldNearOn : true);
+        if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
       }
     }
     this.$("map3d")?.classList.toggle("g3busy", !on);
