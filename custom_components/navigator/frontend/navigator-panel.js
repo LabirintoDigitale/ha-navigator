@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.24";
+const PANEL_VERSION = "1.27.25";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2418,12 +2418,12 @@ const STYLE = `
     font-size: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
   /* l'animazione sta nell'elemento interno: su quello esterno MapLibre usa transform per posizionare l'icona */
   .poi3d { cursor: pointer; }
-  .poi3d .pi { display: flex; flex-direction: column; align-items: center; animation: poi-float 2.6s ease-in-out infinite; }
+  /* ferme: con decine di icone il fluttuare continuo (ricalcolato a ogni fotogramma) rallentava i tocchi */
+  .poi3d .pi { display: flex; flex-direction: column; align-items: center; }
   .poi3d .pb { width: 32px; height: 32px; border-radius: 50%; border: 2px solid #fff; display: flex; align-items: center; justify-content: center;
     font-size: 17px; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
   .poi3d .ps { width: 2px; height: 30px; background: linear-gradient(rgba(255,255,255,.95), rgba(255,255,255,0)); }
-  @keyframes poi-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-  @media (prefers-reduced-motion: reduce) { .poi3d .pi { animation: none; } }
+
   /* pulsanti all'arrivo, in cima alla barra della guida */
   .navbot .arr { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
   .navbot .arr[hidden] { display: none; }
@@ -2718,6 +2718,8 @@ class NavigatorPanel extends HTMLElement {
     // sullo schermo dell'auto il tocco arriva con un po' di ritardo e il comando ancora dopo: il "tic" parte appena il dito
     // tocca il tasto (prima di tutto il resto), così si sente subito che la pressione è stata presa
     // (ora su tutti gli schermi: anche sul telefono, quando la mappa è impegnata, il "tic" arriva subito)
+    // precedenza ai tocchi: per mezzo secondo dopo ogni tocco i lavori non urgenti aspettano (vedi _afterTap)
+    root.addEventListener("pointerdown", () => { this._tapUntil = performance.now() + 500; }, true);
     root.addEventListener("pointerdown", (e) => {
       if (this._settings.clickSnd === false) return;
       const t = tickTarget(e);
@@ -5848,7 +5850,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3ok = false;
     this._g3ready = null;
     this._g3key = null;
-    this._g3markers = [];
+    this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     this._me3d = null;
     this._cloudCanvas = null;
     this._cloudHooked = false;
@@ -6068,7 +6070,7 @@ class NavigatorPanel extends HTMLElement {
       },
     });
     this._g3 = g;
-    this._g3markers = [];
+    this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
     this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); });
@@ -6767,7 +6769,18 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // percorso e segnaposto ricopiati da Leaflet (una volta per fotogramma, anche se cambiano più cose insieme)
+  // lavori non urgenti (ridisegno 3D, frecce, elenco Live…): se hai appena toccato lo schermo aspettano che il tocco
+  // sia servito; più richieste nel frattempo diventano una sola
+  _afterTap(key, fn) {
+    const wait = (this._tapUntil || 0) - performance.now();
+    if (wait <= 0) { fn(); return; }
+    const T = (this._tapWait ||= {});
+    if (T[key]) return;
+    T[key] = setTimeout(() => { T[key] = 0; this._afterTap(key, fn); }, wait + 20);
+  }
+
   _schedule3d() {
+    if ((this._tapUntil || 0) > performance.now()) { this._afterTap("3d", () => this._schedule3d()); return; }
     if (!this._3d || this._g3pending) return;
     this._g3pending = true;
     requestAnimationFrame(() => { this._g3pending = false; this._update3d(); });
@@ -6790,39 +6803,60 @@ class NavigatorPanel extends HTMLElement {
     this._tripLayer?.eachLayer((l) => lines.push(l));
     this._liveLayer?.eachLayer((l) => lines.push(l));
     this._dayLayer?.eachLayer((l) => lines.push(l)); // tracce dei giorni (scheda Live): prima in 3D non si vedevano
-    lines.forEach((l) => {
-      if (!(l instanceof L.Polyline)) return;
-      const o = l.options;
-      feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.juncMid ? 2 : o.juncBase ? 3 : o.dashArray ? 1 : 0, a: o.arrows ? 1 : 0 },
-        geometry: { type: "LineString", coordinates: l.getLatLngs().map((p) => [p.lng, p.lat]) } });
-    });
-    g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
-    for (const m of this._g3markers) m.remove();
-    this._g3markers = [];
+    // Le linee si ricopiano nella vista 3D solo se sono cambiate: firma con colore, spessore, numero di punti e primo,
+    // mezzo e ultimo punto di ognuna (prima si ricopiava tutto a ogni posizione GPS, anche fermi)
+    let sig = "";
+    const pls = lines.filter((l) => l instanceof L.Polyline);
+    for (const l of pls) {
+      const o = l.options, ll = l.getLatLngs(), n = ll.length;
+      const f = ll[0], m = ll[n >> 1], z = ll[n - 1];
+      sig += `${o.color}${o.weight}${o.opacity}${o.dashArray || ""}${o.juncMid ? 2 : o.juncBase ? 3 : 0}${o.arrows ? 1 : 0}:${n}:${f?.lat},${f?.lng},${m?.lat},${m?.lng},${z?.lat},${z?.lng};`;
+    }
+    if (sig !== this._g3lineSig) {
+      this._g3lineSig = sig;
+      pls.forEach((l) => {
+        const o = l.options;
+        feats.push({ type: "Feature", properties: { c: o.color, w: o.weight, o: o.opacity ?? 1, i: i++, d: o.juncMid ? 2 : o.juncBase ? 3 : o.dashArray ? 1 : 0, a: o.arrows ? 1 : 0 },
+          geometry: { type: "LineString", coordinates: l.getLatLngs().map((p) => [p.lng, p.lat]) } });
+      });
+      g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
+    }
+    // icone: quelle uguali (stesso disegno, stesso punto) restano; si tolgono solo quelle sparite e si creano le nuove
+    const old = this._g3markKeys || new Map();
+    if (!this._g3markKeys) { for (const m of this._g3markers || []) m.remove(); }
+    const keep = new Map();
+    const reuse = (key) => { const a = old.get(key); if (!a?.length) return null; const mk = a.pop(); if (!a.length) old.delete(key); return mk; };
     for (const grp of [this._markerLayer, this._poiLayer, this._wxLayer, this._liveLayer, this._stepLayer, this._rwLayer, this._gateLayer].filter(Boolean)) {
       const each = grp === this._gateLayer ? (fn) => grp.eachLayer((sub) => (sub.eachLayer ? sub.eachLayer(fn) : fn(sub))) : (fn) => grp.eachLayer(fn);
       each((l) => {
         const ic = l.options?.icon?.options;
         if (!(l instanceof L.Marker) || !ic?.html) return;
         if (l.options.isMe && this._settings.veh3d !== false) return; // in 3D c'è il modellino
-        const el = document.createElement("div");
-        el.innerHTML = ic.html;
         const a = ic.iconAnchor || [0, 0];
         const ll = l.getLatLng();
         const up = grp === this._wxLayer ? 120 : 0; // meteo: sospeso in cielo
+        const gt = l.options.gate;
+        const key = `${ic.html}|${a}|${up}|${l.options.gateArr ? 1 : 0}|${gt?.id || ""}|${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
+        const again = reuse(key);
+        if (again) { (keep.get(key) || keep.set(key, []).get(key)).push(again); return; } // già sulla mappa: resta
+        const el = document.createElement("div");
+        el.innerHTML = ic.html;
         if (up) el.classList.add("wx3d");
         // freccia degli automatismi: distesa sulla mappa e girata con lei (punta sempre nel verso giusto della strada)
         const flat = l.options.gateArr ? { anchor: "center", offset: [0, 0], rotationAlignment: "map", pitchAlignment: "map" } : {};
         // toccando la freccia (sta sopra la mappa e si prende il tocco) la barriera si apre in modifica, come la linea
-        const gt = l.options.gate;
         if (gt?.id && this._hass?.user?.is_admin) {
           el.style.cursor = "pointer";
           el.addEventListener("click", (ev) => { ev.stopPropagation(); this._gateEdit(gt); });
         }
-        this._g3markers.push(new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
-          .setLngLat([ll.lng, ll.lat]).addTo(g));
+        const mk = new window.maplibregl.Marker({ element: el, anchor: "top-left", offset: [-a[0], -a[1] - up], ...flat })
+          .setLngLat([ll.lng, ll.lat]).addTo(g);
+        (keep.get(key) || keep.set(key, []).get(key)).push(mk);
       });
     }
+    for (const arr of old.values()) for (const mk of arr) mk.remove(); // icone sparite
+    this._g3markKeys = keep;
+    this._g3markers = [...keep.values()].flat();
     this._drawMe3d();
   }
 
@@ -11039,7 +11073,7 @@ class NavigatorPanel extends HTMLElement {
     if (tab === "live") {
       this._loadDays();
       this._loadLive(true);
-      this._liveTimer = setInterval(() => this._loadLive(), 10000);
+      this._liveTimer = setInterval(() => this._afterTap("live", () => this._loadLive()), 10000);
     }
   }
 
@@ -14435,6 +14469,7 @@ class NavigatorPanel extends HTMLElement {
 
   // frecce del verso di marcia in 2D: una ogni ~90 pixel, solo nella parte visibile (i percorsi lunghi restano leggeri)
   _scheduleArrows() {
+    if ((this._tapUntil || 0) > performance.now()) { this._afterTap("arrows", () => this._scheduleArrows()); return; }
     if (this._arrowPending) return;
     this._arrowPending = true;
     requestAnimationFrame(() => { this._arrowPending = false; this._drawArrows(); });
