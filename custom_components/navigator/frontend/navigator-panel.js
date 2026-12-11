@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.35";
+const PANEL_VERSION = "1.27.36";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7786,14 +7786,18 @@ class NavigatorPanel extends HTMLElement {
     this._bldNearOn = false;
     const n = 0;
     const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
+    let err = "";
     for (const id of ["bld", "bld-roof"]) {
       if (!g.getLayer(id)) continue;
-      try { g.setFilter(id, f); } catch (e) { this._dl?.(`edifici: limite non applicato (${e.message || e})`); }
+      try { g.setFilter(id, f); } catch (e) { err = String(e.message || e); this._dl?.(`edifici: limite non applicato (${err})`); }
     }
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
-    if (this._debug && (this._bldMsgR !== R)) { // prova: una volta sola per ogni scelta, con la versione che gira
+    if (this._debug && (this._bldMsgR !== R || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
       this._bldMsgR = R;
-      this._msg(`🐞 ${PANEL_VERSION} · edifici ${R ? `fino a ${R} m` : "tutti"}`);
+      let got = "";
+      try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
+      const ml = window.maplibregl?.getVersion?.() || "?";
+      this._msg(`🐞 ${PANEL_VERSION} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · filtro ${got}${err ? ` · ERRORE ${err.slice(0, 80)}` : ""}`);
     }
     // con il debug attivo un cerchio tratteggiato mostra fin dove arrivano gli edifici
     try {
