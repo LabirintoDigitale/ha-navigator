@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.51";
+const PANEL_VERSION = "1.27.52";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10150,6 +10150,10 @@ class NavigatorPanel extends HTMLElement {
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
         <div class="row" style="margin:6px 0"><button data-dbg="off">🐞 Spegni il debug (anche sullo schermo dell'auto)</button></div>
+        ${typeof window.NaviHAApp?.appLog === "function" ? `<h3 style="margin-top:14px">Registro dell'app NaviHA</h3>
+        <div class="note">Cosa fa l'app sul telefono (aperture, chi le chiede e perché, chiusure, schermo dell'auto), di questa apertura e della precedente.</div>
+        <pre data-applog style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;background:rgba(127,127,127,.12);padding:6px;border-radius:6px"></pre>
+        <div class="row" style="gap:8px"><button data-dbg="applogcopy">📋 Copia</button><button data-dbg="applogrefresh">🔄 Aggiorna</button></div>` : ""}
         <label class="line"><span>Prova animazione galleria<div class="note">I visitatori dipendono dalla data: Natale (5 dic → 4 gen),
           Halloween (11 ott → 10 nov), altrimenti pipistrelli</div></span><input type="date" data-dbgdate value="${new Date().toISOString().slice(0, 10)}"></label>
         <label class="line"><span>Visitatore<div class="note">"Secondo la data" li sceglie come in guida; altrimenti passa solo quello scelto</div></span>
@@ -10247,6 +10251,14 @@ class NavigatorPanel extends HTMLElement {
     });
     wrap.querySelector('[data-dbg="tunnelstop"]')?.addEventListener("click", () => this._debugTunnel(null));
     wrap.querySelector('[data-dbg="off"]')?.addEventListener("click", () => this._debugOff());
+    const appLogBox = wrap.querySelector("[data-applog]");
+    const appLogLoad = () => { try { appLogBox.textContent = window.NaviHAApp.appLog() || "(vuoto)"; appLogBox.scrollTop = appLogBox.scrollHeight; } catch (e) { appLogBox.textContent = "non disponibile"; } };
+    if (appLogBox) appLogLoad();
+    wrap.querySelector('[data-dbg="applogrefresh"]')?.addEventListener("click", appLogLoad);
+    wrap.querySelector('[data-dbg="applogcopy"]')?.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(appLogBox.textContent); this._msg("Registro dell'app copiato"); }
+      catch (e) { const r = document.createRange(); r.selectNodeContents(appLogBox); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand("copy"); this._msg("Registro dell'app copiato"); }
+    });
     wrap.querySelector('[data-dbg="alogclear"]')?.addEventListener("click", () => { this._alogLines = []; this._openSettings(); });
     wrap.querySelector('[data-dbg="alogcopy"]')?.addEventListener("click", async () => {
       const txt = (this._alogLines || []).join("\n");
