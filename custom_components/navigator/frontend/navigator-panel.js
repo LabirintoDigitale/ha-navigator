@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.57";
+const PANEL_VERSION = "1.27.58";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -838,7 +838,7 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati", bldDist: "medi",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, radar3d: false, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, radar3d: false, smoke3d: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -5882,7 +5882,7 @@ class NavigatorPanel extends HTMLElement {
       this._moon2d();
     }
     this._settings.view3d = this._3d;
-    setTimeout(() => this._radarSync(), 300); // radar 3D: parte o si ferma con la vista 3D
+    setTimeout(() => { this._radarSync(); this._smokeSync(); }, 300); // radar e fumo: partono o si fermano con la vista 3D
     this._saveSettings();
     this._renderAddons();
   }
@@ -6131,7 +6131,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -6938,6 +6938,7 @@ class NavigatorPanel extends HTMLElement {
   //   posizioni di fila, > 15 m: con una posizione al secondo sotto i 54 km/h la direzione non cambiava quasi mai)
   _meTurn(lat, lon, heading = null, speed = null) {
     if (lat == null || lon == null) return;
+    this._meSpeed = speed != null && Number.isFinite(+speed) ? +speed : 0; // (fumo dello scarico: più fitto in movimento)
     if (heading != null && Number.isFinite(+heading) && speed != null && +speed > 1.5) {
       this._meDir = ((+heading % 360) + 360) % 360;
       this._meAnchor = { lat, lon };
@@ -7842,7 +7843,7 @@ class NavigatorPanel extends HTMLElement {
       const R = Math.min(150, Math.max(35, 22 * carM));
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
       // proiezione: quella del modellino 3D (stessa matrice e quota), altrimenti quella della mappa
-      const M = this._car3d?.visible && performance.now() - (this._carProjAt || 0) < 3000 ? this._carProjM : null;
+      const M = this._car3d?.visible ? this._carProjM : null;
       const projLL = (lon, lat, up = 0) => {
         if (M) {
           const m = NAVML.MercatorCoordinate.fromLngLat([lon, lat], (this._carProjElev || 0) + up);
@@ -7923,6 +7924,118 @@ class NavigatorPanel extends HTMLElement {
       }
     };
     this._radarRaf = requestAnimationFrame(frame);
+  }
+
+  // Fumo dello scarico del mezzo 3D (opzione in ⚙ → 3D): sbuffi grigi che escono dal retro, salgono, si allargano e
+  // sfumano; restano dove sono usciti mentre il mezzo va avanti. Stessa prospettiva del modellino (matrice salvata dal
+  // suo disegno); quando sono più lontani dell'auto dalla telecamera, la sagoma dell'auto (ellisse) li copre.
+  _smokeSync() {
+    const on = this._settings.smoke3d !== false && this._3d && this._g3 && this._g3ok;
+    if (!on) {
+      cancelAnimationFrame(this._smokeRaf); this._smokeRaf = 0; this._smokeP = [];
+      this.$("map3d")?.querySelector(".smokecv")?.remove();
+      return;
+    }
+    if (this._smokeRaf) return;
+    const wrap = this.$("map3d");
+    let cv = wrap.querySelector(".smokecv");
+    if (!cv) {
+      cv = document.createElement("canvas");
+      cv.className = "smokecv";
+      cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1";
+      wrap.appendChild(cv);
+    }
+    const ctx = cv.getContext("2d");
+    const P = (this._smokeP = []);
+    let lastEmit = 0, lastT = performance.now();
+    const frame = (now) => {
+      this._smokeRaf = requestAnimationFrame(frame);
+      const g = this._g3;
+      const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+      if (!g || !this._3d) return;
+      const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+      if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const car = this._car3d;
+      // (la matrice resta valida anche da fermi: la mappa ridisegna il modellino a ogni suo movimento)
+      const M = car?.visible ? this._carProjM : null;
+      const v = this._veh3dPos?.();
+      if (!M || !v || !Number.isFinite(v.lat)) { P.length = 0; return; } // solo col modellino 3D dell'auto
+      const proj = (lon, lat, up) => {
+        const m = NAVML.MercatorCoordinate.fromLngLat([lon, lat], (this._carProjElev || 0) + up);
+        const x = M[0] * m.x + M[4] * m.y + M[8] * m.z + M[12], y = M[1] * m.x + M[5] * m.y + M[9] * m.z + M[13];
+        const w = M[3] * m.x + M[7] * m.y + M[11] * m.z + M[15];
+        return w > 0 ? [((x / w + 1) / 2) * W, ((1 - y / w) / 2) * H, w] : null;
+      };
+      const carM = car.meters || 2;
+      const kx = 111320 * Math.cos((v.lat * Math.PI) / 180);
+      const dir = ((v.dir || 0) * Math.PI) / 180;
+      const spd = this._nav ? (this._nav.speed || 0) : (this._meSpeed || 0); // m/s
+      // emissione: dal retro, un po' a destra (scarico), più fitta in movimento
+      const moving = spd > 1.5;
+      const every = moving ? 60 : 320; // da fermo: metà degli sbuffi
+      if (now - lastEmit > every && P.length < 140) {
+        lastEmit = now;
+        const back = -2.35 * carM, side = 0.55 * carM;
+        const ex = back * Math.sin(dir) + side * Math.cos(dir), ny = back * Math.cos(dir) - side * Math.sin(dir);
+        // in movimento: soffiato fuori con forza all'indietro, corre basso e lontano, rallenta, poi sale allargandosi.
+        // Da fermo: un filo leggero che esce piano e sale subito (metà dell'effetto: metà sbuffi, metà intensità)
+        const push = moving ? 3.6 + Math.random() : 0.8;
+        P.push({ lon: v.lon + ex / kx, lat: v.lat + ny / 111320, up: 0.3 * carM, r: (moving ? 0.22 : 0.35) * carM, age: 0,
+          moving, life: (moving ? 2.2 : 1.6) + Math.random() * 0.8,
+          vx: -Math.sin(dir) * push * carM + (Math.random() - 0.5) * (moving ? 0.6 : 0.5) * carM,
+          vy: -Math.cos(dir) * push * carM + (Math.random() - 0.5) * (moving ? 0.6 : 0.5) * carM,
+          vup: (moving ? 0.05 : 1.0 + Math.random() * 0.6) * carM, a: moving ? 0.7 : 0.28 });
+      }
+      // profondità dell'auto e sua sagoma (per coprire il fumo che le sta dietro)
+      const cc = proj(v.lon, v.lat, 0);
+      const eA = 2.35 * carM, eB = 1.05 * carM, eH = 1.8 * carM;
+      const pts = [];
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * 2 * Math.PI, t = a - dir, rr = 1 / Math.sqrt((Math.cos(t) / eA) ** 2 + (Math.sin(t) / eB) ** 2);
+        for (const up of [0, eH]) { const q = proj(v.lon + (Math.sin(a) * rr) / kx, v.lat + (Math.cos(a) * rr) / 111320, up); if (q) pts.push(q); }
+      }
+      pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lo = [], hi = [];
+      for (const q of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+      for (let i = pts.length - 1; i >= 0; i--) { const q = pts[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+      const hull = lo.slice(0, -1).concat(hi.slice(0, -1));
+      const draw = (behind) => {
+        for (const q of P) {
+          const s = proj(q.lon, q.lat, q.up);
+          if (!s || !cc || (s[2] > cc[2]) !== behind) continue;
+          const s2 = proj(q.lon + q.r / kx, q.lat, q.up);
+          const rp = s2 ? Math.max(1.5, Math.hypot(s2[0] - s[0], s2[1] - s[1])) : 4;
+          const k = q.age / q.life, al = q.a * (1 - k) * Math.min(1, k / 0.08 + 0.2);
+          const gr = ctx.createRadialGradient(s[0], s[1], 0, s[0], s[1], rp);
+          const c = this._nightOn ? "170,170,178" : "95,95,102"; // grigio fumo: scuro di giorno (sul terreno chiaro), chiaro di notte
+          gr.addColorStop(0, `rgba(${c},${al.toFixed(3)})`); gr.addColorStop(1, `rgba(${c},0)`);
+          ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(s[0], s[1], rp, 0, 7); ctx.fill();
+        }
+      };
+      // prima quelli dietro l'auto (coperti dalla sua sagoma), poi quelli davanti
+      ctx.save();
+      if (hull.length > 2) { ctx.beginPath(); ctx.rect(0, 0, W, H); hull.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.clip("evenodd"); }
+      draw(true);
+      ctx.restore();
+      draw(false);
+      // movimento: salgono, si allargano, si spostano un po'; poi spariscono
+      for (let i = P.length - 1; i >= 0; i--) {
+        const q = P[i];
+        q.age += dt;
+        if (q.age >= q.life) { P.splice(i, 1); continue; }
+        q.lon += (q.vx * dt) / kx; q.lat += (q.vy * dt) / 111320;
+        if (q.moving) {
+          const drag = Math.exp(-2.4 * dt); q.vx *= drag; q.vy *= drag; // la spinta si esaurisce…
+          q.vup += 1.3 * carM * dt;                                      // …e intanto prende a salire
+          q.r += (0.5 + 1.4 * (q.age / q.life)) * carM * dt;            // piccolo all'uscita, poi si allarga
+        } else q.r += 1.3 * carM * dt;
+        q.up += q.vup * dt;
+      }
+    };
+    this._smokeRaf = requestAnimationFrame(frame);
   }
 
   // spegne il debug qui e, tramite la memoria condivisa, anche sullo schermo dell'auto (entro pochi secondi)
@@ -10119,6 +10232,7 @@ class NavigatorPanel extends HTMLElement {
           [["m300", "300 m"], ["m500", "500 m"], ["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
             `<option value="${v}" ${(s.bldDist || "medi") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
         ${sw("wx3d", "Pioggia, neve e nebbia in 3D", "Animazioni sulla vista 3D quando nella zona piove, nevica o c'è nebbia (adesso o prevista sul percorso). Spegnile se la guida rallenta")}
+        ${sw("smoke3d", "Fumo dello scarico", "Sbuffi di fumo grigio dietro il mezzo 3D: pochi da fermo, di più mentre vai")}
         ${sw("radar3d", "Radar", "Un fascio verde gira lentamente attorno al tuo mezzo, fino a 150 m, come sullo schermo di un radar; gli edifici che tocca si accendono (con \"Edifici fino a\" limitato)")}
         ${sw("names3d", "Nomi dei paesi in 3D", "Il nome di città, paesi e frazioni a grandi lettere bianche in rilievo, sopra il paese e sempre girate verso di te")}
         ${sw("clouds3d", "Nuvole in 3D", "In cielo, a 1–2 km di quota, tante quante la nuvolosità prevista nella zona (Open-Meteo); grigie dove piove")}
@@ -10221,6 +10335,7 @@ class NavigatorPanel extends HTMLElement {
       s[el.dataset.s] = el.checked;
       this._saveSettings();
       if (el.dataset.s === "radar3d") this._radarSync();
+      if (el.dataset.s === "smoke3d") this._smokeSync();
       if (el.dataset.s === "veh3d") { this._me3d?.remove(); this._me3d = null; this._drawVeh3d(); this._drawMe3d(); this._schedule3d(); }
       if (el.dataset.s === "autoDest") { this._idleWatchSync(); if (!el.checked) this._autoDestHide(); }
       if (el.dataset.s === "clouds3d") { this._cloudKey = null; this._scheduleClouds(true); }
