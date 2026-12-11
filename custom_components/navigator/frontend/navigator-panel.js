@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.50";
+const PANEL_VERSION = "1.27.51";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7826,7 +7826,9 @@ class NavigatorPanel extends HTMLElement {
       ctx.clearRect(0, 0, W, H);
       let p = this._veh3dPos?.();
       if (!Number.isFinite(p?.lat)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
-      const R = 150; // corto: solo attorno all'auto (più lungo la punta finiva oltre l'orizzonte e si deformava)
+      // lunghezza in proporzione al modellino (che cresce allontanandosi): da vicino corto, sempre dentro lo schermo
+      const carM = this._car3d?.meters || this._car3dMeters?.(g.getZoom()) || 2;
+      const R = Math.min(150, Math.max(35, 22 * carM));
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
       // proiezione: quella del modellino 3D (stessa matrice e quota), altrimenti quella della mappa
       const M = this._car3d?.visible && performance.now() - (this._carProjAt || 0) < 3000 ? this._carProjM : null;
@@ -7844,7 +7846,7 @@ class NavigatorPanel extends HTMLElement {
       // solo il fascio con la sua scia, che parte da sotto l'auto (posizione del mezzo mostrato)
       // il fulcro resta l'auto, ma il disegno comincia fuori dal mezzo (R0): sopra l'auto sembrava finto
       // appena oltre il modellino: è lungo ~4,5 m × l'ingrandimento (c.meters, fino a 9 a zoom bassi), metà più margine
-      const R0 = Math.max(6, 2.7 * (this._car3d?.meters || this._car3dMeters?.(g.getZoom()) || 2) + 2);
+      const R0 = 2.4 * carM + 0.5; // appena fuori dalla sagoma (metà del modellino lungo ~4,5 m × ingrandimento)
       const tail = 0.9, steps = 18;
       for (let i = 0; i < steps; i++) {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
