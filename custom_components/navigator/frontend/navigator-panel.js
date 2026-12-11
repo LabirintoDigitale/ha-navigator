@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.39";
+const PANEL_VERSION = "1.27.40";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7815,12 +7815,12 @@ class NavigatorPanel extends HTMLElement {
       try { g.setFilter(id, f); } catch (e) { err = String(e.message || e); this._dl?.(`edifici: limite non applicato (${err})`); }
     }
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
-    if (this._debug && (this._bldMsgR !== `${R}${!!near}` || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
-      this._bldMsgR = `${R}${!!near}`;
+    if (this._debug && (this._bldMsgR !== `${R}${!!near}${n > 0}` || err)) { // prova: una volta per scelta, con la versione e cosa ha la mappa
+      this._bldMsgR = `${R}${!!near}${n > 0}`;
       let got = "";
       try { got = JSON.stringify(g.getFilter("bld") || null).slice(0, 40); } catch (e) { got = "?"; }
       const ml = NAVML?.getVersion?.() || "?";
-      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · ${near ? `vicini ${n} in ${ms} ms` : `filtro ${got}`}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
+      const line = `edifici: pannello ${PANEL_VERSION} · ${this._isCarScreen() ? "schermo dell'auto" : "telefono"} · MapLibre ${ml} · ${R ? `${R} m` : "tutti"} · ${near ? `vicini ${n} in ${ms} ms` : `filtro ${got}`} · ${this._bldInfo || ""}${err ? ` · ERRORE ${err.slice(0, 120)}` : ""}`;
       this._msg(`🐞 ${line}`);
       this._alog?.(line); // anche nel "Registro degli add-on" delle impostazioni (Debug), da copiare
     }
@@ -7849,6 +7849,7 @@ class NavigatorPanel extends HTMLElement {
       const mx = (p.lon + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + (p.lat * Math.PI) / 360)) / Math.PI) / 2;
       const mPerWorld = 40075016.7 * Math.cos((p.lat * Math.PI) / 180);
       let any = false;
+      const info = []; // per la prova (debug): riquadri guardati e quanti edifici hanno
       for (const t of tiles) {
         const c = t.tileID?.canonical, fi = t.latestFeatureIndex;
         if (!c || !fi?.loadVTLayers) continue;
@@ -7861,7 +7862,9 @@ class NavigatorPanel extends HTMLElement {
         const rr = R / span;
         if (tx + rr < 0 || tx - rr > 1 || ty + rr < 0 || ty - rr > 1) continue; // il cerchio non lo tocca
         done.add(key);
-        const L = fi.loadVTLayers().building;
+        const vt = fi.loadVTLayers();
+        const L = vt.building;
+        info.push(`${key}:${L ? L.length : `no(${Object.keys(vt).slice(0, 6).join(",")})`}`);
         if (!L) continue;
         const ext = L.extent || 4096, px = tx * ext, py = ty * ext, r2 = (rr * ext) ** 2;
         for (let i = 0; i < L.length; i++) {
@@ -7875,7 +7878,9 @@ class NavigatorPanel extends HTMLElement {
           out.push({ type: "Feature", properties: gj.properties, geometry: gj.geometry });
         }
       }
-      return any ? out : null;
+      this._bldInfo = `riquadri ${tiles.length}, toccati ${info.join(" ") || "nessuno"}`;
+      // nessun edificio trovato: meglio il filtro (che almeno li mostra) che una mappa senza edifici
+      return any && out.length ? out : null;
     } catch (e) { this._dl?.(`edifici: lettura riquadri non riuscita (${e.message || e})`); return null; }
   }
 
