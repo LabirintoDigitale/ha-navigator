@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.20";
+const PANEL_VERSION = "1.27.21";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -788,7 +788,7 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -2787,6 +2787,7 @@ class NavigatorPanel extends HTMLElement {
     // tasto mute nella barra delle indicazioni (delega: la barra viene ridisegnata a ogni posizione)
     this.$("navtop").addEventListener("click", (e) => {
       if (e.target.closest('[data-a="mute"]')) { e.stopPropagation(); this._toggleMuteGuide(); }
+      if (e.target.closest('[data-a="mutealarm"]')) { e.stopPropagation(); this._toggleMuteAlarm(); }
     });
     this._ro = new ResizeObserver(() => this._relayout());
     this._ro.observe($("mapwrap"));
@@ -3864,6 +3865,9 @@ class NavigatorPanel extends HTMLElement {
       <div class="note">Linee sulla mappa con una freccia: passandoci sopra nel verso della freccia Home Assistant riceve l'evento
         <code>navigator_passaggio</code> ed esegue l'azione scelta. Per aggiungerne una: tieni premuto sulla mappa →
         <b>⚡ Automatizza al passaggio</b>.</div>
+      <label class="line"><span>Voce degli automatismi<div class="note">"Barriera geografica attivata" e "Attivo …" dei pulsanti all'arrivo.
+        È a parte: non la zittiscono né il tasto della voce delle indicazioni né quello degli allarmi</div></span>
+        <span class="sw"><input type="checkbox" data-s="gateVoice" ${this._settings.gateVoice !== false ? "checked" : ""}><i></i></span></label>
       ${gs.length ? gs.map((g, i) => `<div class="line" style="gap:6px;align-items:center">
         <span style="flex:1;min-width:0"><b>${esc(g.name || "Passaggio")}</b>
           <div class="note">${this._gateActs(g).map((x) => `→ ${esc(nameOf(x.action))}: ${esc((GATE_VERB[x.service] || GATE_VERB[GATE_SVC[x.action.split(".")[0]]?.[0]] || "").replace(/^\S+ /, ""))}`).join("<br>") || "solo l'evento"}</div></span>
@@ -4057,7 +4061,7 @@ class NavigatorPanel extends HTMLElement {
     this._dl?.(`passaggio: ${g.name} (${why})`);
     // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
     this._hass.callWS({ type: "navigator/gate_pass", id: g.id })
-      .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); this._speak("Barriera geografica attivata", true, true); })
+      .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); if (this._settings.gateVoice !== false) this._speak("Barriera geografica attivata", true, true); })
       .catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
   }
 
@@ -5490,7 +5494,7 @@ class NavigatorPanel extends HTMLElement {
     }
     const kmh = nav.speed != null ? nav.speed * 3.6 : null;
     nav.over = nav.limit != null && kmh != null && kmh > nav.limit + Math.max(3, nav.limit * 0.05);
-    if (nav.over && this._settings.beep && Date.now() - (nav.lastBeep || 0) > 5000) {
+    if (nav.over && this._settings.beep && !this._settings.muteAlarm && Date.now() - (nav.lastBeep || 0) > 5000) {
       nav.lastBeep = Date.now();
       this._beep();
     }
@@ -8738,8 +8742,8 @@ class NavigatorPanel extends HTMLElement {
     if (!nav.camsDone.has(next.id) && to > 40) {
       nav.camsDone.add(next.id);
       const P = PHRASES[this._settings.lang];
-      if (this._settings.voice) this._speak(`${P.camera(spokenDist(to, this._settings.lang))}${next.maxspeed ? `, ${P.limit(next.maxspeed)}` : ""}`, true);
-      if (this._settings.beep) { this._beep(); setTimeout(() => this._beep(), 600); }
+      if (this._settings.voice && !this._settings.muteAlarm) this._speak(`${P.camera(spokenDist(to, this._settings.lang))}${next.maxspeed ? `, ${P.limit(next.maxspeed)}` : ""}`, true);
+      if (this._settings.beep && !this._settings.muteAlarm) { this._beep(); setTimeout(() => this._beep(), 600); }
     }
   }
 
@@ -9417,6 +9421,15 @@ class NavigatorPanel extends HTMLElement {
     this._saveSettings();
     if (this._nav) this._renderNav();
     this._msg(this._settings.muteGuide ? "🔇 Voce delle indicazioni disattivata (gli avvisi restano)" : "🔊 Voce delle indicazioni attivata");
+  }
+
+  // zittisce o riattiva gli allarmi: beep del fuori limite, avviso autovelox (voce e beep), avvisi meteo a voce.
+  // Le indicazioni di marcia e la voce degli automatismi non cambiano (hanno i loro comandi)
+  _toggleMuteAlarm() {
+    this._settings.muteAlarm = !this._settings.muteAlarm;
+    this._saveSettings();
+    if (this._nav) this._renderNav();
+    this._msg(this._settings.muteAlarm ? "🔕 Allarmi zittiti (velocità, autovelox, meteo)" : "🔔 Allarmi attivati");
   }
 
   // servizi notify dell'app Companion (mobile_app_…): prima quello del telefono della propria persona
@@ -10200,6 +10213,11 @@ class NavigatorPanel extends HTMLElement {
     // a destra della barra: il cartello del limite di velocità e il tasto per zittire SOLO la voce delle indicazioni
     let right = "";
     if (nav.limit) right += `<span class="lim" title="Limite di velocità">${nav.limit}</span>`;
+    { // allarmi (fuori limite, autovelox, meteo): beep e avvisi a voce
+      const am = !!this._settings.muteAlarm;
+      right += `<button class="navmute" data-a="mutealarm"
+        title="${am ? "Allarmi zittiti — tocca per riattivarli" : "Zittisci gli allarmi (velocità, autovelox, meteo)"}">${am ? "🔕" : "🔔"}</button>`;
+    }
     if (this._settings.voice) {
       const muted = !!this._settings.muteGuide;
       right += `<button class="navmute" data-a="mute"
@@ -10685,7 +10703,7 @@ class NavigatorPanel extends HTMLElement {
       // a voce, sempre (anche con le indicazioni vocali spente): "Attivo cancello est"
       const word = { it: "Attivo", en: "Activating", de: "Aktiviere", fr: "J'active", es: "Activo" }[this._settings.lang] || "Attivo";
       this._unlockAudio?.();
-      this._speak(`${word} ${String(st?.attributes?.friendly_name || id).toLowerCase()}`, true, true);
+      if (this._settings.gateVoice !== false) this._speak(`${word} ${String(st?.attributes?.friendly_name || id).toLowerCase()}`, true, true);
     } catch (e) {
       this._msg(`Comando non riuscito: ${e.message || e}`);
     }
@@ -10847,7 +10865,7 @@ class NavigatorPanel extends HTMLElement {
       this._navPopup("warn", `<span class="wxi" style="width:40px;height:40px">${wxIcon(w.kind)}</span>`, `${esc(w.txt)} ${to < 300 ? "in questa zona" : `tra ${fmtDist(to)}`}${p.temp != null ? `<br><b>${Math.round(p.temp)} °C</b>` : ""}`, 6000);
       const say = w.kind === "chill" ? "possibile ghiaccio" : w.txt.toLowerCase();
       // già lì (meno di 300 m): "qui", non "tra 0 metri"
-      this._speak(to < 300 ? `Attenzione: ${say} in questa zona`
+      if (!this._settings.muteAlarm) this._speak(to < 300 ? `Attenzione: ${say} in questa zona`
         : `Attenzione: ${say} tra ${fmtDist(to).replace("km", "chilometri").replace(" m", " metri")}`);
       break;
     }
