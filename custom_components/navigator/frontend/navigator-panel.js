@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.48";
+const PANEL_VERSION = "1.27.49";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7829,17 +7829,19 @@ class NavigatorPanel extends HTMLElement {
       const at = (ang, r) => { const q = g.project([p.lon + (Math.sin(ang) * r) / kx, p.lat + (Math.cos(ang) * r) / 111320]); return [q.x, q.y]; };
       const ang = ((now / 1000) * 0.6) % (2 * Math.PI); // lento: un giro ogni ~10 s (angolo da nord, in senso orario)
       // solo il fascio con la sua scia, che parte da sotto l'auto (posizione del mezzo mostrato)
-      const o = g.project([p.lon, p.lat]);
+      // il fulcro resta l'auto, ma il disegno comincia fuori dal mezzo (R0): sopra l'auto sembrava finto
+      const R0 = 10;
       const tail = 0.9, steps = 18;
       for (let i = 0; i < steps; i++) {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
-        ctx.beginPath(); ctx.moveTo(o.x, o.y);
-        for (let k = 0; k <= 3; k++) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R); ctx.lineTo(x, y); } // arco, non corda
+        ctx.beginPath();
+        for (let k = 0; k <= 3; k++) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } // arco esterno
+        for (let k = 3; k >= 0; k--) { const [x, y] = at(a0 + (a1 - a0) * (k / 3), R0); ctx.lineTo(x, y); } // arco interno
         ctx.closePath();
         ctx.fillStyle = `rgba(80,255,140,${(0.34 * (1 - i / steps)).toFixed(3)})`; ctx.fill();
       }
-      const [ex, ey] = at(ang, R);
-      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(ex, ey);
+      const [sx, sy] = at(ang, R0), [ex, ey] = at(ang, R);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
       ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.shadowColor = "#5dff9a"; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
       // edifici: 10 volte al secondo, accesi quando il fascio passa e poi sfumano (solo con "Edifici fino a" limitato)
       if (now - lastLit > 100 && this._radarPts?.length && g.getSource("bldnear")) {
