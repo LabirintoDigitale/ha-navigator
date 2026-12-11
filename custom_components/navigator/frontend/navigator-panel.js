@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.52";
+const PANEL_VERSION = "1.27.53";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7832,9 +7832,9 @@ class NavigatorPanel extends HTMLElement {
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
       // proiezione: quella del modellino 3D (stessa matrice e quota), altrimenti quella della mappa
       const M = this._car3d?.visible && performance.now() - (this._carProjAt || 0) < 3000 ? this._carProjM : null;
-      const projLL = (lon, lat) => {
+      const projLL = (lon, lat, up = 0) => {
         if (M) {
-          const m = NAVML.MercatorCoordinate.fromLngLat([lon, lat], this._carProjElev || 0);
+          const m = NAVML.MercatorCoordinate.fromLngLat([lon, lat], (this._carProjElev || 0) + up);
           const x = M[0] * m.x + M[4] * m.y + M[8] * m.z + M[12], y = M[1] * m.x + M[5] * m.y + M[9] * m.z + M[13];
           const w = M[3] * m.x + M[7] * m.y + M[11] * m.z + M[15];
           if (w > 0) return [((x / w + 1) / 2) * W, ((1 - y / w) / 2) * H];
@@ -7848,6 +7848,31 @@ class NavigatorPanel extends HTMLElement {
       // appena oltre il modellino: è lungo ~4,5 m × l'ingrandimento (c.meters, fino a 9 a zoom bassi), metà più margine
       const R0 = 2.4 * carM + 0.5; // appena fuori dalla sagoma (metà del modellino lungo ~4,5 m × ingrandimento)
       const tail = 0.9, steps = 18;
+      // L'auto 3D è alta: quando il fascio va dalla parte opposta alla telecamera passa DIETRO l'auto, che lo deve
+      // coprire. Si toglie dal disegno la sagoma dell'auto sullo schermo (8 spigoli del suo ingombro, a terra e in alto).
+      ctx.save();
+      const camB = (g.getBearing() * Math.PI) / 180;
+      let dB = ((ang - tail / 2 - camB) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+      if (M && Math.abs(dB) < Math.PI / 2 + 0.6) {
+        const dir = ((this._veh3dPos?.()?.dir || 0) * Math.PI) / 180;
+        const hl = 2.5 * carM, hw = 1.1 * carM, hh = 2.0 * carM; // metà lunghezza, metà larghezza, altezza (con margine)
+        const pts = [];
+        for (const [fx, fy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const ex = fx * hl * Math.sin(dir) + fy * hw * Math.cos(dir), ny = fx * hl * Math.cos(dir) - fy * hw * Math.sin(dir);
+          for (const up of [0, hh]) pts.push(projLL(p.lon + ex / kx, p.lat + ny / 111320, up));
+        }
+        // inviluppo convesso dei punti sullo schermo
+        pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+        const lo = [], hi = [];
+        for (const q of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+        for (let i = pts.length - 1; i >= 0; i--) { const q = pts[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+        const hull = lo.slice(0, -1).concat(hi.slice(0, -1));
+        ctx.beginPath(); ctx.rect(0, 0, W, H);
+        hull.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.clip("evenodd");
+      }
       for (let i = 0; i < steps; i++) {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
         ctx.beginPath();
@@ -7859,6 +7884,7 @@ class NavigatorPanel extends HTMLElement {
       const [sx, sy] = at(ang, R0), [ex, ey] = at(ang, R);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
       ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.shadowColor = "#5dff9a"; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.restore();
       // edifici: 10 volte al secondo, accesi quando il fascio passa e poi sfumano (solo con "Edifici fino a" limitato)
       if (now - lastLit > 100 && this._radarPts?.length && g.getSource("bldnear")) {
         lastLit = now;
