@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.32";
+const PANEL_VERSION = "1.27.33";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7818,6 +7818,10 @@ class NavigatorPanel extends HTMLElement {
       g.getSource("bldnear").setData({ type: "FeatureCollection", features: out });
     }
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
+    if (this._debug) { // prova: si vede sullo schermo (anche in auto) quale versione gira e cosa ha fatto
+      const v = (id) => (g.getLayer(id) ? g.getLayoutProperty(id, "visibility") || "visible" : "–");
+      this._msg(`🐞 ${PANEL_VERSION} · edifici ${R ? `fino a ${R} m: ${n}` : "tutti"} · bld ${v("bld")} · vicini ${v("bldnear")}`);
+    }
     // con il debug attivo un cerchio tratteggiato mostra fin dove arrivano gli edifici
     try {
       const ring = this._debug && R ? [...Array(65)].map((_, i) => { const a = (i / 64) * 2 * Math.PI;
