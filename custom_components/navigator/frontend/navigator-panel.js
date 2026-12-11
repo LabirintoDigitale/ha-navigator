@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.33";
+const PANEL_VERSION = "1.27.34";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6309,7 +6309,6 @@ class NavigatorPanel extends HTMLElement {
       // edifici vicini (limite di distanza): stessi colori, da una sorgente scelta qui (vedi _bldDistSync)
       if (!g.getSource("bldnear")) {
         g.addSource("bldnear", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        g.on("sourcedata", (e) => { if (e.sourceId === "ofm" && e.tile && this._bldNearOn) this._bldDistLater(); });
       }
       g.addLayer({ id: "bldnear", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" },
         paint: this._bldPaint(style) }, "lines");
@@ -7792,35 +7791,22 @@ class NavigatorPanel extends HTMLElement {
     if (!force && at && at.R === R && (R === 0 || distM([at.lat, at.lon], [p.lat, p.lon]) < R / 4)) return;
     if (!force && at && performance.now() - at.t < 2000) { this._bldDistLater(); return; }
     this._bldDistAt = { lat: p.lat, lon: p.lon, R, t: performance.now() };
-    this._bldNearOn = R > 0;
-    const vis = (id, on) => { if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } } };
+    // (la scelta degli edifici vicini nel pannello leggeva tutti gli edifici caricati e bloccava l'app: tolta)
+    this._bldNearOn = false;
+    const n = 0;
     const heavy = this._g3heavyOn !== false;
-    vis("bld", !R && heavy); vis("bld-roof", !R && heavy);
-    vis("bldnear", !!R && heavy); vis("bldnear-roof", !!R && heavy);
-    let n = 0;
-    if (R && g.getSource("bldnear")) {
-      let fs = [];
-      try { fs = g.querySourceFeatures("ofm", { sourceLayer: "building" }); } catch (e) { fs = []; }
-      const kx = 111320 * Math.cos((p.lat * Math.PI) / 180), R2 = R * R, seen = new Set(), out = [];
-      for (const f of fs) {
-        const gm = f.geometry;
-        const ring = gm?.type === "Polygon" ? gm.coordinates[0] : gm?.type === "MultiPolygon" ? gm.coordinates[0]?.[0] : null;
-        if (!ring?.length) continue;
-        const [x, y] = ring[0];
-        const dx = (x - p.lon) * kx, dy = (y - p.lat) * 111320;
-        if (dx * dx + dy * dy > R2) continue;
-        const key = `${x.toFixed(6)},${y.toFixed(6)},${ring.length}`; // lo stesso edificio da due riquadri
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ type: "Feature", properties: f.properties, geometry: gm });
-      }
-      n = out.length;
-      g.getSource("bldnear").setData({ type: "FeatureCollection", features: out });
+    for (const [id, on] of [["bld", heavy], ["bld-roof", heavy], ["bldnear", false], ["bldnear-roof", false]]) {
+      if (g.getLayer(id)) { try { g.setLayoutProperty(id, "visibility", on ? "visible" : "none"); } catch (e) { /* vista ricreata */ } }
+    }
+    const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
+    for (const id of ["bld", "bld-roof"]) {
+      if (!g.getLayer(id)) continue;
+      try { g.setFilter(id, f); } catch (e) { this._dl?.(`edifici: limite non applicato (${e.message || e})`); }
     }
     this._dl?.(`edifici: fino a ${R ? `${R} m (${n})` : "tutti"} da ${p.lat.toFixed(5)},${p.lon.toFixed(5)}`);
-    if (this._debug) { // prova: si vede sullo schermo (anche in auto) quale versione gira e cosa ha fatto
-      const v = (id) => (g.getLayer(id) ? g.getLayoutProperty(id, "visibility") || "visible" : "–");
-      this._msg(`🐞 ${PANEL_VERSION} · edifici ${R ? `fino a ${R} m: ${n}` : "tutti"} · bld ${v("bld")} · vicini ${v("bldnear")}`);
+    if (this._debug && (this._bldMsgR !== R)) { // prova: una volta sola per ogni scelta, con la versione che gira
+      this._bldMsgR = R;
+      this._msg(`🐞 ${PANEL_VERSION} · edifici ${R ? `fino a ${R} m` : "tutti"}`);
     }
     // con il debug attivo un cerchio tratteggiato mostra fin dove arrivano gli edifici
     try {
