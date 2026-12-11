@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.55";
+const PANEL_VERSION = "1.27.56";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9415,7 +9415,9 @@ class NavigatorPanel extends HTMLElement {
     const up = (e) => {
       n = Math.max(0, n - 1);
       if (!wrap.classList.contains("autohid")) return;
-      if (t0 && Date.now() - t0 < 350 && Math.hypot(e.clientX - x0, e.clientY - y0) < 12) { this._autoHideShow(); arm(); }
+      // solo un tocco sulla MAPPA li fa ricomparire: premere un tasto rimasto visibile (km/h, audio, orologio…) no
+      const onMap = e.target?.closest?.("#map, #map3d") && !e.target.closest(".leaflet-marker-icon, .maplibregl-marker, .leaflet-popup, .maplibregl-popup, button, [role=\"button\"], a, input, select");
+      if (onMap && t0 && Date.now() - t0 < 350 && Math.hypot(e.clientX - x0, e.clientY - y0) < 12) { this._autoHideShow(); arm(); }
       if (n === 0) t0 = 0;
     };
     wrap.addEventListener("pointerup", up, true);
