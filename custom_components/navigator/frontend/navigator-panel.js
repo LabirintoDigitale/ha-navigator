@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.25";
+const PANEL_VERSION = "1.27.26";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -812,7 +812,7 @@ const VEHICLE_SVG = { auto: CAR_SVG, moto: motoSvg(), bici: biciSvg(), piedi: PI
 const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
-  voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati",
+  voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati", bldDist: "medi",
   poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
@@ -6274,7 +6274,9 @@ class NavigatorPanel extends HTMLElement {
           paint: this._roofPaint() }, "lines");
       }
       this._bldApplied = style;
+      this._bldDistAt = null; // livelli nuovi: il limite di distanza va rimesso
     }
+    this._bldDistSync(true);
     // luce: più radente e un po' più forte con gli stili colorati, così le facciate hanno chiari e scuri come nei navigatori
     g.setLight(this._nightOn ? { anchor: "viewport", color: "#9fb4ff", intensity: 0.25, position: [1.3, 230, 45] }
       : style === "semplici" ? { anchor: "viewport", color: "#ffffff", intensity: 0.5, position: [1.15, 210, 30] }
@@ -6821,6 +6823,7 @@ class NavigatorPanel extends HTMLElement {
       });
       g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
     }
+    this._bldDistSync(); // edifici entro la distanza scelta, seguendo il mezzo
     // icone: quelle uguali (stesso disegno, stesso punto) restano; si tolgono solo quelle sparite e si creano le nuove
     const old = this._g3markKeys || new Map();
     if (!this._g3markKeys) { for (const m of this._g3markers || []) m.remove(); }
@@ -7732,6 +7735,23 @@ class NavigatorPanel extends HTMLElement {
 
   // durante un gesto con le dita in 3D: nasconde edifici e punti di interesse (pesanti da ridisegnare a ogni fotogramma);
   // li rimette appena si molla, così la rotazione/lo spostamento resta fluido
+  // Edifici 3D solo entro una certa distanza (vicini ~1 km, medi ~2 km, lontani = tutti): filtro "distance" sugli
+  // edifici dal punto del mezzo (o dal centro della mappa). Il filtro si rimette solo quando ci si è spostati di un
+  // quarto della distanza (e al massimo ogni 2 s): ricalcolarlo costa, e gli edifici vicini restano sempre
+  _bldDistSync(force = false) {
+    const g = this._g3;
+    if (!g || !this._g3ok || !g.getLayer("bld")) return;
+    const R = { vicini: 1000, medi: 2000 }[this._settings.bldDist || "medi"] || 0;
+    const p = this._veh3dPos?.() || (() => { const c = g.getCenter(); return { lat: c.lat, lon: c.lng }; })();
+    const at = this._bldDistAt;
+    if (!force && at && at.R === R && (R === 0 || distM([at.lat, at.lon], [p.lat, p.lon]) < R / 4)) return;
+    if (!force && at && performance.now() - at.t < 2000) return;
+    if (force && at && at.R === R && R === 0) return;
+    this._bldDistAt = { lat: p.lat, lon: p.lon, R, t: performance.now() };
+    const f = R ? ["<", ["distance", { type: "Point", coordinates: [p.lon, p.lat] }], R] : null;
+    for (const id of ["bld", "bld-roof"]) { if (g.getLayer(id)) { try { g.setFilter(id, f); } catch (e) { /* versione senza "distance" */ } } }
+  }
+
   _g3Heavy(on) {
     if (this._g3heavyOn === on) return; // già in questo stato: non ritoccare lo stile (ripeterlo durante un gesto lo blocca)
     this._g3heavyOn = on;
@@ -9776,6 +9796,9 @@ class NavigatorPanel extends HTMLElement {
         ${sw("b3d", "Edifici in 3D", "Da vicino, con l'altezza degli edifici dove è nota (OpenFreeMap, dati OpenStreetMap)")}
         ${s.b3d !== false ? `<label class="line"><span>Stile degli edifici</span><select data-s="bldStyle">${
           BLD_STYLES.map(([v, n]) => `<option value="${v}" ${(s.bldStyle || "colorati") === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
+        ${s.b3d !== false ? `<label class="line"><span>Edifici fino a<div class="note">Più vicini = mappa più leggera e tocchi più pronti; il terreno e le strade restano fino all'orizzonte</div></span><select data-s="bldDist">${
+          [["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
+            `<option value="${v}" ${(s.bldDist || "medi") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
         ${sw("wx3d", "Pioggia, neve e nebbia in 3D", "Animazioni sulla vista 3D quando nella zona piove, nevica o c'è nebbia (adesso o prevista sul percorso). Spegnile se la guida rallenta")}
         ${sw("names3d", "Nomi dei paesi in 3D", "Il nome di città, paesi e frazioni a grandi lettere bianche in rilievo, sopra il paese e sempre girate verso di te")}
         ${sw("clouds3d", "Nuvole in 3D", "In cielo, a 1–2 km di quota, tante quante la nuvolosità prevista nella zona (Open-Meteo); grigie dove piove")}
@@ -9890,6 +9913,7 @@ class NavigatorPanel extends HTMLElement {
       this._saveSettings();
       if (k === "voiceStyle") { this._unlockAudio(); this._speak(PHRASES[s.lang].test, true, true); }
       if (k === "terrainEx" || k === "bldStyle") this._apply3dSettings();
+      if (k === "bldDist") this._bldDistSync(true);
       if (k === "carScale") { this._czLast = null; this._applyCarScale(); }
       if (k === "nightMode") { delete s.nightOverride; this._saveSettings(); this._applyNight(); this._syncNightBtn(); }
       if (k === "lang" && this._result && !this._nav) this._compute(false); // indicazioni nella nuova lingua
