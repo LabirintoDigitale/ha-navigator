@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.45";
+const PANEL_VERSION = "1.27.46";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -838,7 +838,7 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati", bldDist: "medi",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, radar3d: false, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -1101,6 +1101,9 @@ const TF_SANTA = `<svg viewBox="0 0 160 120"><defs> <radialGradient id="tfsn"><s
 const TF_POLICE = `<svg viewBox="0 0 140 96"><defs><radialGradient id="tfpb"><stop offset="0" stop-color="#cfe6ff"/><stop offset=".35" stop-color="#2f7dff"/><stop offset="1" stop-color="#2f7dff" stop-opacity="0"/></radialGradient><radialGradient id="tfph"><stop offset="0" stop-color="#fffbe6"/><stop offset=".4" stop-color="#ffe9a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient></defs>  <rect x="46" y="10" width="48" height="8" rx="3" fill="#20262e"/><rect x="48" y="11" width="20" height="6" rx="2" fill="#1b4fa8"/><rect x="72" y="11" width="20" height="6" rx="2" fill="#1b4fa8"/><g class="la"><circle cx="56" cy="14" r="22" fill="url(#tfpb)"/><rect x="48" y="11" width="20" height="6" rx="2" fill="#8fd0ff"/></g><g class="lb"><circle cx="84" cy="14" r="22" fill="url(#tfpb)"/><rect x="72" y="11" width="20" height="6" rx="2" fill="#8fd0ff"/></g> <path d="M34 34l10-16h52l10 16z" fill="#e9eef3" stroke="#8a96a3" stroke-width="1.2"/><path d="M40 33l8-12h44l8 12z" fill="#1d2833"/><path d="M48 23h20l-6 9H42z" fill="#3c5266" opacity=".6"/> <rect x="18" y="33" width="104" height="32" rx="9" fill="#f4f7fa" stroke="#8a96a3" stroke-width="1.2"/> <rect x="18" y="49" width="104" height="9" fill="#1f5fbf"/><text x="70" y="56.6" font-size="7.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="sans-serif" letter-spacing="1">POLIZIA</text> <rect x="46" y="38" width="48" height="8" rx="2" fill="#2b333c"/><g stroke="#56616c" stroke-width="1"><path d="M50 40h40M50 43h40"/></g> <ellipse cx="30" cy="42" rx="9" ry="5" fill="#fff8d6" stroke="#9aa5b0"/><ellipse cx="110" cy="42" rx="9" ry="5" fill="#fff8d6" stroke="#9aa5b0"/> <circle cx="30" cy="42" r="15" fill="url(#tfph)"/><circle cx="110" cy="42" r="15" fill="url(#tfph)"/> <rect x="22" y="64" width="16" height="12" rx="3" fill="#15191d"/><rect x="102" y="64" width="16" height="12" rx="3" fill="#15191d"/><rect x="50" y="60" width="40" height="6" rx="1.5" fill="#fff" stroke="#333" stroke-width=".6"/> <path d="M12 36h8v6h-8zM120 36h8v6h-8z" fill="#e9eef3" stroke="#8a96a3"/></svg>`;
 const TF_TRACTOR = `<svg viewBox="0 0 140 110"><defs><radialGradient id="tftb"><stop offset="0" stop-color="#fff3c4"/><stop offset=".35" stop-color="#ff9800"/><stop offset="1" stop-color="#ff9800" stop-opacity="0"/></radialGradient><radialGradient id="tfth"><stop offset="0" stop-color="#fffbe6"/><stop offset=".4" stop-color="#ffe9a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient></defs> <circle class="bcn" cx="70" cy="9" r="16" fill="url(#tftb)"/><rect x="66" y="6" width="8" height="7" rx="2" fill="#ffb300" stroke="#8a5a00"/> <rect x="36" y="13" width="68" height="6" rx="2" fill="#2e7d32" stroke="#1b4d1e"/> <rect x="42" y="19" width="56" height="34" fill="#a5c8d8" opacity=".45" stroke="#2b3a2b" stroke-width="2"/><path d="M42 19v34M98 19v34" stroke="#1d1d1d" stroke-width="3"/><circle cx="70" cy="40" r="6" fill="#3a2a1d"/><rect x="62" y="44" width="16" height="9" rx="3" fill="#4a6fa5"/> <g fill="#1b1b1b" stroke="#3a3a3a" stroke-width="1.5"><rect x="18" y="38" width="24" height="62" rx="9"/><rect x="98" y="38" width="24" height="62" rx="9"/></g> <g stroke="#444" stroke-width="2"><path d="M20 46h20M20 54h20M20 62h20M20 70h20M20 78h20M20 86h20M20 94h20M100 46h20M100 54h20M100 62h20M100 70h20M100 78h20M100 86h20M100 94h20"/></g> <path d="M16 42c0-8 6-12 14-12s14 4 14 12z" fill="#2e7d32" stroke="#1b4d1e"/><path d="M96 42c0-8 6-12 14-12s14 4 14 12z" fill="#2e7d32" stroke="#1b4d1e"/> <path d="M50 53h40l-3 30H53z" fill="#388e3c" stroke="#1b4d1e" stroke-width="1.3"/><g stroke="#1b4d1e" stroke-width="1.6"><path d="M57 60h26M57 65h26M57 70h26M58 75h24"/></g> <rect x="92" y="2" width="4" height="30" fill="#555"/><rect x="91" y="0" width="6" height="4" rx="1" fill="#333"/> <rect x="48" y="55" width="8" height="6" rx="2" fill="#fff8d6" stroke="#666"/><rect x="84" y="55" width="8" height="6" rx="2" fill="#fff8d6" stroke="#666"/><circle cx="52" cy="58" r="12" fill="url(#tfth)"/><circle cx="88" cy="58" r="12" fill="url(#tfth)"/> <g fill="#1b1b1b" stroke="#3a3a3a" stroke-width="1.5"><rect x="38" y="78" width="14" height="26" rx="5"/><rect x="88" y="78" width="14" height="26" rx="5"/></g> <rect x="52" y="86" width="36" height="5" fill="#424242"/><rect x="44" y="82" width="52" height="3" fill="#c62828"/></svg>`;
 const TF_BOAT = `<svg viewBox="0 0 100 100"><path d="M50 4v70" stroke="#5d4037" stroke-width="2.4"/><path d="M50 5l11 3-11 3z" fill="#e53935"/><path d="M51 10c16 10 24 30 22 58l-22 2z" fill="#fafafa" stroke="#b0bec5" stroke-width="1"/><path d="M51 28c9 4 15 8 19 12M51 46c10 3 17 6 21 9" stroke="#cfd8dc" stroke-width=".8" fill="none"/><path d="M49 14c-12 12-17 30-15 52l15 1z" fill="#e3f2fd" stroke="#90a4ae" stroke-width="1"/><path d="M30 70h40l-6 14c-4 6-24 6-28 0z" fill="#fff" stroke="#78909c" stroke-width="1.2"/><path d="M50 70v18" stroke="#b0bec5" stroke-width="1.2"/><path d="M33 78h34" stroke="#1565c0" stroke-width="3"/><path d="M42 72l-3 3M58 72l3 3" stroke="#90a4ae" stroke-width="1"/></svg>`;
+// radar 3D: gli edifici vicini toccati dal fascio si accendono di verde (stato "radar" 0..1, poi sfumano)
+const radarLit = (paint) => (paint["fill-extrusion-color"] ? { ...paint, "fill-extrusion-color": ["interpolate", ["linear"],
+  ["number", ["feature-state", "radar"], 0], 0, paint["fill-extrusion-color"], 1, "#6dffa8"] } : paint);
 // mezzi delle mappe "per gioco": rover su Marte, auto lunare con l'astronauta che saluta sulla Luna, cowboy a cavallo nel deserto
 const TF_ROVER = `<svg viewBox="0 0 150 130"><defs><linearGradient id="tfrrg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f6f4ef"/><stop offset="1" stop-color="#d9d4c7"/></linearGradient> <linearGradient id="tfrrw" x1="0" x2="1"><stop offset="0" stop-color="#3c3c3c"/><stop offset=".5" stop-color="#6b6b6b"/><stop offset="1" stop-color="#3c3c3c"/></linearGradient></defs> <g stroke="#2f2f2f" stroke-width="1"> <path d="M104 26l14-8 4 6-14 8z" fill="#5f6368"/><g stroke="#8d939a"><path d="M106 22l6 10M110 20l6 10M114 18l6 10"/></g> <path d="M36 34v12" stroke="#888" stroke-width="1.6"/><ellipse cx="36" cy="32" rx="9" ry="3.5" fill="#e0e0e0"/><path d="M28 32c4 4 12 4 16 0" fill="none" stroke="#9e9e9e"/> <path d="M94 18v28" stroke="#9e9e9e" stroke-width="1.4"/><circle cx="94" cy="17" r="1.6" fill="#ccc"/> <rect x="70" y="16" width="8" height="34" fill="#d5d8dc"/><rect x="68" y="30" width="12" height="3" fill="#a8adb3"/> <g class="head"><rect x="57" y="2" width="34" height="16" rx="3" fill="url(#tfrrg)"/><rect x="57" y="13" width="34" height="5" fill="#c9a24a"/> <circle cx="66" cy="9" r="4.2" fill="#1a2533"/><circle cx="82" cy="9" r="4.2" fill="#1a2533"/><circle cx="74" cy="7" r="2.6" fill="#0d1520"/> <circle class="eye" cx="66" cy="9" r="1.6" fill="#7fb3ff" stroke="none"/><circle class="eye" cx="82" cy="9" r="1.6" fill="#7fb3ff" stroke="none"/><circle cx="74" cy="7" r="1" fill="#ff7043" stroke="none"/></g> <rect x="34" y="46" width="82" height="28" rx="3" fill="url(#tfrrg)"/><rect x="34" y="46" width="82" height="6" fill="#c9a24a"/><path d="M34 52h82" stroke="#8a6d28"/> <rect x="40" y="56" width="16" height="10" rx="1.5" fill="#2b3440"/><rect x="94" y="56" width="16" height="10" rx="1.5" fill="#2b3440"/> <g fill="#9fb8d8" stroke="none"><circle cx="44" cy="61" r="1.8"/><circle cx="52" cy="61" r="1.8"/><circle cx="98" cy="61" r="1.8"/><circle cx="106" cy="61" r="1.8"/></g> <rect x="62" y="56" width="26" height="12" rx="2" fill="#e8e4da"/><path d="M66 60h18M66 64h18" stroke="#b8b2a3"/> <path d="M46 74l8 10h40l8-10" fill="none" stroke="#9aa0a6" stroke-width="3"/><rect x="66" y="80" width="18" height="10" rx="2" fill="#b0b5ba"/><circle cx="75" cy="85" r="3" fill="#5f6368"/> <path d="M34 66L16 86M116 66l18 20M40 70l-10 20M110 70l10 20" stroke="#8d939a" stroke-width="3.2" fill="none"/><circle cx="34" cy="66" r="2.5" fill="#aaa"/><circle cx="116" cy="66" r="2.5" fill="#aaa"/> <g><clipPath id="tfrrwb1"><rect x="26" y="84" width="16" height="24" rx="6"/></clipPath><rect x="26" y="84" width="16" height="24" rx="6" fill="url(#tfrrw)"/><g clip-path="url(#tfrrwb1)"><g class="tread" style="--st:6px"><path d="M28 72l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 78l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 84l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 90l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 96l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 102l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 108l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 114l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M28 120l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/></g></g><rect x="26" y="84" width="16" height="24" rx="6" fill="none" stroke="#2f2f2f"/><clipPath id="tfrrwb2"><rect x="108" y="84" width="16" height="24" rx="6"/></clipPath><rect x="108" y="84" width="16" height="24" rx="6" fill="url(#tfrrw)"/><g clip-path="url(#tfrrwb2)"><g class="tread" style="--st:6px"><path d="M110 72l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 78l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 84l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 90l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 96l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 102l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 108l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 114l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M110 120l6.0 2.7 6.0 -2.7" stroke="#2a2a2a" stroke-width="1.6" fill="none"/></g></g><rect x="108" y="84" width="16" height="24" rx="6" fill="none" stroke="#2f2f2f"/></g><g><clipPath id="tfrrwf1"><rect x="4" y="84" width="24" height="34" rx="8"/></clipPath><rect x="4" y="84" width="24" height="34" rx="8" fill="url(#tfrrw)"/><g clip-path="url(#tfrrwf1)"><g class="tread" style="--st:8px"><path d="M6 68l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 76l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 84l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 92l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 100l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 108l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 116l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 124l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M6 132l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/></g></g><rect x="4" y="84" width="24" height="34" rx="8" fill="none" stroke="#2f2f2f"/><clipPath id="tfrrwf2"><rect x="122" y="84" width="24" height="34" rx="8"/></clipPath><rect x="122" y="84" width="24" height="34" rx="8" fill="url(#tfrrw)"/><g clip-path="url(#tfrrwf2)"><g class="tread" style="--st:8px"><path d="M124 68l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 76l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 84l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 92l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 100l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 108l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 116l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 124l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/><path d="M124 132l10.0 3.6 10.0 -3.6" stroke="#2a2a2a" stroke-width="1.6" fill="none"/></g></g><rect x="122" y="84" width="24" height="34" rx="8" fill="none" stroke="#2f2f2f"/><circle cx="16" cy="101" r="3.5" fill="#bdbdbd" stroke="#2f2f2f"/><circle cx="134" cy="101" r="3.5" fill="#bdbdbd" stroke="#2f2f2f"/></g></g></svg>`;
 const TF_LRV = `<svg viewBox="0 0 150 130"><defs><linearGradient id="tflvz" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ffe082"/><stop offset=".45" stop-color="#d4a017"/><stop offset="1" stop-color="#8a6400"/></linearGradient></defs> <g stroke="#333" stroke-width="1"> <path d="M118 2v64" stroke="#c7c7c7" stroke-width="1.8"/> <g class="flag" stroke="none"><path d="M119 4c4-1 6 1 9 0v16c-3 1-5-1-9 0z" fill="#009246"/><path d="M128 4c3-1 5 1 8 0v16c-3 1-5-1-8 0z" fill="#fff"/><path d="M136 4c3-1 5 1 8 0v16c-3 1-5-1-8 0z" fill="#ce2b37"/></g> <path d="M100 22v26" stroke="#9e9e9e" stroke-width="1.5"/><path d="M88 22c4-8 20-8 24 0z" fill="#ededed"/><path d="M100 14v8" stroke="#aaa"/><path d="M92 21l8-6 8 6" fill="none" stroke="#c4c4c4" stroke-width=".7"/> <rect x="46" y="38" width="30" height="26" rx="4" fill="#e4e4e0"/><rect x="50" y="34" width="22" height="6" rx="2" fill="#cfcfcb"/> <g class="wave"><path d="M50 58c-9-4-14-14-12-24" stroke="#f3f3f1" stroke-width="8" stroke-linecap="round" fill="none"/><circle cx="38" cy="32" r="5.2" fill="#dadada"/></g> <path d="M44 76c0-16 7-22 17-22s17 6 17 22z" fill="#f3f3f1"/><path d="M50 62h22" stroke="#d8d8d4"/> <rect x="54" y="62" width="14" height="9" rx="1.5" fill="#c9ced3"/><circle cx="58" cy="66.5" r="1.3" fill="#d32f2f" stroke="none"/><circle cx="64" cy="66.5" r="1.3" fill="#1e88e5" stroke="none"/> <path d="M78 62l6 8" stroke="#f3f3f1" stroke-width="7" stroke-linecap="round"/> <circle cx="61" cy="42" r="13" fill="#f6f6f4"/><path d="M50 42c0-7 5-10 11-10s11 3 11 10c0 5-5 7-11 7s-11-2-11-7z" fill="url(#tflvz)"/> <path d="M53 39c2-3 5-4 8-4" stroke="#fff6c8" stroke-width="1.6" fill="none"/><rect x="58" y="28" width="6" height="3" rx="1" fill="#bbb"/> <rect x="82" y="56" width="22" height="18" rx="2" fill="#c7cbd0"/><path d="M85 61h16M85 66h16" stroke="#8a9096"/><rect x="88" y="48" width="10" height="8" rx="1.5" fill="#6d7378"/><circle cx="93" cy="52" r="2.4" fill="#1a1a1a"/> <rect x="24" y="74" width="102" height="9" fill="#a8adb2"/><path d="M24 78h102" stroke="#7d8287"/><path d="M30 83l-8 8M120 83l8 8" stroke="#8d9297" stroke-width="3"/> <clipPath id="tfllw1"><rect x="6" y="88" width="32" height="34" rx="11"/></clipPath><rect x="6" y="88" width="32" height="34" rx="11" fill="#d1c79f"/><g clip-path="url(#tfllw1)"><path d="M14.0 88v34" stroke="#8e8360" stroke-width=".7"/><path d="M22.0 88v34" stroke="#8e8360" stroke-width=".7"/><path d="M30.0 88v34" stroke="#8e8360" stroke-width=".7"/><g class="tread" style="--st:8px"><path d="M6 72h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 74l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 80h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 82l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 88h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 90l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 96h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 98l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 104h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 106l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 112h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 114l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 120h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 122l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 128h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 130l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M6 136h32" stroke="#8e8360" stroke-width=".7"/><path d="M8 138l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/></g></g><rect x="6" y="88" width="32" height="34" rx="11" fill="none" stroke="#2f2f2f"/><clipPath id="tfllw2"><rect x="112" y="88" width="32" height="34" rx="11"/></clipPath><rect x="112" y="88" width="32" height="34" rx="11" fill="#d1c79f"/><g clip-path="url(#tfllw2)"><path d="M120.0 88v34" stroke="#8e8360" stroke-width=".7"/><path d="M128.0 88v34" stroke="#8e8360" stroke-width=".7"/><path d="M136.0 88v34" stroke="#8e8360" stroke-width=".7"/><g class="tread" style="--st:8px"><path d="M112 72h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 74l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 80h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 82l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 88h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 90l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 96h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 98l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 104h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 106l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 112h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 114l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 120h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 122l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 128h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 130l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/><path d="M112 136h32" stroke="#8e8360" stroke-width=".7"/><path d="M114 138l14.0 3.6 14.0 -3.6" stroke="#6f6a5a" stroke-width="1.5" fill="none"/></g></g><rect x="112" y="88" width="32" height="34" rx="11" fill="none" stroke="#2f2f2f"/><g stroke="#333"><path d="M4 88c0-9 8-14 18-14s18 5 18 14z" fill="#9aa0a6"/><path d="M110 88c0-9 8-14 18-14s18 5 18 14z" fill="#9aa0a6"/></g></g></svg>`;
@@ -5868,6 +5871,7 @@ class NavigatorPanel extends HTMLElement {
       this._moon2d();
     }
     this._settings.view3d = this._3d;
+    setTimeout(() => this._radarSync(), 300); // radar 3D: parte o si ferma con la vista 3D
     this._saveSettings();
     this._renderAddons();
   }
@@ -6116,7 +6120,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -6317,12 +6321,12 @@ class NavigatorPanel extends HTMLElement {
           paint: this._roofPaint() }, "lines");
       }
       if (!g.getSource("bldnear")) {
-        g.addSource("bldnear", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        g.addSource("bldnear", { type: "geojson", generateId: true, data: { type: "FeatureCollection", features: [] } });
         // riquadri nuovi arrivati: si rilegge (una volta sola, a caricamento finito) se c'è un limite di distanza
         g.on("sourcedata", (e) => { if (e.sourceId === "ofm" && e.tile && (this._settings.bldDist || "medi") !== "lontani") this._bldDistLater(); });
       }
-      g.addLayer({ id: "bldnear", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: this._bldPaint(style) }, "lines");
-      if (style === "finestre") g.addLayer({ id: "bldnear-roof", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: this._roofPaint() }, "lines");
+      g.addLayer({ id: "bldnear", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: radarLit(this._bldPaint(style)) }, "lines");
+      if (style === "finestre") g.addLayer({ id: "bldnear-roof", type: "fill-extrusion", source: "bldnear", minzoom: 13, layout: { visibility: "none" }, paint: radarLit(this._roofPaint()) }, "lines");
       this._bldApplied = style;
       this._bldDistAt = null; // livelli nuovi: il limite di distanza va rimesso
     }
@@ -7787,6 +7791,86 @@ class NavigatorPanel extends HTMLElement {
 
   // durante un gesto con le dita in 3D: nasconde edifici e punti di interesse (pesanti da ridisegnare a ogni fotogramma);
   // li rimette appena si molla, così la rotazione/lo spostamento resta fluido
+  // Radar 3D (opzione in ⚙ → 3D): un fascio verde gira attorno al mezzo come sullo schermo di un radar, con i cerchi
+  // della distanza; gli edifici vicini si accendono quando il fascio ci passa sopra e si spengono piano. Disegnato su un
+  // foglio sopra la mappa (niente dati ricalcolati dalla mappa a ogni fotogramma); gli edifici con lo stato "radar".
+  _radarSync() {
+    const on = this._settings.radar3d && this._3d && this._g3 && this._g3ok;
+    if (!on) {
+      cancelAnimationFrame(this._radarRaf); this._radarRaf = 0;
+      this.$("map3d")?.querySelector(".radarcv")?.remove();
+      try { if (this._g3?.getSource("bldnear")) this._g3.removeFeatureState({ source: "bldnear" }); } catch (e) { /* niente */ }
+      this._radarLit = new Map();
+      return;
+    }
+    if (this._radarRaf) return;
+    const wrap = this.$("map3d");
+    let cv = wrap.querySelector(".radarcv");
+    if (!cv) {
+      cv = document.createElement("canvas");
+      cv.className = "radarcv";
+      cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1";
+      wrap.appendChild(cv);
+    }
+    const ctx = cv.getContext("2d");
+    let lastLit = 0;
+    const frame = (now) => {
+      this._radarRaf = requestAnimationFrame(frame);
+      const g = this._g3;
+      if (!g || !this._3d) return;
+      const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+      if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      let p = this._veh3dPos?.();
+      if (!Number.isFinite(p?.lat)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
+      const R = { m300: 300, m500: 500, vicini: 1000, medi: 1000 }[this._settings.bldDist || "medi"] || 600;
+      const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
+      const at = (ang, r) => { const q = g.project([p.lon + (Math.sin(ang) * r) / kx, p.lat + (Math.cos(ang) * r) / 111320]); return [q.x, q.y]; };
+      const ang = ((now / 1000) * 1.4) % (2 * Math.PI); // un giro ogni ~4,5 s (angolo da nord, in senso orario)
+      // cerchi della distanza
+      ctx.lineWidth = 2;
+      for (const f of [1 / 3, 2 / 3, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i <= 64; i++) { const [x, y] = at((i / 64) * 2 * Math.PI, R * f); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+        ctx.strokeStyle = "rgba(80,255,140,.35)"; ctx.stroke();
+      }
+      // settore con la scia
+      const o = g.project([p.lon, p.lat]);
+      const tail = 0.9, steps = 18;
+      for (let i = 0; i < steps; i++) {
+        const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
+        const [x0, y0] = at(a0, R), [x1, y1] = at(a1, R);
+        ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(x0, y0); ctx.lineTo(x1, y1); ctx.closePath();
+        ctx.fillStyle = `rgba(80,255,140,${(0.32 * (1 - i / steps)).toFixed(3)})`; ctx.fill();
+      }
+      const [ex, ey] = at(ang, R);
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(ex, ey);
+      ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.shadowColor = "#5dff9a"; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
+      // edifici: 10 volte al secondo, accesi quando il fascio passa e poi sfumano (solo con "Edifici fino a" limitato)
+      if (now - lastLit > 100 && this._radarPts?.length && g.getSource("bldnear")) {
+        lastLit = now;
+        const lit = this._radarLit || (this._radarLit = new Map());
+        this._radarPts.forEach((pts, id) => {
+          let best = 0;
+          for (const [lo, la] of pts) {
+            const dx = (lo - p.lon) * kx, dy = (la - p.lat) * 111320;
+            if (dx * dx + dy * dy > R * R) continue;
+            let da = (ang - Math.atan2(dx, dy)) % (2 * Math.PI);
+            if (da < 0) da += 2 * Math.PI;
+            if (da < 1.2) best = Math.max(best, 1 - da / 1.2);
+          }
+          const v = Math.round(best * 10) / 10;
+          if ((lit.get(id) || 0) !== v) {
+            lit.set(id, v);
+            try { g.setFeatureState({ source: "bldnear", id }, { radar: v }); } catch (e) { /* sorgente rifatta */ }
+          }
+        });
+      }
+    };
+    this._radarRaf = requestAnimationFrame(frame);
+  }
+
   // spegne il debug qui e, tramite la memoria condivisa, anche sullo schermo dell'auto (entro pochi secondi)
   _debugOff() {
     this._debug = false;
@@ -7822,7 +7906,13 @@ class NavigatorPanel extends HTMLElement {
     const t0 = performance.now();
     const near = R ? this._bldNearRead(g, p, R) : null;
     const ms = Math.round(performance.now() - t0);
-    if (near && near.length) { n = near.length; g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near }); }
+    if (near && near.length) {
+      n = near.length;
+      g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near });
+      // centro (primo punto) di ogni gruppo di edifici vicini, per accenderli al passaggio del fascio del radar
+      this._radarPts = near.map((f) => [f.geometry.coordinates[0][0]]);
+      this._radarLit = new Map();
+    }
     else if (R) { n = this._bldNearN || 0; this._bldDistAt = at; } // niente di nuovo: resta tutto com'era, si riprova
     if (near && near.length) this._bldNearN = n;
     this._bldNearOn = R > 0;
@@ -7902,12 +7992,10 @@ class NavigatorPanel extends HTMLElement {
             if (Math.sign(a) === outerSign) { cur = [r]; polys.push(cur); } // nuovo edificio
             else if (cur) cur.push(r); // cortile dell'edificio di prima
           }
-          const keep = [];
-          for (const poly of polys) {
+          for (const poly of polys) { // un oggetto per edificio (così il radar li accende uno per uno)
             const q = poly[0][0], dx = q.x - px, dy = q.y - py;
-            if (dx * dx + dy * dy <= r2) keep.push(poly.map((r) => r.map(toLL)));
+            if (dx * dx + dy * dy <= r2) out.push({ type: "Feature", properties: { ...f.properties }, geometry: { type: "Polygon", coordinates: poly.map((r) => r.map(toLL)) } });
           }
-          if (keep.length) out.push({ type: "Feature", properties: { ...f.properties }, geometry: { type: "MultiPolygon", coordinates: keep } });
         }
       }
       this._bldInfo = `riquadri ${tiles.length}, toccati ${info.join(" ") || "nessuno"}`;
@@ -9973,6 +10061,7 @@ class NavigatorPanel extends HTMLElement {
           [["m300", "300 m"], ["m500", "500 m"], ["vicini", "Vicini (~1 km)"], ["medi", "Medi (~2 km)"], ["lontani", "Lontani (tutti)"]].map(([v, n]) =>
             `<option value="${v}" ${(s.bldDist || "medi") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
         ${sw("wx3d", "Pioggia, neve e nebbia in 3D", "Animazioni sulla vista 3D quando nella zona piove, nevica o c'è nebbia (adesso o prevista sul percorso). Spegnile se la guida rallenta")}
+        ${sw("radar3d", "Radar", "Un fascio verde gira attorno al tuo mezzo come sullo schermo di un radar, con i cerchi della distanza; gli edifici vicini si accendono al suo passaggio (con \"Edifici fino a\" limitato)")}
         ${sw("names3d", "Nomi dei paesi in 3D", "Il nome di città, paesi e frazioni a grandi lettere bianche in rilievo, sopra il paese e sempre girate verso di te")}
         ${sw("clouds3d", "Nuvole in 3D", "In cielo, a 1–2 km di quota, tante quante la nuvolosità prevista nella zona (Open-Meteo); grigie dove piove")}
       </div>
@@ -10069,6 +10158,7 @@ class NavigatorPanel extends HTMLElement {
     wrap.querySelectorAll("input[data-s]").forEach((el) => el.addEventListener("change", () => {
       s[el.dataset.s] = el.checked;
       this._saveSettings();
+      if (el.dataset.s === "radar3d") this._radarSync();
       if (el.dataset.s === "veh3d") { this._me3d?.remove(); this._me3d = null; this._drawVeh3d(); this._drawMe3d(); this._schedule3d(); }
       if (el.dataset.s === "autoDest") { this._idleWatchSync(); if (!el.checked) this._autoDestHide(); }
       if (el.dataset.s === "clouds3d") { this._cloudKey = null; this._scheduleClouds(true); }
