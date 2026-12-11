@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.56";
+const PANEL_VERSION = "1.27.57";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2380,6 +2380,17 @@ const STYLE = `
   .addfile { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--divider-color, #ccc); border-radius: 8px;
     cursor: pointer; position: relative; margin-top: 8px; }
   .addfile input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  /* stelle di LDMHA sulla copertina della musica */
+  .aheart { position: absolute; top: 6px; right: 6px; z-index: 3; min-width: 34px; height: 34px; padding: 0 6px; border-radius: 17px; border: none;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 18px; line-height: 34px; display: flex; align-items: center; gap: 2px; cursor: pointer; }
+  .aheart.on { color: #ff4d6d; }
+  .aheart small { font-size: 12px; color: #ffd54a; font-weight: 700; }
+  .astars { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 4; background: rgba(0,0,0,.78); color: #fff;
+    border-radius: 14px; padding: 6px 10px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  .astars .ast { display: flex; gap: 2px; }
+  .astars .ast button { background: none; border: none; color: #ffd54a; font-size: 30px; line-height: 1; padding: 2px 3px; cursor: pointer; }
+  .astars .asi { font-size: 12px; opacity: .9; margin-top: 2px; }
+  .astars .asi .link { color: #9fd3ff; background: none; border: none; padding: 0; font-size: 12px; text-decoration: underline; }
   .tf-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .tf-label { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center;
     gap: 2px; background: rgba(0, 0, 0, .6); color: #fff; padding: 8px 18px; border-radius: 18px; font: 600 16px sans-serif; white-space: nowrap; }
@@ -12173,6 +12184,7 @@ class NavigatorPanel extends HTMLElement {
                 entity_picture: this._covers?.get(nn(ap.title)) || (same ? st.attributes.entity_picture : "") || "" } };
             }
           } catch (e) { /* niente */ }
+          this._ldmhaHeart(el, eid, st); // ❤ per le stelle di LDMHA, se installata
           const sk = `${eid}=${st ? st.state : "assente"}`;
           if (el._lastSt !== sk) { el._lastSt = sk; this._alog(`${a.id}: lettore ${eid}: ${st ? `stato "${st.state}"` : "non esiste in Home Assistant"}`); }
           if (el._loading && st?.state === "playing" && Date.now() - el._loading.t > 600) this._addonLoading(el, null);
@@ -14047,6 +14059,71 @@ class NavigatorPanel extends HTMLElement {
       if (!at && this._hass.states?.[ent]) { try { ok = await viaMA(); } catch (e2) { console.debug("Navigator add-on, Music Assistant:", e2); } }
       if (!ok) list.textContent = `Non disponibile: ${err.message || err}`;
     }
+  }
+
+  // Stelle di LDMHA (integrazione musicale di LabirintoDigitale, se installata): un ❤ sulla copertina del brano in
+  // ascolto; toccandolo compaiono 5 stelle per dare il proprio voto (per utente di Home Assistant, come in MusikHa) e la
+  // media di tutti. Il voto va al file che sta suonando su quel lettore (LDMHA lo chiede a Music Assistant: comandi
+  // ldmha/rating_get e ldmha/rating_set, aperti a tutti gli utenti). Brani che non sono file (radio…): niente cuore.
+  _ldmhaHeart(el, eid, st) {
+    const box = el.querySelector(".aimg");
+    if (!box) return;
+    let h = box.querySelector(".aheart");
+    const on = this._hass?.config?.components?.includes?.("ldmha") && st && !["unavailable", "off"].includes(st.state);
+    const title = st?.attributes?.media_title || "";
+    if (!on || !title) { h?.remove(); box.querySelector(".astars")?.remove(); return; }
+    const key = `${eid}|${title}|${st.attributes.media_artist || ""}`;
+    if (!h) {
+      h = document.createElement("button");
+      h.className = "aheart";
+      h.title = "Le tue stelle (LDMHA)";
+      h.addEventListener("click", (ev) => { ev.stopPropagation(); this._ldmhaStars(el, eid); });
+      box.appendChild(h);
+    }
+    const paint = (r) => {
+      if (!h.isConnected) return;
+      if (!r) { h.hidden = true; return; } // brano non votabile (non è un file della libreria)
+      h.hidden = false;
+      h.classList.toggle("on", r.mine > 0);
+      h.innerHTML = `<span>${r.mine > 0 ? "❤" : "♡"}</span>${r.mine > 0 ? `<small>${r.mine}</small>` : ""}`;
+    };
+    if (h.dataset.k === key) return;
+    h.dataset.k = key;
+    box.querySelector(".astars")?.remove();
+    h.hidden = true;
+    this._hass.callWS({ type: "ldmha/rating_get", entity_id: eid })
+      .then((r) => { if (h.dataset.k === key) { el._ldmhaR = r; paint(r); } })
+      .catch(() => { if (h.dataset.k === key) { el._ldmhaR = null; paint(null); } });
+  }
+
+  _ldmhaStars(el, eid) {
+    const box = el.querySelector(".aimg");
+    const old = box?.querySelector(".astars");
+    if (old) { old.remove(); return; } // secondo tocco sul cuore: si chiude
+    const r = el._ldmhaR || { mine: 0, avg: 0, count: 0 };
+    const p = document.createElement("div");
+    p.className = "astars";
+    const draw = (mine) => {
+      p.innerHTML = `<div class="ast">${[1, 2, 3, 4, 5].map((n) => `<button data-n="${n}" class="${n <= mine ? "on" : ""}">${n <= mine ? "★" : "☆"}</button>`).join("")}</div>
+        <div class="asi">${r.count ? `media ${String(r.avg).replace(".", ",")} ★ · ${r.count} ${r.count === 1 ? "voto" : "voti"}` : "nessun voto"}${mine ? ' · <button class="link" data-n="0">togli</button>' : ""}</div>`;
+      p.querySelectorAll("[data-n]").forEach((b) => b.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const n = +b.dataset.n;
+        draw(n);
+        try {
+          const res = await this._hass.callWS({ type: "ldmha/rating_set", entity_id: eid, stars: n });
+          const fresh = await this._hass.callWS({ type: "ldmha/rating_get", entity_id: eid }).catch(() => null);
+          el._ldmhaR = fresh || { ...r, mine: n, ...(res || {}) };
+          const h = box.querySelector(".aheart");
+          if (h) { h.dataset.k = ""; this._ldmhaHeart(el, eid, this._hass.states[eid]); }
+          this._msg(n ? `${"★".repeat(n)} salvate` : "Voto tolto");
+          setTimeout(() => p.remove(), 900);
+        } catch (e) { this._msg(`Stelle non salvate: ${e.message || e}`); }
+      }));
+    };
+    draw(r.mine || 0);
+    p.addEventListener("click", (ev) => ev.stopPropagation());
+    box.appendChild(p);
   }
 
   // stato di Home Assistant cambiato: aggiorna gli add-on che mostrano un'entità (copertina e titolo del brano)
