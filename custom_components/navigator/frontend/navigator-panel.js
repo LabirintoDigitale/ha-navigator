@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.23";
+const PANEL_VERSION = "1.27.24";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -274,6 +274,32 @@ function moonCanvas(size) {
   const c = document.createElement("canvas"); c.width = size; c.height = size; return c;
 }
 
+// I crateri si disegnano in un "worker" (un thread a parte): la pagina resta libera per i tocchi, il suono dei tasti e
+// la mappa. Il worker riceve z/x/y e densità e restituisce l'immagine già pronta per la scheda grafica.
+// Se il browser non lo permette si disegnano qui come prima.
+let moonWorker = null, moonSeq = 0;
+const moonWait = new Map();
+function moonTile(z, x, y, size, dens) {
+  if (moonWorker === null) {
+    try {
+      if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") throw new Error("niente worker");
+      const src = [moonHash, moonCrater, moonSprite, moonDraw, moonCanvas].map((f) => f.toString()).join("\n")
+        + `\nlet moonSprites = null;\nonmessage = (e) => { const { id, z, x, y, size, dens } = e.data;
+  try { const c = new OffscreenCanvas(size, size); moonDraw(c.getContext("2d"), z, x, y, size, dens); const bmp = c.transferToImageBitmap();
+    postMessage({ id, bmp }, [bmp]); } catch (err) { postMessage({ id, err: String(err) }); } };`;
+      moonWorker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      moonWorker.onmessage = (e) => { const w = moonWait.get(e.data.id); if (!w) return; moonWait.delete(e.data.id); if (e.data.bmp) w.ok(e.data.bmp); else w.ko(new Error(e.data.err)); };
+      moonWorker.onerror = () => { moonWorker = false; for (const w of moonWait.values()) w.ko(new Error("worker")); moonWait.clear(); };
+    } catch (e) { moonWorker = false; }
+  }
+  if (moonWorker) {
+    return new Promise((ok, ko) => { const id = ++moonSeq; moonWait.set(id, { ok, ko }); moonWorker.postMessage({ id, z, x, y, size, dens }); });
+  }
+  const c = moonCanvas(size);
+  moonDraw(c.getContext("2d"), z, x, y, size, dens);
+  return Promise.resolve(c.transferToImageBitmap ? c.transferToImageBitmap() : c);
+}
+
 let maplibreLoading = null;
 function loadMaplibre() {
   if (window.maplibregl) return Promise.resolve(window.maplibregl);
@@ -301,12 +327,11 @@ function loadMaplibre() {
           window.maplibregl.addProtocol("navmoon", async (params) => {
             const m = params.url.match(/navmoon:\/\/(\d+)\/(\d+)\/(\d+)\?d=(\d+)/);
             if (!m) throw new Error("riquadro non valido");
-            const c = moonCanvas(256);
-            moonDraw(c.getContext("2d"), +m[1], +m[2], +m[3], 256, +m[4] / 100);
-            // immagine pronta per la scheda grafica: niente compressione in PNG e decompressione (era la parte più lenta)
-            if (c.transferToImageBitmap) return { data: c.transferToImageBitmap() };
-            if (typeof createImageBitmap === "function") return { data: await createImageBitmap(c) };
-            const blob = await new Promise((ok2) => c.toBlob(ok2, "image/png"));
+            // immagine pronta per la scheda grafica (niente PNG), disegnata nel worker
+            let img = await moonTile(+m[1], +m[2], +m[3], 256, +m[4] / 100);
+            if (typeof ImageBitmap !== "undefined" && img instanceof ImageBitmap) return { data: img };
+            if (typeof createImageBitmap === "function") return { data: await createImageBitmap(img) };
+            const blob = await new Promise((ok2) => img.toBlob(ok2, "image/png"));
             return { data: await blob.arrayBuffer() };
           });
         } catch (e) { /* senza protocolli: Luna senza crateri in 3D */ }
@@ -2692,8 +2717,9 @@ class NavigatorPanel extends HTMLElement {
     const tickTarget = (e) => e.target.closest?.('button, [role="button"], select, a, input[type="checkbox"], input[type="radio"], .arrsq');
     // sullo schermo dell'auto il tocco arriva con un po' di ritardo e il comando ancora dopo: il "tic" parte appena il dito
     // tocca il tasto (prima di tutto il resto), così si sente subito che la pressione è stata presa
+    // (ora su tutti gli schermi: anche sul telefono, quando la mappa è impegnata, il "tic" arriva subito)
     root.addEventListener("pointerdown", (e) => {
-      if (this._settings.clickSnd === false || !this._isCarScreen()) return;
+      if (this._settings.clickSnd === false) return;
       const t = tickTarget(e);
       if (t && !t.disabled) { this._tick(); this._tickAt = Date.now(); }
     }, true);
@@ -2949,9 +2975,10 @@ class NavigatorPanel extends HTMLElement {
     if (!on || this._moonDens !== dens) { if (this._moonTiles) this._map.removeLayer(this._moonTiles); this._moonTiles = null; }
     if (!on || this._moonTiles) return;
     this._moonDens = dens;
-    const Moon = L.GridLayer.extend({ createTile(c) {
+    const Moon = L.GridLayer.extend({ createTile(c, done) {
       const t = document.createElement("canvas"); t.width = 256; t.height = 256;
-      try { moonDraw(t.getContext("2d"), c.z, c.x, c.y, 256, dens); } catch (e) { /* riquadro vuoto */ }
+      moonTile(c.z, c.x, c.y, 256, dens).then((img) => { t.getContext("2d").drawImage(img, 0, 0); img.close?.(); done(null, t); })
+        .catch(() => done(null, t)); // riquadro vuoto
       return t;
     } });
     this._moonTiles = new Moon({ maxZoom: 22, zIndex: 5 }).addTo(this._map);
