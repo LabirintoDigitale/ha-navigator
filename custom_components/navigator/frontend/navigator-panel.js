@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.49";
+const PANEL_VERSION = "1.27.50";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7181,6 +7181,8 @@ class NavigatorPanel extends HTMLElement {
         c.meters = self._car3dMeters(self._g3.getZoom()); // misura secondo lo zoom di questo fotogramma
         const mc = ml.MercatorCoordinate.fromLngLat([c.lon, c.lat], elev);
         const s = mc.meterInMercatorCoordinateUnits() * c.meters; // metri → unità mercatore (× ingrandimento)
+        // per il radar: stessa matrice e stessa quota del modellino, così il fascio parte proprio da sotto l'auto
+        self._carProjM = Array.from(tr.mercatorMatrix || mtx); self._carProjElev = elev; self._carProjAt = performance.now();
         // ricetta classica: base mercatore→schermo × [posizione · scala(Y ribaltato) · 90°X (Y-su→Z-su) · direzione]
         const base = tr.mercatorMatrix ? new THREE.Matrix4().fromArray(Array.from(tr.mercatorMatrix)) : new THREE.Matrix4().fromArray(mtx);
         const l = new THREE.Matrix4()
@@ -7826,11 +7828,23 @@ class NavigatorPanel extends HTMLElement {
       if (!Number.isFinite(p?.lat)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
       const R = 150; // corto: solo attorno all'auto (più lungo la punta finiva oltre l'orizzonte e si deformava)
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
-      const at = (ang, r) => { const q = g.project([p.lon + (Math.sin(ang) * r) / kx, p.lat + (Math.cos(ang) * r) / 111320]); return [q.x, q.y]; };
+      // proiezione: quella del modellino 3D (stessa matrice e quota), altrimenti quella della mappa
+      const M = this._car3d?.visible && performance.now() - (this._carProjAt || 0) < 3000 ? this._carProjM : null;
+      const projLL = (lon, lat) => {
+        if (M) {
+          const m = NAVML.MercatorCoordinate.fromLngLat([lon, lat], this._carProjElev || 0);
+          const x = M[0] * m.x + M[4] * m.y + M[8] * m.z + M[12], y = M[1] * m.x + M[5] * m.y + M[9] * m.z + M[13];
+          const w = M[3] * m.x + M[7] * m.y + M[11] * m.z + M[15];
+          if (w > 0) return [((x / w + 1) / 2) * W, ((1 - y / w) / 2) * H];
+        }
+        const q = g.project([lon, lat]); return [q.x, q.y];
+      };
+      const at = (ang, r) => projLL(p.lon + (Math.sin(ang) * r) / kx, p.lat + (Math.cos(ang) * r) / 111320);
       const ang = ((now / 1000) * 0.6) % (2 * Math.PI); // lento: un giro ogni ~10 s (angolo da nord, in senso orario)
       // solo il fascio con la sua scia, che parte da sotto l'auto (posizione del mezzo mostrato)
       // il fulcro resta l'auto, ma il disegno comincia fuori dal mezzo (R0): sopra l'auto sembrava finto
-      const R0 = 10;
+      // appena oltre il modellino: è lungo ~4,5 m × l'ingrandimento (c.meters, fino a 9 a zoom bassi), metà più margine
+      const R0 = Math.max(6, 2.7 * (this._car3d?.meters || this._car3dMeters?.(g.getZoom()) || 2) + 2);
       const tail = 0.9, steps = 18;
       for (let i = 0; i < steps; i++) {
         const a0 = ang - (i / steps) * tail, a1 = ang - ((i + 1) / steps) * tail;
