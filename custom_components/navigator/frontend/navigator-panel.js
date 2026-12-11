@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.40";
+const PANEL_VERSION = "1.27.41";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7867,15 +7867,32 @@ class NavigatorPanel extends HTMLElement {
         info.push(`${key}:${L ? L.length : `no(${Object.keys(vt).slice(0, 6).join(",")})`}`);
         if (!L) continue;
         const ext = L.extent || 4096, px = tx * ext, py = ty * ext, r2 = (rr * ext) ** 2;
+        // In OpenFreeMap un "edificio" è spesso un gruppo: tutti gli edifici del riquadro con la stessa altezza in un unico
+        // oggetto (multipoligono) sparso ovunque. Si separano gli edifici (anello esterno + eventuali cortili) e si
+        // tengono solo quelli vicini, convertiti qui in coordinate geografiche.
+        const toLL = (q) => { const X = (c.x + q.x / ext) / n, Y = (c.y + q.y / ext) / n;
+          return [X * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180) / Math.PI]; };
+        const area = (r) => { let a = 0; for (let k = 0, m = r.length - 1; k < r.length; m = k++) a += (r[m].x - r[k].x) * (r[m].y + r[k].y); return a; };
         for (let i = 0; i < L.length; i++) {
           const f = L.feature(i);
-          const ring = f.loadGeometry()[0];
-          const q = ring?.[0];
-          if (!q) continue;
-          const dx = q.x - px, dy = q.y - py;
-          if (dx * dx + dy * dy > r2) continue;
-          const gj = f.toGeoJSON(c.x, c.y, c.z);
-          out.push({ type: "Feature", properties: gj.properties, geometry: gj.geometry });
+          if (f.type !== 3) continue; // solo poligoni
+          const rings = f.loadGeometry();
+          let outerSign = 0, cur = null;
+          const polys = [];
+          for (const r of rings) {
+            if (r.length < 4) continue;
+            const a = area(r);
+            if (!a) continue;
+            if (!outerSign) outerSign = Math.sign(a);
+            if (Math.sign(a) === outerSign) { cur = [r]; polys.push(cur); } // nuovo edificio
+            else if (cur) cur.push(r); // cortile dell'edificio di prima
+          }
+          const keep = [];
+          for (const poly of polys) {
+            const q = poly[0][0], dx = q.x - px, dy = q.y - py;
+            if (dx * dx + dy * dy <= r2) keep.push(poly.map((r) => r.map(toLL)));
+          }
+          if (keep.length) out.push({ type: "Feature", properties: { ...f.properties }, geometry: { type: "MultiPolygon", coordinates: keep } });
         }
       }
       this._bldInfo = `riquadri ${tiles.length}, toccati ${info.join(" ") || "nessuno"}`;
