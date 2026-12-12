@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.80";
+const PANEL_VERSION = "1.27.81";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2651,8 +2651,16 @@ class NavigatorPanel extends HTMLElement {
       if (s.avoid) this._avoid = { ...this._avoid, ...s.avoid };
       if (Array.isArray(s.excluded)) this._excluded = s.excluded;
       // tipo di mappa ricordato per schermo: uno per l'auto e uno per il telefono (prima era uno solo per tutti e due)
-      this._layer = (this._isCarScreen() ? s.layerCar : s.layerPhone) || s.layer;
+      // sullo schermo dell'auto anche una per ogni auto collegata (come il logo d'avvio): auto diverse, mappe diverse
+      const ck = this._layerCarKey();
+      this._layer = (ck && s.layerByCar?.[ck]) || (this._isCarScreen() ? s.layerCar : s.layerPhone) || s.layer;
     } catch (e) { /* storage non disponibile */ }
+  }
+
+  // auto collegata (identificativo dall'app NaviHA: Bluetooth o marca/modello), solo sullo schermo dell'auto
+  _layerCarKey() {
+    if (!this._isCarScreen()) return null;
+    try { const k = this._carInfo?.()?.key; return k ? String(k).slice(0, 120) : null; } catch (e) { return null; }
   }
 
   _saveState() {
@@ -2664,6 +2672,7 @@ class NavigatorPanel extends HTMLElement {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         points: this._points, mode: this._mode, avoid: this._avoid, excluded: this._excluded, layer: this._layer, itin: !!this._itinOn,
         layerCar: car ? this._layer : old.layerCar, layerPhone: car ? old.layerPhone : this._layer,
+        layerByCar: { ...(old.layerByCar || {}), ...(this._layerCarKey() ? { [this._layerCarKey()]: this._layer } : {}) },
       }));
     } catch (e) { /* storage non disponibile */ }
   }
@@ -10365,7 +10374,7 @@ class NavigatorPanel extends HTMLElement {
       }
     } catch (e) { /* storage non disponibile */ }
     let st = {};
-    try { const s0 = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); st = { mode: s0.mode, avoid: s0.avoid, layer: s0.layer, layerCar: s0.layerCar, layerPhone: s0.layerPhone }; } catch (e) { st = {}; }
+    try { const s0 = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); st = { mode: s0.mode, avoid: s0.avoid, layer: s0.layer, layerCar: s0.layerCar, layerPhone: s0.layerPhone, layerByCar: s0.layerByCar }; } catch (e) { st = {}; }
     return { ...data, __ls: ls, __st: st };
   }
 
@@ -10405,7 +10414,7 @@ class NavigatorPanel extends HTMLElement {
         for (const [k, v] of Object.entries(ls || {})) if (NavigatorPanel.SYNC_LS.test(k) && typeof v === "string") localStorage.setItem(k, v);
         if (st && typeof st === "object") {
           const s0 = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-          for (const k of ["mode", "avoid", "layer", "layerCar", "layerPhone"]) if (st[k] != null) s0[k] = st[k];
+          for (const k of ["mode", "avoid", "layer", "layerCar", "layerPhone", "layerByCar"]) if (st[k] != null) s0[k] = st[k];
           localStorage.setItem(STORE_KEY, JSON.stringify(s0));
         }
       } catch (e) { /* storage non disponibile */ }
