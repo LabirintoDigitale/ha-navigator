@@ -250,6 +250,8 @@ esempio quelle di **[Frigate](https://frigate.video)** (serve l'integrazione Fri
   casa** (Nabu Casa o indirizzo esterno), senza aprire Frigate su internet;
 - **📷** in alto a sinistra apre l'**elenco delle telecamere** (con una piccola anteprima): toccandone una compare nella
   finestra; **‹ ›** in basso passano alla precedente e alla successiva; in guida il tasto **⟳** passa alla successiva;
+- dopo 5 secondi senza tocchi i tasti **spariscono** e resta solo il video: un tocco li fa ricomparire (non chiude);
+  con i tasti visibili, il tocco sul video chiude la finestra;
 - la telecamera scelta resta (è un'impostazione dell'add-on, come quella in ⚙ → 🧩 Add-on);
 - l'elenco mostra le telecamere dell'integrazione scritta nell'impostazione (`"integration": "frigate"`); se non ce ne
   sono, tutte le telecamere di Home Assistant;

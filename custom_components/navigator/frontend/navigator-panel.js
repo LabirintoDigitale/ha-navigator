@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.1";
+const PANEL_VERSION = "1.28.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2331,6 +2331,8 @@ const STYLE = `
   .addwin .abtns button { flex: 1 0 auto; border: none; border-radius: 6px; padding: 5px 7px; font: 600 11px sans-serif;
     background: rgba(255,255,255,.12); color: #ddd; cursor: pointer; }
   .addwin .abtns button.on { background: #1a73e8; color: #fff; }
+  /* telecamera: dopo qualche secondo senza tocchi i tasti spariscono e resta solo il video */
+  .addwin.camhide :is(.abl, .abar, .aov) { display: none; }
   .addwin .aerr { display: flex; align-items: center; justify-content: center; color: #bbb; font: 12px sans-serif; text-align: center; }
   .addrow { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--divider-color, #333); }
   .addrow .ai { flex: 1; min-width: 0; }
@@ -13019,6 +13021,8 @@ class NavigatorPanel extends HTMLElement {
       if (e.target.closest?.("button, a, select, input, .alp")) return;
       // finestra Telefono durante una chiamata (o mentre squilla): un tocco per sbaglio non la chiude
       if (el.classList.contains("phwin") && ["ringing", "offhook"].includes(this._phoneGet()?.state)) return;
+      // telecamera coi tasti nascosti: il tocco li fa ricomparire, non chiude
+      if (el._camTap?.()) return;
       this._addonClick(a, el, load);
     });
     wrap.appendChild(el);
@@ -13655,6 +13659,15 @@ class NavigatorPanel extends HTMLElement {
       else step(+b.dataset.cam);
     }));
     el._camLoad = load;
+    // tasti nascosti dopo 5 s senza tocchi; il tocco sulla finestra li fa ricomparire (e solo coi tasti visibili chiude)
+    const hideLater = () => { clearTimeout(el._camHideT); el._camHideT = setTimeout(() => el.classList.add("camhide"), 5000); };
+    el.addEventListener("pointerdown", () => { if (!el.classList.contains("camhide")) hideLater(); }, true);
+    el._camTap = () => {
+      if (!el.classList.contains("camhide")) return false;
+      el.classList.remove("camhide"); hideLater();
+      return true;
+    };
+    hideLater();
     el._entityTick = () => load(false); // stato di Home Assistant cambiato (gettone nuovo, telecamera non disponibile…)
     el._title = w.title || a.name;
     el._fmtLabel = () => name(cur()) || "—"; // in guida, ⟳ passa alla telecamera successiva
