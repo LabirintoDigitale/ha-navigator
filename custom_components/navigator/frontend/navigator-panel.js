@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.77";
+const PANEL_VERSION = "1.27.78";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2578,7 +2578,7 @@ class NavigatorPanel extends HTMLElement {
     // tasti all'arrivo visibili (prova o dopo il Ferma automatico): mostrano lo stato vero delle entità
     if (this.$ && this.$("arrbox")?.childElementCount) this._arrivalButtons(); // (prima che il pannello sia pronto this.$ non c'è)
     // punto blu legato a una persona o a un dispositivo: segue le sue posizioni nuove
-    const ms = this._me?.src && this._me.src !== "gps" ? hass.states?.[this._me.src] : null;
+    const ms = this._me?.src && this._me.src !== "gps" ? this._srcState(this._me.src) : null;
     if (ms && ms.last_updated !== this._me.upd && ms.attributes.latitude != null && this._markerLayer) {
       const at = ms.attributes; // tracker con direzione e velocità (es. app Companion): la punta segue la marcia
       this._meTurn(at.latitude, at.longitude, at.course ?? at.bearing ?? at.heading ?? null, at.speed ?? null);
@@ -4418,6 +4418,12 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _renderPoints(focusNew) {
+    // "Segui la posizione di: Partenza": cambiata la partenza, il punto blu e il mezzo vanno lì
+    // (e la voce "Partenza" dell'elenco si accende o si spegne secondo il punto A)
+    if (this._hass) setTimeout(() => {
+      if (this._points?.[0] && !this._points[0].me && this.$("srcbox")) this._renderPlanSel();
+      if (this.shadowRoot.getElementById("navsrc")?.value === "start") this._locate(false, "start");
+    }, 0);
     const box = this.$("pts");
     const n = this._points.length;
     box.innerHTML = "";
@@ -4505,7 +4511,7 @@ class NavigatorPanel extends HTMLElement {
     }
     // la posizione seguita ("Segui la posizione di") è il veicolo del mezzo scelto, come in guida (dove c'è già il suo)
     if (this._me && !this._nav) {
-      const src = this._me.src && this._me.src !== "gps" ? this._hass?.states?.[this._me.src]?.attributes?.friendly_name : "";
+      const src = this._me.src && this._me.src !== "gps" ? this._srcState(this._me.src)?.attributes?.friendly_name : "";
       // il mezzo punta nella direzione di marcia anche senza navigazione (la mappa resta col nord in alto)
       const dir = this._meDir ?? 0;
       const m = L.marker([this._me.lat, this._me.lon], { title: src ? `${src} (posizione da Home Assistant)` : "Questo dispositivo",
@@ -4552,7 +4558,7 @@ class NavigatorPanel extends HTMLElement {
   // Home Assistant (si aggiorna da solo) oppure il GPS di questo dispositivo
   _locate(fly, src = this._meSource()) {
     if (src && src !== "gps") {
-      const st = this._hass?.states?.[src];
+      const st = this._srcState(src);
       if (st?.attributes?.latitude != null) {
         this._meTurn(st.attributes.latitude, st.attributes.longitude);
         this._me = { lat: st.attributes.latitude, lon: st.attributes.longitude, src, upd: st.last_updated };
@@ -4615,6 +4621,10 @@ class NavigatorPanel extends HTMLElement {
     if (home?.attributes?.latitude != null && home.attributes.longitude != null) {
       out.push({ id: "zone.home", name: `🏠 ${home.attributes.friendly_name || "Casa"} (posizione di Home Assistant)`, ok: true });
     }
+    // partenza dell'itinerario (punto A): per pianificare da lì, il punto blu e il mezzo stanno sulla partenza
+    const a = this._points?.[0];
+    out.push({ id: "start", name: `🅰️ Partenza dell'itinerario${a && !a.me ? ` (${a.name || "punto A"})` : " (scegli prima una partenza)"}`,
+      ok: !!(a && !a.me && a.lat != null) });
     for (const [id, st] of Object.entries(this._hass?.states || {})) {
       if (!id.startsWith("person.") && !id.startsWith("device_tracker.")) continue;
       if (st.attributes.latitude == null || st.attributes.longitude == null) continue;
@@ -4625,10 +4635,21 @@ class NavigatorPanel extends HTMLElement {
     return out;
   }
 
+  // stato di una fonte della posizione: entità di Home Assistant, oppure la partenza dell'itinerario (stato finto, con
+  // "last_updated" che cambia quando cambia il punto, così chi segue la posizione si aggiorna)
+  _srcState(id) {
+    if (id === "start") {
+      const a = this._points?.[0];
+      if (!a || a.me || a.lat == null) return null;
+      return { attributes: { latitude: +a.lat, longitude: +a.lon, friendly_name: "Partenza" }, last_updated: `start:${a.lat},${a.lon}` };
+    }
+    return this._hass?.states?.[id];
+  }
+
   _myPerson(list = this._navSources()) {
     const uid = this._hass?.user?.id;
     return list.find((s) => s.id.startsWith("person.") && s.ok && this._hass.states[s.id].attributes.user_id === uid)
-      || list.find((s) => s.id.startsWith("person.") && s.ok) || list.find((s) => s.id !== "gps" && s.ok) || null;
+      || list.find((s) => s.id.startsWith("person.") && s.ok) || list.find((s) => s.id !== "gps" && s.id !== "start" && s.ok) || null;
   }
 
   _defaultNavSource(list) {
@@ -4681,7 +4702,8 @@ class NavigatorPanel extends HTMLElement {
       try { localStorage.setItem(`${STORE_KEY}-navsrc`, e.target.value); } catch (err) { /* storage non disponibile */ }
       this._srcPicked = true;
       this._idleWatchSync();
-      if (this._me) this._locate(false, e.target.value);
+      if (e.target.value === "start") this._locate(true, "start"); // sulla partenza, e la mappa ci va
+      else if (this._me) this._locate(false, e.target.value);
       if (this._result) this._renderResults();
     });
   }
@@ -4739,7 +4761,7 @@ class NavigatorPanel extends HTMLElement {
       if (sent) { this._msg("Percorso inviato ad Android Auto: la guida parte sullo schermo dell'auto"); return; }
     }
     // persona o dispositivo con una posizione vecchia: la guida partirebbe da lì (es. app Companion chiusa)
-    if (source !== "gps" && !source.startsWith("zone.") && !force) { // casa: posizione fissa, mai "vecchia"
+    if (source !== "gps" && source !== "start" && !source.startsWith("zone.") && !force) { // casa, partenza: fisse, mai "vecchie"
       const st = this._hass?.states?.[source];
       const age = st ? Date.now() - Date.parse(st.last_updated) : 0;
       if (age > STALE_MS) {
@@ -4888,7 +4910,7 @@ class NavigatorPanel extends HTMLElement {
 
   // nuova posizione dell'entità seguita (arriva con ogni aggiornamento di hass)
   _entityFix() {
-    const st = this._hass?.states?.[this._nav.source];
+    const st = this._srcState(this._nav.source);
     if (!st) return;
     const { latitude: lat, longitude: lon, gps_accuracy: acc } = st.attributes;
     if (lat == null || lon == null) return;
