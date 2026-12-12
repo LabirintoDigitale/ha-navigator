@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.74";
+const PANEL_VERSION = "1.27.75";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -11027,11 +11027,21 @@ class NavigatorPanel extends HTMLElement {
       if (i1 - i0 < 2) continue;
       for (let i = i0 + 1; i < i1; i++) hs[i] = hs[i0] + ((hs[i1] - hs[i0]) * (i - i0)) / (i1 - i0);
     }
-    const k = Math.max(1, Math.round(200 / S));
+    // media su ±80 m (prima ±200 m: nei paesi in discesa la strada restava in alto) e pendenza fino al 15% (prima 8%:
+    // le strade di montagna scendono di più e la strada scavata "volava" anche 15-20 m sopra le case)
+    const k = Math.max(1, Math.round(80 / S));
     let sm = hs.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(hs.length - 1, i + k); j++) { sum += hs[j]; n++; } return sum / n; });
-    const dmax = S * 0.08; // pendenza massima 8%
+    const dmax = S * 0.15; // pendenza massima 15%
     for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
     for (let i = sm.length - 2; i >= 0; i--) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
+    // tetto: per tratti lunghi (oltre 160 m) la strada non sta più di 6 m sopra il terreno vero (un ponte corto resta)
+    for (let i = 0; i < sm.length; i++) {
+      if (sm[i] - hs[i] <= 6) continue;
+      let j = i;
+      while (j + 1 < sm.length && sm[j + 1] - hs[j + 1] > 6) j++;
+      if ((j - i + 1) * S > 160) for (let q = i; q <= j; q++) sm[q] = hs[q] + 6;
+      i = j;
+    }
     // rotatorie: piane, tutte alla stessa quota (prima una rotatoria in pendio nel 3D era tutta in salita). Il tratto del
     // percorso dentro la rotatoria resta in piano e attorno si raccorda con la stessa pendenza massima
     const discs = [];
