@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.72";
+const PANEL_VERSION = "1.27.73";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10706,7 +10706,10 @@ class NavigatorPanel extends HTMLElement {
         <div class="row" style="gap:8px;flex-wrap:wrap"><button data-dbg="alogcopy">📋 Copia</button><button data-dbg="alogclear">🗑 Svuota il registro</button>
           <button data-dbg="bgretry">🔄 Riapri la pagina in sottofondo</button>
           <button data-dbg="bgshow">👁 ${this._bgShown ? "Nascondi" : "Mostra"} la pagina in sottofondo</button></div>
-      </div>` : this._hass?.user?.is_admin ? `<div class="grp"><h3>Debug</h3>${this._dlogHtml()}</div>` : ""}
+      </div>` : this._hass?.user?.is_admin ? `<div class="grp"><h3>Debug</h3>${this._dlogHtml()}
+        <div class="note" style="margin-top:8px">🐞 Le altre prove (galleria, registro degli add-on e dell'app, pagine in sottofondo)
+          compaiono col <b>debug acceso</b>: tocca 20 volte di fila la scritta della versione in alto. Resta acceso 3 ore, anche
+          sullo schermo dell'auto.</div></div>` : ""}
       <div class="grp note">Le impostazioni valgono per questo dispositivo.</div>
     </div>`;
     wrap.hidden = false;
