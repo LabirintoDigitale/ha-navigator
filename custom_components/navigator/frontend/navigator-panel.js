@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.75";
+const PANEL_VERSION = "1.27.76";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1600,6 +1600,8 @@ const STYLE = `
   .pinfo .pchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
   .pinfo .pchips span { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: rgba(127,127,127,.15); }
   .pinfo .plinks { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+  .pinfo .pext { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .pinfo .pext a { padding: 6px 10px; border-radius: 16px; background: rgba(127,127,127,.18); color: inherit; text-decoration: none; font-size: 13px; }
   .pinfo a { color: var(--primary-color); text-decoration: none; word-break: break-all; }
   .placecard .n { font-weight: 500; } .placecard .a { font-size: 13px; color: var(--secondary-text-color); margin: 2px 0 8px; }
   .alts { display: flex; flex-direction: column; gap: 6px; }
@@ -3249,7 +3251,18 @@ class NavigatorPanel extends HTMLElement {
     }
     const el = box();
     if (!el) return;
-    if (!d.found) { el.innerHTML = `<div class="muted">Nessun dettaglio su OpenStreetMap per questo luogo.</div>`; return; }
+    // foto, recensioni e vista dalla strada: collegamenti che aprono Google Maps, Street View e Tripadvisor (nell'app,
+    // dallo schermo dell'auto si aprono sul telefono). Nessun servizio a pagamento né chiave: solo i loro siti
+    const ext = () => {
+      const q = [p.poi.name || d.name || "", (d.address || p.address || "").split(",").pop().trim()].filter(Boolean).join(" ");
+      const ll = `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`;
+      const a = (url, txt) => `<a href="${esc(url)}" target="_blank" rel="noopener">${txt}</a>`;
+      return `<div class="pext">${a(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q || ll)}`, "📷 Foto e recensioni")}${
+        a(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}`, "🚶 Street View")}${
+        q ? a(`https://www.tripadvisor.it/Search?q=${encodeURIComponent(q)}`, "⭐ Tripadvisor") : ""}</div>${
+        this._isCarScreen?.() ? `<div class="muted" style="font-size:11px">Si aprono sul telefono</div>` : ""}`;
+    };
+    if (!d.found) { el.innerHTML = `<div class="muted">Nessun dettaglio su OpenStreetMap per questo luogo.</div>${ext()}`; return; }
     let html = "";
     if (d.address) {
       const a = this.$("placecard").querySelector(".a");
@@ -3288,6 +3301,7 @@ class NavigatorPanel extends HTMLElement {
     }
     if (d.email) links.push(`<a href="mailto:${esc(d.email)}">✉️ ${esc(d.email)}</a>`);
     if (links.length) html += `<div class="plinks">${links.join("")}</div>`;
+    html += ext();
     const osm = /^([nwr])(\d+)$/.exec(d.osm || "");
     if (osm) {
       html += `<div class="muted" style="font-size:11px;margin-top:4px">Dati OpenStreetMap · <a href="https://www.openstreetmap.org/${
