@@ -65,7 +65,7 @@ Lo stesso pannello sullo schermo dell'auto, pensato per il dito e per un'occhiat
 - **Nascondi automatico, a scelta**: decidi tu cosa sparisce dopo 10 secondi che non tocchi lo schermo (barra in basso, croce,
   velocità, barra verde, ogni add-on) e cosa resta sempre; un tocco breve lo fa ricomparire. Si regola **per schermo** (telefono o
   auto) e **per veicolo** del garage.
-- **Menu dei km/h**: toccando il riquadro della velocità, il **tipo di mappa** (stradale, topografica, satellite…), Navigator
+- **Menu dei km/h**: toccando il riquadro della velocità, il **tipo di mappa** (stradale, topografica, satellite, Luna, Marte, deserto…), Navigator
   visibile o nascosto, la **luminosità dello schermo dell'auto** (giorno e notte, con l'app NaviHA Bridge), il Telefono e gli
   **add-on** da riaprire.
 
@@ -115,7 +115,7 @@ dei veicoli, impostazioni salvate per utente: tutto con servizi **gratuiti e sen
   di coda rispetto al tempo senza traffico. Vale per il percorso fisso impostato in quel sensore.
 - **Navigazione** con la tua posizione: la mappa ti segue, in alto vedi la prossima manovra e la distanza, in basso tempo e km rimanenti e l'orario di arrivo. Nella barra c'è un tasto **🔊/🔇** che zittisce **solo la voce delle indicazioni** (gli avvisi di velocità, autovelox e meteo restano). La **barra delle indicazioni** si può spostare **più in alto o più in basso** tenendola premuta (resta sempre a tutta larghezza); l'altezza resta memorizzata per il tuo utente di Home Assistant (trascinala in cima per rimetterla al suo posto). Se esci dal percorso per qualche secondo compare il popup **"Ricalcolo del percorso…"** e Navigator rifà la strada da dove sei (con le stesse opzioni: pedaggi, tratte tolte, tappe ancora da raggiungere).
 - Apri il percorso in **Google Maps**, **Waze** o **OpenStreetMap**, oppure copia il riepilogo.
-- Mappe gratuite senza chiave: stradale, topografica, scura e satellite (Esri), escursionistica (OpenTopoMap).
+- Mappe gratuite senza chiave: stradale, topografica, scura e satellite (Esri), escursionistica (OpenTopoMap); per divertirsi **Luna**, **Marte** e **deserto** (il satellite ricolorato, con crateri disegnati dal pannello).
 - **Vista 3D** con rilievo del terreno ed edifici, anche in guida, con la prospettiva regolabile ([dettagli](#vista-3d)).
 - **Punti di interesse sulla mappa** (⚙ → *Punti di interesse sulla mappa*): farmacie, ospedali, supermercati, ristoranti, bar,
   bancomat, hotel, colonnine di ricarica, distributori, polizia, poste, officine, scuole, chiese, tabaccherie e autovelox fissi
@@ -232,7 +232,7 @@ cambia col mezzo scelto (fuoristrada, moto, bicicletta o persona a piedi) e sta 
 
 La **barra in basso** contiene tempo, km e orario di arrivo e, sotto, **◎** (centra sulla tua posizione), **🔎** (nelle
 vicinanze), **3D** e **■ Ferma**, che chiude la navigazione e torna alla vista normale. Il **tipo di mappa** (stradale,
-topografica, scura, satellite, escursionistica) si cambia dal menu dei km/h. La mappa si può anche trascinare col mouse o con un dito e ingrandire con due dita:
+topografica, scura, satellite, escursionistica, Luna, Marte, deserto) si cambia dal menu dei km/h. La mappa si può anche trascinare col mouse o con un dito e ingrandire con due dita:
 in quel caso smette di seguirti finché non premi **◎**.
 
 ### Schermo dell'auto: croce, velocità, riquadri e menu
