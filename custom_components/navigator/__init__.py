@@ -120,6 +120,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: NavigatorConfigEntry) ->
         from .debuglog import LogView
 
         hass.http.register_view(LogView())  # registro dettagliato da scaricare (amministratori)
+        from .debuglog import RemoteLogView
+
+        hass.http.register_view(RemoteLogView())  # registro in sola lettura con chiave (accesso remoto, spento di base)
         from .export import ExportView
 
         hass.http.register_view(ExportView())  # punti salvati in CSV (tracce dei giorni e viaggi)

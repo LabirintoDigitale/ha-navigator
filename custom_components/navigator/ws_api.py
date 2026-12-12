@@ -47,7 +47,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_poi_tile, ws_live, ws_weather, ws_trip_save, ws_trips, ws_trip, ws_trip_delete, ws_garage,
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_player_sync, ws_playlists, ws_player_queue,
-                    ws_music_folder, ws_log, ws_log_files, ws_settings, ws_junction, ws_junctions, ws_heights,
+                    ws_music_folder, ws_log, ws_log_files, ws_remote_log, ws_settings, ws_junction, ws_junctions, ws_heights,
                     ws_daypoint, ws_gates, ws_gate_pass):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
@@ -1176,6 +1176,28 @@ def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
         for line in msg["lines"]:
             dl.add(src, line, force=True)
     connection.send_result(msg["id"], {"enabled": dl is not None})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "navigator/remote_log",
+    vol.Optional("on"): bool,
+    vol.Optional("days", default=3): vol.All(int, vol.Range(min=1, max=7)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_remote_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Accesso remoto ai registri (sola lettura, con chiave): stato, oppure acceso per N giorni / spento."""
+    import time as _t
+
+    from . import debuglog
+
+    st = await debuglog.remote_load(hass)
+    if "on" in msg:
+        await debuglog.remote_set(hass, msg["on"], msg["days"])
+    d = st["data"] if "on" not in msg else hass.data[debuglog.REMOTE_KEY]["data"]
+    on = bool(d.get("key")) and _t.time() < d.get("until", 0)
+    connection.send_result(msg["id"], {"on": on, "key": d.get("key") if on else None, "until": d.get("until") if on else None,
+                                       "url": "/api/navigator/remote-log"})
 
 
 @websocket_api.websocket_command({

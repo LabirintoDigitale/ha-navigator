@@ -163,3 +163,88 @@ def log(hass: HomeAssistant, src: str, msg: str) -> None:
     dl = hass.data.get(DATA)
     if dl is not None:
         dl.add(src, msg)
+
+
+# ---------------------------------------------------------------- accesso remoto ai registri (assistenza)
+# Spento di base. Acceso dal pannello (solo amministratori) per un tempo scelto (1, 3 o 7 giorni): si crea una chiave
+# lunga e casuale; con quella, e solo in lettura, si possono elencare e scaricare i file del registro da
+#   GET /api/navigator/remote-log            (elenco, JSON)
+#   GET /api/navigator/remote-log/<nome>     (un giorno del registro, testo)
+# con l'intestazione "X-Navigator-Key: <chiave>". Scaduto il tempo o spento, la chiave non vale più. Dopo 5 chiavi
+# sbagliate in 10 minuti ogni richiesta viene rifiutata per 10 minuti. Nient'altro di Home Assistant è raggiungibile.
+REMOTE_KEY = "navigator_remote_log"
+_FAILS: list[float] = []
+
+
+async def remote_load(hass: HomeAssistant) -> dict:
+    from homeassistant.helpers.storage import Store
+
+    st = hass.data.get(REMOTE_KEY)
+    if st is None:
+        store = Store(hass, 1, "navigator_remote_log")
+        data = await store.async_load() or {}
+        st = {"store": store, "data": data}
+        hass.data[REMOTE_KEY] = st
+    return st
+
+
+async def remote_set(hass: HomeAssistant, on: bool, days: int) -> dict:
+    import secrets
+
+    st = await remote_load(hass)
+    if on:
+        st["data"] = {"key": secrets.token_urlsafe(32), "until": time.time() + max(1, min(7, days)) * 86400}
+    else:
+        st["data"] = {}
+    await st["store"].async_save(st["data"])
+    return st["data"]
+
+
+def _remote_ok(hass: HomeAssistant, request: web.Request) -> web.Response | None:
+    """None se la chiave va bene, altrimenti la risposta di rifiuto."""
+    import hmac
+
+    now = time.time()
+    while _FAILS and now - _FAILS[0] > 600:
+        _FAILS.pop(0)
+    if len(_FAILS) >= 5:
+        return web.Response(status=429, text="troppi tentativi, riprova fra 10 minuti")
+    st = hass.data.get(REMOTE_KEY) or {}
+    d = st.get("data") or {}
+    key = request.headers.get("X-Navigator-Key", "")
+    if not d.get("key") or now > d.get("until", 0):
+        return web.Response(status=403, text="accesso remoto spento")
+    if not key or not hmac.compare_digest(key, d["key"]):
+        _FAILS.append(now)
+        return web.Response(status=401, text="chiave sbagliata")
+    return None
+
+
+class RemoteLogView(HomeAssistantView):
+    """Registro dettagliato in sola lettura con la chiave dell'accesso remoto (vedi sopra)."""
+
+    url = "/api/navigator/remote-log"
+    extra_urls = ["/api/navigator/remote-log/{name}"]
+    name = "api:navigator:remote-log"
+    requires_auth = False
+    cors_allowed = False
+
+    async def get(self, request: web.Request, name: str | None = None) -> web.StreamResponse:
+        hass = request.app["hass"]
+        name = name or request.match_info.get("name")
+        await remote_load(hass)
+        bad = _remote_ok(hass, request)
+        if bad is not None:
+            return bad
+        dl = get(hass)
+        if dl is not None:
+            await dl._flush()
+        dl = dl or DebugLog(hass)
+        if not name:
+            files = await hass.async_add_executor_job(dl.files)
+            return web.json_response({"enabled": get(hass) is not None, "files": files,
+                                      "until": hass.data[REMOTE_KEY]["data"].get("until")})
+        path = dl.path(name)
+        if not path:
+            return web.Response(status=404)
+        return web.FileResponse(path, headers={"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})

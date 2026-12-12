@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.64";
+const PANEL_VERSION = "1.27.65";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -14074,12 +14074,19 @@ class NavigatorPanel extends HTMLElement {
         Configura → Registro dettagliato</i>. Acceso salva per 4 giorni tutto quello che fanno pannello, app NaviHA, guida,
         lettore e add-on (in <code>/config/navigator_logs</code>), ma <b>solo mentre l'app NaviHA è aperta</b>: dal browser o con
         l'app chiusa non si salva niente. Spento non salva e non manda niente.</div>
-      <div data-dlfiles style="margin-top:6px"></div></details>`;
+      <div data-dlfiles style="margin-top:6px"></div>
+      <div style="margin-top:10px"><b>🔑 Accesso remoto per l'assistenza</b> · <span data-rlstat>…</span></div>
+      <div class="muted" style="font-size:12px">Spento di base. Acceso, chi ha la chiave può <b>solo leggere e scaricare</b> questi
+        registri (nient'altro di Home Assistant) fino alla scadenza; spegnendolo la chiave non vale più. Serve un indirizzo di
+        Home Assistant raggiungibile da internet (es. Nabu Casa o il tuo dominio). La chiave non va scritta in chat: si inserisce
+        nel modulo sicuro che compare quando l'assistente la chiede.</div>
+      <div data-rlbox style="margin-top:6px"></div></details>`;
   }
 
   _dlogBind(wrap) {
     const box = wrap.querySelector("[data-dlfiles]");
     if (!box) return;
+    this._remoteLogBind(wrap);
     this._hass.callWS({ type: "navigator/log_files" }).then((r) => {
       const st = wrap.querySelector("[data-dlstat]");
       if (st) st.textContent = r.enabled ? "acceso" : "spento";
@@ -14097,6 +14104,27 @@ class NavigatorPanel extends HTMLElement {
           document.body.appendChild(a); a.click(); a.remove();
         } catch (err) { this._msg(`Registro non scaricato: ${err.message || err}`); }
       }));
+    }).catch((err) => { box.textContent = err.message || String(err); });
+  }
+
+  // accesso remoto ai registri: stato, chiave (da copiare), indirizzo, accendi per 1/3/7 giorni o spegni
+  _remoteLogBind(wrap, cmd = {}) {
+    const box = wrap.querySelector("[data-rlbox]"), st = wrap.querySelector("[data-rlstat]");
+    if (!box) return;
+    this._hass.callWS({ type: "navigator/remote_log", ...cmd }).then((r) => {
+      const until = r.until ? new Date(r.until * 1000) : null;
+      if (st) st.textContent = r.on ? `acceso fino al ${until.toLocaleDateString()} ${until.toTimeString().slice(0, 5)}` : "spento";
+      const url = `${(this._hass?.auth?.data?.hassUrl || location.origin).replace(/\/$/, "")}${r.url}`;
+      box.innerHTML = r.on
+        ? `<div style="font-size:12px">Indirizzo: <code style="user-select:all">${esc(url)}</code></div>
+           <div style="font-size:12px;margin-top:4px">Chiave (intestazione <code>X-Navigator-Key</code>): <code data-rlkey style="user-select:all;word-break:break-all">${esc(r.key)}</code></div>
+           <div class="row" style="gap:8px;margin-top:6px"><button data-rlcopy>📋 Copia chiave</button><button data-rloff>⏹ Spegni</button></div>`
+        : `<div class="row" style="gap:8px">${[1, 3, 7].map((d) => `<button data-rlon="${d}">Accendi per ${d} ${d === 1 ? "giorno" : "giorni"}</button>`).join("")}</div>`;
+      box.querySelectorAll("[data-rlon]").forEach((b) => b.addEventListener("click", () => this._remoteLogBind(wrap, { on: true, days: +b.dataset.rlon })));
+      box.querySelector("[data-rloff]")?.addEventListener("click", () => this._remoteLogBind(wrap, { on: false }));
+      box.querySelector("[data-rlcopy]")?.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(r.key); this._msg("Chiave copiata"); } catch (e) { this._msg("Copia non riuscita: tieni premuto sulla chiave per selezionarla"); }
+      });
     }).catch((err) => { box.textContent = err.message || String(err); });
   }
 
