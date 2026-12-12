@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.78";
+const PANEL_VERSION = "1.27.79";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4513,8 +4513,9 @@ class NavigatorPanel extends HTMLElement {
     if (this._me && !this._nav) {
       const src = this._me.src && this._me.src !== "gps" ? this._srcState(this._me.src)?.attributes?.friendly_name : "";
       // il mezzo punta nella direzione di marcia anche senza navigazione (la mappa resta col nord in alto)
-      const dir = this._meDir ?? 0;
-      const m = L.marker([this._me.lat, this._me.lon], { title: src ? `${src} (posizione da Home Assistant)` : "Questo dispositivo",
+      const snap = this._meOnRoute(); // vicino al percorso: sulla riga e girato come la strada
+      const dir = snap ? snap.dir : this._meDir ?? 0;
+      const m = L.marker(snap ? [snap.lat, snap.lon] : [this._me.lat, this._me.lon], { title: src ? `${src} (posizione da Home Assistant)` : "Questo dispositivo",
         icon: L.divIcon({ className: "", html: `<div class="nav-car">${this._vehSvg()}</div>`,
           iconSize: [47, 47], iconAnchor: [23.5, 23.5] }), zIndexOffset: 900, isMe: true }).addTo(this._markerLayer);
       const svg = m.getElement()?.querySelector("svg");
@@ -7253,8 +7254,36 @@ class NavigatorPanel extends HTMLElement {
   // posizione del mezzo 3D: quella della guida, altrimenti quella seguita ("La mia posizione", prima di partire)
   _veh3dPos() {
     if (this._nav?.fix) return this._carDisp ? { ...this._carDisp } : { lat: this._nav.fix.lat, lon: this._nav.fix.lon, dir: this._nav.dir ?? 0 };
-    if (this._me && !this._nav) return { lat: this._me.lat, lon: this._me.lon, dir: this._meDir ?? 0 };
+    if (this._me && !this._nav) return this._meOnRoute() || { lat: this._me.lat, lon: this._me.lon, dir: this._meDir ?? 0 };
     return null;
+  }
+
+  // Fuori dalla guida, con un percorso impostato e il mezzo vicino (entro 50 m: anche alla partenza, quando il percorso
+  // comincia sulla strada più vicina): il mezzo sta sulla riga del percorso,
+  // girato come la strada (nel verso del percorso, o al contrario se si sta andando all'indietro), come in guida.
+  // Calcolato una volta per posizione (il mezzo 3D lo chiede a ogni fotogramma).
+  _meOnRoute() {
+    const rt0 = this._result?.routes?.[this._sel];
+    const me = this._me;
+    if (!rt0 || !me || this._nav) return null;
+    const key = `${me.lat},${me.lon},${this._meDir},${rt0.shape?.length},${rt0.shape?.[0]},${this._sel}`;
+    if (this._meOnRtKey === key) return this._meOnRtVal;
+    this._meOnRtKey = key;
+    let val = null;
+    try {
+      const rt = this._geom(rt0);
+      const sn = this._snap(rt, { lat: me.lat, lon: me.lon }, this._meOnRtIdx || 0);
+      if (sn.dist <= 50 && rt.shape.length > 1) {
+        this._meOnRtIdx = sn.idx;
+        const a = rt.shape[sn.idx], b = rt.shape[sn.idx + 1] || a;
+        let dir = bearing(a, b);
+        const h = this._meDir;
+        if (h != null && Math.abs(((((h - dir) % 360) + 540) % 360) - 180) > 110) dir = (dir + 180) % 360; // all'indietro
+        val = { lat: a[0] + (b[0] - a[0]) * sn.t, lon: a[1] + (b[1] - a[1]) * sn.t, dir, onRoute: true };
+      }
+    } catch (e) { val = null; }
+    this._meOnRtVal = val;
+    return val;
   }
 
   // movimento fluido del mezzo 3D: scorre dalla posizione mostrata a quella nuova nel tempo tra due posizioni (rAF),
