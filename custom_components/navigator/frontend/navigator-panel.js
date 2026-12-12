@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.67";
+const PANEL_VERSION = "1.27.68";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10626,6 +10626,7 @@ class NavigatorPanel extends HTMLElement {
       ${this._debug ? `<div class="grp"><h3>Debug</h3>
         <div class="note">Prove per verificare i vari casi senza aspettare che succedano davvero.</div>
         <div class="row" style="margin:6px 0"><button data-dbg="off">🐞 Spegni il debug (anche sullo schermo dell'auto)</button></div>
+        ${this._dlogHtml()}
         ${typeof window.NaviHAApp?.appLog === "function" ? `<h3 style="margin-top:14px">Registro dell'app NaviHA</h3>
         <div class="note">Cosa fa l'app sul telefono (aperture, chi le chiede e perché, chiusure, schermo dell'auto), di questa apertura e della precedente.</div>
         <pre data-applog style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;background:rgba(127,127,127,.12);padding:6px;border-radius:6px"></pre>
@@ -10642,7 +10643,7 @@ class NavigatorPanel extends HTMLElement {
         <div class="row" style="gap:8px;flex-wrap:wrap"><button data-dbg="alogcopy">📋 Copia</button><button data-dbg="alogclear">🗑 Svuota il registro</button>
           <button data-dbg="bgretry">🔄 Riapri la pagina in sottofondo</button>
           <button data-dbg="bgshow">👁 ${this._bgShown ? "Nascondi" : "Mostra"} la pagina in sottofondo</button></div>
-      </div>` : ""}
+      </div>` : this._hass?.user?.is_admin ? `<div class="grp"><h3>Debug</h3>${this._dlogHtml()}</div>` : ""}
       <div class="grp note">Le impostazioni valgono per questo dispositivo.</div>
     </div>`;
     wrap.hidden = false;
@@ -12404,7 +12405,6 @@ class NavigatorPanel extends HTMLElement {
         .zip con dentro <b>addon.json</b>; valgono per tutti i dispositivi. Tieni premuta una finestra per spostarla.</div>
       ${this._playerDiagHtml()}
       ${this._musicFolderHtml(list)}
-      ${this._dlogHtml()}
       ${list.length ? list.map((a) => `<div class="addrow">
         <div class="ai"><b>${esc(a.name)}</b>${a.version ? ` <span class="note">v${esc(a.version)}</span>` : ""}
           ${a.description ? `<div class="note">${esc(a.description)}</div>` : ""}
@@ -14068,7 +14068,7 @@ class NavigatorPanel extends HTMLElement {
   // nelle impostazioni (solo amministratori): registro acceso o spento e i giorni da scaricare
   _dlogHtml() {
     if (!this._hass?.user?.is_admin) return "";
-    return `<details class="note" style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.15);border-radius:10px">
+    return `<details open class="note" style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.15);border-radius:10px">
       <summary><b>🧾 Registro dettagliato</b> · <span data-dlstat>${this._dlOn ? "acceso" : "spento"}</span></summary>
       <div style="margin-top:6px">Si accende e si spegne da Home Assistant: <i>Impostazioni → Dispositivi e servizi → Navigator →
         Configura → Registro dettagliato</i>. Acceso salva per 4 giorni tutto quello che fanno pannello, app NaviHA, guida,
