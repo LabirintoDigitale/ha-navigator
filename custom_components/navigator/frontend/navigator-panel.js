@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.81";
+const PANEL_VERSION = "1.28.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1139,11 +1139,12 @@ const ADDON_ICONS = (() => {
     light: S('<path d="M9 17.5h6M10 20.5h4"/><path d="M12 3.5a5.5 5.5 0 0 0-3.2 10c.6.5 1 1.2 1 2h4.4c0-.8.4-1.5 1-2A5.5 5.5 0 0 0 12 3.5z"/>'),
     refresh: S('<path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19 4.5V9h-4.5"/>'),
     shuffle: S('<path d="M4 7h3.5c4 0 5 10 9 10H20M4 17h3.5c1.6 0 2.7-1.6 3.6-3.4M14 9.5c.7-1.3 1.6-2.5 2.5-2.5H20"/><path d="M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5"/>'),
+    camera: S('<path d="M3.5 8.5h3.2L8.4 6h7.2l1.7 2.5h3.2V18h-17z"/><circle cx="12" cy="12.8" r="3.3"/>'),
     repeat: S('<path d="M5 11V9.5A2.5 2.5 0 0 1 7.5 7H19M19 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5"/><path d="M16.5 4.5 19 7l-2.5 2.5M7.5 19.5 5 17l2.5-2.5"/>'),
   };
   const alias = { "▶": "play", "▶️": "play", "⏸": "pause", "⏸️": "pause", "⏯": "playpause", "⏯️": "playpause", "⏹": "stop",
     "⏹️": "stop", "⏭": "next", "⏭️": "next", "⏮": "prev", "⏮️": "prev", "📃": "playlist", "📜": "playlist", "🎶": "playlist",
-    "🔊": "volup", "🔉": "voldown", "🔇": "mute", "⏻": "power", "💡": "light", "🔄": "refresh", "🔀": "shuffle", "🔁": "repeat" };
+    "🔊": "volup", "🔉": "voldown", "🔇": "mute", "⏻": "power", "💡": "light", "🔄": "refresh", "🔀": "shuffle", "🔁": "repeat", "📷": "camera", "📹": "camera" };
   return (ic) => I[ic] || I[alias[ic]] || null;
 })();
 
@@ -12613,7 +12614,8 @@ class NavigatorPanel extends HTMLElement {
         <button data-addon-example="meteo-satellite">🛰️ Esempio: meteo dal satellite</button>
         <button data-addon-example="satellite-zona">📍 Esempio: satellite sulla tua zona</button>
         <button data-addon-example="music-assistant">🎵 Esempio: Music Assistant</button>
-        <button data-addon-example="telefono">📞 Esempio: Telefono (app NaviHA)</button></div>
+        <button data-addon-example="telefono">📞 Esempio: Telefono (app NaviHA)</button>
+        <button data-addon-example="frigate">📹 Esempio: telecamere Frigate</button></div>
       <details class="addinfo"><summary>ℹ️ Come si crea un add-on</summary>
         <ol>
           <li>Crea una cartella e dentro scrivi il file <b>addon.json</b> (esempio qui sotto).</li>
@@ -12823,6 +12825,7 @@ class NavigatorPanel extends HTMLElement {
       el.title = `${a.name} (tieni premuto per spostarla)`;
       el.style.top = `${120 + i * 30}px`;
       if (w.kind === "phone") { this._phoneWin(a, el); this._addonMount(wrap, el, a, id, () => {}); return; }
+      if (w.kind === "camera") { this._camWin(a, el); this._addonMount(wrap, el, a, id, () => el._camLoad?.(true)); return; }
       const alts = Array.isArray(w.images) && w.images.length > 1 ? w.images : null;
       const selKey = `${STORE_KEY}-addon-${a.id}`;
       let sel = 0;
@@ -13542,6 +13545,149 @@ class NavigatorPanel extends HTMLElement {
       setTimeout(() => el._phone?.(), 300); // stato aggiornato subito (es. cornetta rossa rimasta dopo la chiamata)
     });
     el._phone();
+  }
+
+  // ---------------------------------------------------------------- finestra Telecamera ("kind": "camera")
+  // Video dal vivo di una telecamera di Home Assistant (per esempio quelle di Frigate), passando da Home Assistant
+  // (/api/camera_proxy_stream, col gettone della telecamera): funziona anche fuori casa, senza aprire Frigate.
+  // 📷 in alto a sinistra apre l'elenco delle telecamere da cui sceglierne una; ‹ › passano alla precedente/successiva.
+
+  // chiave dell'impostazione con la telecamera scelta (la prima di tipo entità del dominio camera, altrimenti "camera")
+  _camKey(a) {
+    return (a.settings || []).find((st) => st.type === "entity" && st.domain === "camera")?.key || "camera";
+  }
+
+  // telecamere da elencare: quelle dell'integrazione indicata nell'impostazione (es. "frigate"), se ce ne sono;
+  // altrimenti tutte quelle di Home Assistant. Prima le disponibili, in ordine di nome.
+  _camList(a) {
+    const states = this._hass?.states || {};
+    const all = Object.keys(states).filter((e) => e.startsWith("camera."));
+    const integ = (a.settings || []).find((st) => st.key === this._camKey(a))?.integration || "";
+    let list = all;
+    if (integ) {
+      const plat = this._entPlat;
+      if (!plat) this._loadEntPlat();
+      const mine = plat ? all.filter((e) => plat[e] === integ) : [];
+      if (mine.length) list = mine;
+    }
+    const nm = (e) => String(states[e]?.attributes?.friendly_name || e);
+    return list.sort((x, y) => ((states[x]?.state === "unavailable") - (states[y]?.state === "unavailable")) || nm(x).localeCompare(nm(y)));
+  }
+
+  _camWin(a, el) {
+    const w = a.window, cz = this._carScale(), key = this._camKey(a);
+    const W = Math.round(w.width * cz), H = Math.round(w.height * cz);
+    el.classList.add("camwin");
+    el.innerHTML = `${w.title ? `<div class="at">${esc(w.title)}</div>` : ""}<div class="aimg"><img alt="" style="width:${W}px;height:${H}px;object-fit:contain;background:#000">${
+      ""}<div class="acap"></div><div class="abl"><button data-cam="list" title="Scegli la telecamera">${ADDON_ICONS("camera")}</button></div>${
+      ""}<div class="abar"><button data-cam="-1" title="Telecamera precedente">‹</button><button data-cam="1" title="Telecamera successiva">›</button></div></div>`;
+    const img = el.querySelector("img"), cap = el.querySelector(".acap");
+    const fresh = () => (this._addons || []).find((x) => x.id === a.id) || a; // le scelte salvate più recenti
+    const cur = () => {
+      const list = this._camList(a);
+      const v = el._camE || this._addonFill(fresh().values?.[key] || "", this._addonVarsA(fresh()));
+      if (v && this._hass?.states?.[v]) return v;
+      return list.find((e) => this._hass.states[e]?.state !== "unavailable") || list[0] || "";
+    };
+    const name = (e) => String(this._hass?.states?.[e]?.attributes?.friendly_name || e || "").replace(/^camera\./, "");
+    let shown = "", errAt = 0;
+    const msg = (t) => {
+      img.removeAttribute("src"); img.style.visibility = "hidden"; shown = "";
+      let er = el.querySelector(".aerr");
+      if (!er) { er = document.createElement("div"); er.className = "aerr"; er.style.cssText = `position:absolute;inset:0;padding:0 10px`; img.after(er); }
+      er.textContent = t;
+    };
+    const load = (force) => {
+      const eid = cur(), st = this._hass?.states?.[eid];
+      cap.innerHTML = `<span class="mqi"><span>${esc(eid ? name(eid) : "")}</span></span>`;
+      cap.hidden = !eid;
+      el._onFmt?.();
+      if (!eid) { msg("Nessuna telecamera in Home Assistant (con Frigate: installa l'integrazione Frigate)"); return; }
+      if (!st || st.state === "unavailable") { msg(`${name(eid)}: non disponibile`); return; }
+      const tok = st.attributes?.access_token;
+      if (!tok) { msg(`${name(eid)}: Home Assistant non dà l'immagine`); return; }
+      if (document.visibilityState === "hidden") { if (shown) { img.src = "data:,"; shown = ""; } return; } // app in sottofondo: niente video
+      const live = w.live !== false;
+      // dal vivo: si riapre solo se cambia telecamera o gettone (Home Assistant lo rinnova ogni 5 minuti: così un video
+      // rimasto fermo riparte da solo); a foto: una nuova ogni "refresh" secondi
+      const k = `${eid}|${tok}`;
+      if (live && !force && shown === k) return;
+      if (live && force && Date.now() - errAt < 4000) return;
+      shown = k;
+      el.querySelector(".aerr")?.remove(); img.style.visibility = "";
+      img.src = live ? `/api/camera_proxy_stream/${eid}?token=${encodeURIComponent(tok)}`
+        : `/api/camera_proxy/${eid}?token=${encodeURIComponent(tok)}&_t=${Date.now()}`;
+      if (eid !== el._camLog) { el._camLog = eid; this._alog(`${a.id}: telecamera ${eid} (${live ? "dal vivo" : `una foto ogni ${w.refresh || 2} s`})`); }
+    };
+    const pick = (eid) => {
+      if (!eid) return;
+      el._camE = eid;
+      load(true);
+      // scelta ricordata nelle impostazioni dell'add-on (vale per tutti i dispositivi, come le altre impostazioni)
+      this._hass.callWS({ type: "navigator/addons", where_id: a.id, values: { [key]: eid } })
+        .then((r) => { this._addons = r.addons || this._addons; })
+        .catch((e) => this._alog(`${a.id}: scelta della telecamera non salvata (${e.message || e})`));
+    };
+    const step = (d) => {
+      const list = this._camList(a);
+      if (!list.length) return;
+      const i = list.indexOf(cur());
+      pick(list[(i + d + list.length) % list.length]);
+    };
+    img.onerror = () => {
+      if (!img.getAttribute("src") || img.getAttribute("src") === "data:,") return;
+      errAt = Date.now(); shown = "";
+      this._alog(`${a.id}: video non caricato (${(img.src || "").replace(/token=[^&]+/, "token=…").slice(0, 120)})`);
+      msg("Video non disponibile: riprovo…");
+      clearTimeout(el._retry);
+      el._retry = setTimeout(() => { if (el.isConnected) load(true); }, 10000);
+    };
+    img.onload = () => {
+      el.querySelector(".aerr")?.remove();
+      if (!el._placed) { el._placed = true; if (!el.closest(".addock")) this._addonInside(el); }
+    };
+    el.querySelectorAll("[data-cam]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation(); // il tasto fa la sua azione, non è un tocco sulla finestra
+      if (Date.now() - (this._longAt || 0) < 500) return;
+      if (b.dataset.cam === "list") this._camPick(a, cur(), pick);
+      else step(+b.dataset.cam);
+    }));
+    el._camLoad = load;
+    el._entityTick = () => load(false); // stato di Home Assistant cambiato (gettone nuovo, telecamera non disponibile…)
+    el._title = w.title || a.name;
+    el._fmtLabel = () => name(cur()) || "—"; // in guida, ⟳ passa alla telecamera successiva
+    el._fmtNext = () => step(1);
+    load(true);
+    if (w.live === false) el._timer = setInterval(() => load(true), Math.max(1, w.refresh || 2) * 1000);
+    // finestra tolta dalla mappa o app in sottofondo: il video si chiude (altrimenti continuerebbe a scaricare)
+    const chk = setInterval(() => {
+      if (!el.isConnected) { clearInterval(chk); clearTimeout(el._retry); img.src = "data:,"; return; }
+      if (document.visibilityState === "hidden") { if (shown) { img.src = "data:,"; shown = ""; } }
+      else if (!shown && !el.querySelector(".aerr")) load(true);
+    }, 2000);
+  }
+
+  // elenco delle telecamere a tutto schermo sopra la mappa (come l'elenco dei brani): tocco = la mostra nella finestra
+  _camPick(a, curE, pick) {
+    const mw = this.$("mapwrap");
+    if (!mw) return;
+    this.$("alpfull")?.remove();
+    const box = document.createElement("div");
+    box.id = "alpfull"; box.className = "alpwrap";
+    const list = this._camList(a), S = this._hass?.states || {};
+    box.innerHTML = `<div class="alp"><div class="alh"><span>📹 Telecamere</span><button data-x title="Chiudi">✕</button></div><div class="all">${list.length
+      ? list.map((e, i) => `<button data-i="${i}" class="${e === curE ? "on" : ""}">${S[e]?.attributes?.entity_picture && S[e].state !== "unavailable"
+        ? `<img src="${esc(S[e].attributes.entity_picture)}" alt="" style="width:56px;height:32px">` : "<i>📹</i>"}<span>${esc(S[e]?.attributes?.friendly_name || e)}${
+        S[e]?.state === "unavailable" ? " — non disponibile" : ""}</span></button>`).join("")
+      : "Nessuna telecamera in Home Assistant. Con Frigate serve l'integrazione Frigate (da HACS)."}</div></div>${
+      ""}<div class="aqn"><button data-s="-1" title="Su">▲</button><button data-s="1" title="Giù">▼</button></div>`;
+    mw.appendChild(box);
+    box.addEventListener("click", (e) => e.stopPropagation());
+    box.querySelector("[data-x]").addEventListener("click", () => box.remove());
+    box.querySelectorAll(".aqn [data-s]").forEach((bt) => { bt.onclick = () => { const l = box.querySelector(".all"); l?.scrollBy({ top: +bt.dataset.s * l.clientHeight * 0.85, behavior: "smooth" }); }; });
+    box.querySelectorAll(".all img").forEach((im) => { im.onerror = () => im.replaceWith(Object.assign(document.createElement("i"), { textContent: "📹" })); });
+    box.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => { box.remove(); pick(list[+b.dataset.i]); }));
+    requestAnimationFrame(() => this._centerIn(box.querySelector(".all"), box.querySelector(".all .on")));
   }
 
   _phoneDraw(a, el, box) {

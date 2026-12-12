@@ -590,9 +590,12 @@ def clean_addon(a: dict) -> dict:
                 images.append({"label": str(it.get("label") or "")[:14] or str(len(images) + 1), "image": u})
     img = str(w.get("image") or (images[0]["image"] if images else ""))[:500]
     # finestra "phone": telefonate dell'app NaviHA (cornetta verde/rossa, chi chiama, preferiti), senza immagine
-    kind = "phone" if w.get("kind") == "phone" else "image"
+    # finestra "camera": video dal vivo di una telecamera di Home Assistant (es. Frigate), scelta da un elenco
+    kind = w.get("kind") if w.get("kind") in ("phone", "camera") else "image"
     if kind == "phone":
         img = ""
+    elif kind == "camera":
+        img = img if _ENTIMG.match(img) else ""
     elif not (_URL.match(img) or img in files or _ENTIMG.match(img)):
         raise ValueError("la finestra dell'add-on non ha un'immagine valida (indirizzo http/https o file dello zip)")
     views = [v for v in (w.get("views") or ["2d", "3d"]) if v in ("2d", "3d")] or ["2d", "3d"]
@@ -632,6 +635,8 @@ def clean_addon(a: dict) -> dict:
             "images": images,
             "buttons": _addon_buttons(w.get("buttons")),
             "caption": w.get("caption") == "media",  # titolo e artista del brano, sopra l'immagine (con "entity:")
+            # finestra "camera": true = video dal vivo (MJPEG da Home Assistant), false = una foto ogni "refresh" secondi
+            "live": w.get("live") is not False,
         },
         "settings": _addon_settings(a.get("settings")),
         # pagina tenuta aperta in sottofondo (invisibile) mentre Navigator è aperto, es. il lettore web di Music Assistant

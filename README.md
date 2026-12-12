@@ -75,6 +75,7 @@ Lo stesso pannello sullo schermo dell'auto, pensato per il dito e per un'occhiat
   della playlist; i brani del NAS si scaricano interi in anticipo, così una galleria non interrompe la musica.
 - **🛰️ Satellite**: l'immagine del **meteo dal satellite** che si aggiorna da sola, anche **sulla tua zona** con il pallino dove sei.
 - **📞 Telefono**: chiamate in arrivo e in corso, preferiti da chiamare con un tocco (app NaviHA).
+- **📹 Telecamere Frigate**: il video dal vivo di una telecamera di Frigate (o di Home Assistant), scelta da un elenco.
 - In guida si attaccano alla barra in basso e se ne vede uno alla volta (▲▼ per passare al successivo). Puoi crearne di tuoi:
   sono solo descrizioni, nessun codice. 📖 [Guida agli add-on](addons/README.md)
 

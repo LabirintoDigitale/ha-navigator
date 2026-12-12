@@ -16,6 +16,7 @@ anche lo schermo dell'auto.
   - [Posizione e percorso negli indirizzi](#posizione-e-percorso-negli-indirizzi)
   - [Tasti, elenchi e impostazioni](#tasti-elenchi-e-impostazioni)
   - [Cosa fa il tocco sull'immagine](#cosa-fa-il-tocco-sullimmagine)
+- [Finestra Telecamera](#finestra-telecamera-kind-camera)
 - [Esempi](#esempi)
 - [Limiti](#limiti)
 
@@ -240,6 +241,30 @@ a ogni chiamata, uno per il **solo telefono** e uno per **ogni mezzo del garage*
 ogni auto il suo). Automatico, telefono, vivavoce o un dispositivo Bluetooth associato; durante la chiamata si cambia
 sempre col tasto 🔊.
 
+### Finestra Telecamera (`"kind": "camera"`)
+
+Con `"window": {"kind": "camera", …}` la finestra mostra il **video dal vivo** di una telecamera di Home Assistant, per
+esempio quelle di **[Frigate](https://frigate.video)** (serve l'integrazione Frigate in Home Assistant, da HACS):
+
+- il video passa **da Home Assistant** (lo stesso che usa la sua scheda delle telecamere), quindi funziona anche **fuori
+  casa** (Nabu Casa o indirizzo esterno), senza aprire Frigate su internet;
+- **📷** in alto a sinistra apre l'**elenco delle telecamere** (con una piccola anteprima): toccandone una compare nella
+  finestra; **‹ ›** in basso passano alla precedente e alla successiva; in guida il tasto **⟳** passa alla successiva;
+- la telecamera scelta resta (è un'impostazione dell'add-on, come quella in ⚙ → 🧩 Add-on);
+- l'elenco mostra le telecamere dell'integrazione scritta nell'impostazione (`"integration": "frigate"`); se non ce ne
+  sono, tutte le telecamere di Home Assistant;
+- `"live": false` invece del video mostra **una foto ogni `refresh` secondi** (predefinito 2): consuma meno dati;
+- con l'app in sottofondo, o la finestra chiusa, il video si ferma.
+
+```json
+{
+  "id": "frigate",
+  "name": "Telecamere Frigate",
+  "window": {"kind": "camera", "title": "📹 Telecamera", "width": 320, "height": 180, "live": true},
+  "settings": [{"key": "camera", "label": "Telecamera", "type": "entity", "domain": "camera", "integration": "frigate"}]
+}
+```
+
 ---
 
 ## Esempi
@@ -250,6 +275,7 @@ sempre col tasto 🔊.
 | [`satellite-zona`](satellite-zona) | il satellite per 150 km intorno a te, con regioni e città, ti segue mentre guidi | [satellite-zona.zip](satellite-zona.zip) |
 | [`music-assistant`](music-assistant) | musica da Music Assistant: copertina, titolo, ▶ ⏹ ⏭ e l'elenco di playlist e radio (con una radio ⏭ passa alla radio dopo), sul lettore scelto | [music-assistant.zip](music-assistant.zip) |
 | [`telefono`](telefono) | telefonate nell'app NaviHA: cornetta verde e rossa, nome di chi chiama, preferiti da chiamare con un tocco | [telefono.zip](telefono.zip) |
+| [`frigate`](frigate) | video dal vivo delle telecamere di Frigate (o di Home Assistant), scelte da un elenco | [frigate.zip](frigate.zip) |
 
 Le immagini del satellite vengono dal servizio gratuito EUMETView di EUMETSAT (WMS). Per avere i nomi di città e stati
 più grandi l'immagine si chiede a 640×453 pixel con `format_options=dpi:190`: con immagini più piccole il servizio toglie

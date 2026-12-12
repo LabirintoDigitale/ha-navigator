@@ -1,0 +1,19 @@
+{
+  "id": "frigate",
+  "name": "Telecamere Frigate",
+  "version": "1.0",
+  "author": "Navigator",
+  "description": "Il video dal vivo di una telecamera di Frigate (o di qualsiasi telecamera di Home Assistant): 📷 apre l'elenco delle telecamere per sceglierne una, ‹ › passano alla precedente e alla successiva. Passa da Home Assistant: funziona anche fuori casa.",
+  "window": {
+    "kind": "camera",
+    "title": "📹 Telecamera",
+    "width": 320,
+    "height": 180,
+    "live": true,
+    "views": ["2d", "3d"],
+    "click": "close"
+  },
+  "settings": [
+    {"key": "camera", "label": "Telecamera", "type": "entity", "domain": "camera", "integration": "frigate"}
+  ]
+}
