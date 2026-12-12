@@ -40,6 +40,7 @@ visitatori adatti alla mappa (rover lunare, rover marziano, cavaliere nel desert
 
 <table align="center"><tr>
 <td align="center" valign="top"><img src="docs/images/screenshots/luna.jpg" alt="Vista 3D in modalità Luna: terreno grigio con i crateri, edifici, percorso e punti di interesse" width="250"><br><sub>Modalità Luna</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/luna-percorso.jpg" alt="Modalità Luna in 3D: percorso blu con le frecce che sale verso le montagne, mezzo alla partenza, punti di interesse e termometri del freddo" width="250"><br><sub>Luna: percorso verso le montagne</sub></td>
 <td align="center" valign="top"><img src="docs/images/screenshots/marte.jpg" alt="Vista 3D in modalità Marte: terreno rosso-bruno con crateri, percorso con arrivo, punti di interesse e nomi dei paesi" width="250"><br><sub>Modalità Marte</sub></td>
 </tr></table>
 
