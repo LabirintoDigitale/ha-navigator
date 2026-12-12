@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.3";
+const PANEL_VERSION = "1.28.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9989,7 +9989,8 @@ class NavigatorPanel extends HTMLElement {
   // ricompare tutto: nel blocco della guida torna l'add-on che si vedeva prima
   _autoHideShow() {
     this.$("mapwrap")?.classList.remove("autohid");
-    if (this._dockIdxBack != null) { this._dockIdx = this._dockIdxBack; this._dockIdxBack = null; this._syncDock(); }
+    if (this._dockIdxBack != null) { this._dockIdx = this._dockIdxBack; this._dockIdxBack = null; }
+    if (this.$("addock")) this._syncDock(); // conteggio e frecce di nuovo su tutti gli add-on
   }
 
   _bindAutoHide() {
@@ -10000,7 +10001,7 @@ class NavigatorPanel extends HTMLElement {
       if (!this._ahCfg().on || this._editing) return;
       this._ahT = setTimeout(() => {
         // solo in navigazione: fuori dalla guida i riquadri scelti (es. la Musica) restano sempre visibili
-        if (this._ahCfg().on && !this._editing && !this._dragging && this._nav && this._isGuida()) { this._autoHideMark(); wrap.classList.add("autohid"); }
+        if (this._ahCfg().on && !this._editing && !this._dragging && this._nav && this._isGuida()) { this._autoHideMark(); wrap.classList.add("autohid"); if (this.$("addock")) this._syncDock(); }
       }, 10000);
     };
     this._autoHideArm = arm;
@@ -14062,7 +14063,12 @@ class NavigatorPanel extends HTMLElement {
       wrap.appendChild(dock);
       this._pcHome = { parent: pc.parentNode, next: pc.nextSibling };
       const go = (d) => {
-        this._dockIdx = (this._dockIdx || 0) + d; this._dockIdxBack = null;
+        // col nascondi automatico in corso si passa solo fra gli add-on rimasti visibili (gli altri sono vuoti)
+        const ws = [...(this.$("addock")?.querySelectorAll(".addwin") || [])], nn = ws.length || 1;
+        const hid = this.$("mapwrap")?.classList.contains("autohid");
+        let idx = this._dockIdx || 0;
+        for (let t = 0; t < nn; t++) { idx += d; const w = ws[((idx % nn) + nn) % nn]; if (!hid || !w?.classList.contains("ahsel")) break; }
+        this._dockIdx = idx - d; this._dockIdxBack = null;
         try { localStorage.setItem(`${STORE_KEY}-dock`, String(this._dockIdx)); } catch (e) { /* storage non disponibile */ }
         this._syncDock();
       };
@@ -14098,8 +14104,11 @@ class NavigatorPanel extends HTMLElement {
       if (box && !ov) { ov = document.createElement("div"); ov.className = "aov"; box.appendChild(ov); }
       if (!ov) continue;
       const fmt = w._fmtLabel?.();
-      const html = `${fmt ? `<button class="fmt" title="Cambia formato">⟳<small></small></button>` : ""}${n > 1
-        ? `<button class="up" data-dk="-1" title="Add-on precedente">▲</button><span class="cnt">${k + 1}/${n}</span><button class="dn" data-dk="1" title="Add-on successivo">▼</button>` : ""}`;
+      // col nascondi automatico in corso contano solo gli add-on rimasti visibili (prima "1/3" con due vuoti)
+      const vis = wrap.classList.contains("autohid") ? wins.filter((x) => !x.classList.contains("ahsel") || x === w) : wins;
+      const vn = vis.length, vk = vis.indexOf(w);
+      const html = `${fmt ? `<button class="fmt" title="Cambia formato">⟳<small></small></button>` : ""}${vn > 1
+        ? `<button class="up" data-dk="-1" title="Add-on precedente">▲</button><span class="cnt">${vk + 1}/${vn}</span><button class="dn" data-dk="1" title="Add-on successivo">▼</button>` : ""}`;
       if (ov.dataset.h !== html) {
         ov.dataset.h = html; ov.innerHTML = html;
         ov.querySelector(".fmt")?.addEventListener("click", (e) => { e.stopPropagation(); w._fmtNext?.(); });
