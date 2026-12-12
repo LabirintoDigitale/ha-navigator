@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.60";
+const PANEL_VERSION = "1.27.61";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -9385,6 +9385,7 @@ class NavigatorPanel extends HTMLElement {
     wrap?.classList.toggle("editing", this._editing);
     this.$("editbtn")?.classList.toggle("attn", this._editing);
     this.$("navbot")?.querySelector('[data-n="edit"]')?.classList.toggle("attn", this._editing);
+    this._syncDock(); // in guida il blocco degli add-on si scioglie (o si rifà) per poterli mettere a posto
     if (!this._editing) {
       this._editSel?.classList.remove("editsel");
       this._editSel = null;
@@ -9500,6 +9501,8 @@ class NavigatorPanel extends HTMLElement {
       const key = el.id.startsWith("addon-") ? `addon:${el.id.slice(6)}` : el.id;
       (this._layout ||= {})[key] = this._posOf(el.offsetLeft, el.offsetTop, el, wrap);
       this._saveLayout();
+      // add-on spostato in guida: resta lì (staccato dal blocco) anche dopo ✓ Fine
+      if (el.id.startsWith("addon-") && this._nav && this._isGuida()) this._addonSetFree(el.id.slice(6), true);
     };
     wrap.addEventListener("pointerup", up, true);
     wrap.addEventListener("pointercancel", up, true);
@@ -9534,8 +9537,9 @@ class NavigatorPanel extends HTMLElement {
     for (const id of ["navbot", "pitchctl", "spdbox", "navtop"]) this.$(id)?.classList.toggle("ahsel", !skip.has(id));
     // con una chiamata in corso (o che squilla) la finestra Telefono resta sempre visibile
     const call = ["ringing", "offhook"].includes(this._phoneGet()?.state);
+    const free = this._addonFree();
     wrap.querySelectorAll(".addwin").forEach((w) => w.classList.toggle("ahsel", !skip.has(`addon:${w.id.slice(6)}`)
-      && !(call && w.classList.contains("phwin"))));
+      && !(call && w.classList.contains("phwin")) && !free.has(w.id.slice(6))));
     const dock = this.$("addock");
     if (dock) {
       const wins = [...dock.querySelectorAll(".addwin")];
@@ -13374,6 +13378,7 @@ class NavigatorPanel extends HTMLElement {
       menu.remove();
       if (!a) return;
       this._addonClosed.delete(a.id);
+      if (this._nav && this._isGuida()) this._addonSetFree(a.id, true); // scelto a mano in guida: staccato e sempre visibile
       if (!a.enabled) {
         try { await this._addonCall({ enable: a.id, on: true }); } catch (err) { this._msg(err.message || String(err)); }
       } else this._renderAddons();
@@ -13399,7 +13404,18 @@ class NavigatorPanel extends HTMLElement {
     // entrando o uscendo dalla guida cambiano gli add-on previsti (solo in guida / solo in pianificazione)
     if (this._addonGuida !== undefined && this._addonGuida !== !!(this._nav && this._isGuida())) { this._renderAddons(); return; }
     let dock = this.$("addock");
-    const wins = [...wrap.querySelectorAll(".addwin")];
+    // add-on "staccati" in guida (attivati dal menu dei km o spostati in modalità spostamento): fuori dal blocco, al
+    // posto scelto. In modalità spostamento il blocco si scioglie: si vedono tutti gli add-on attivi da mettere a posto
+    const free = this._addonFree();
+    const all = [...wrap.querySelectorAll(".addwin")];
+    for (const w of all) {
+      if (!(this._editing || free.has(w.id.slice(6))) || !w.closest(".addock")) continue;
+      w.style.display = ""; wrap.appendChild(w);
+      w.querySelector(".dkover")?.remove();
+      this._addonSize(w); // grandezza normale, senza le frecce del blocco
+      this._applyFloat(w.id, `addon:${w.id.slice(6)}`);
+    }
+    const wins = this._editing ? [] : all.filter((w) => !free.has(w.id.slice(6)));
     const guida = !!(this._nav && this._isGuida() && !top.hidden && wins.length);
     const mode = !guida ? null : window.innerHeight > window.innerWidth ? "top" : bot && !bot.hidden ? "bot" : null;
     if (dock && dock.dataset.mode !== mode) { // via il blocco (o cambia tipo, ruotando il telefono)
@@ -13599,6 +13615,23 @@ class NavigatorPanel extends HTMLElement {
     el.style.left = `${x}px`; el.style.top = `${y}px`;
     const key = `addon:${el.id.slice(6)}`;
     // solo spostata per vederla: la posizione scelta resta quella (su uno schermo più grande torna lì)
+  }
+
+  // add-on staccati dal blocco della guida (id), salvati sul dispositivo
+  _addonFree() {
+    if (!this._freeSet) {
+      let ids = [];
+      try { ids = JSON.parse(localStorage.getItem(`${STORE_KEY}-gfree`) || "[]"); } catch (e) { ids = []; }
+      this._freeSet = new Set(Array.isArray(ids) ? ids : []);
+    }
+    return this._freeSet;
+  }
+
+  _addonSetFree(id, on) {
+    const f = this._addonFree();
+    if (on === f.has(id)) return;
+    if (on) f.add(id); else f.delete(id);
+    try { localStorage.setItem(`${STORE_KEY}-gfree`, JSON.stringify([...f])); } catch (e) { /* storage non disponibile */ }
   }
 
   _placeAddons() {
@@ -14375,6 +14408,7 @@ class NavigatorPanel extends HTMLElement {
     }
     // "close": si chiude fino al prossimo avvio (o a "Mostra di nuovo" nelle impostazioni)
     this._addonClosed.add(a.id);
+    this._addonSetFree(a.id, false);
     clearInterval(el._timer);
     el.remove();
     this._syncDock(); // ultimo add-on chiuso in guida: barra e croce tornano separate
