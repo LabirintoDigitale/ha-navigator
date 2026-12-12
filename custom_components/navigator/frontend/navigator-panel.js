@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.65";
+const PANEL_VERSION = "1.27.66";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -14156,6 +14156,7 @@ class NavigatorPanel extends HTMLElement {
       this._perfObs.observe({ type: "longtask", buffered: false });
     } catch (e) { this._perfObs = null; }
     this._perfT = setInterval(() => {
+      this._appLogCopy();
       if (!this._dlOn || document.hidden) { st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = []; return; }
       const fps = st.sec.length ? st.sec.reduce((a, b) => a + b, 0) / st.sec.length : 0, fmin = st.sec.length ? Math.min(...st.sec) : 0;
       const parts = [`${Math.round(fps)} fps (peggior secondo ${Math.round(fmin)})`, `fotogrammi lenti ${st.slow}, il più lungo ${Math.round(st.worst)} ms`];
@@ -14175,6 +14176,26 @@ class NavigatorPanel extends HTMLElement {
       st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = [];
     }, 30000);
     requestAnimationFrame(tick);
+    setTimeout(() => this._appLogCopy(), 3000); // subito anche le righe di prima dell'apertura (es. uno stacco)
+  }
+
+  // Registro dell'app NaviHA (stato ogni 30 s, auto, memoria, calore, rete, USB, Bluetooth, blocchi, chiusure di Android)
+  // copiato nel registro dettagliato di Home Assistant: le righe nuove dall'ultima copia, anche quelle dell'apertura
+  // precedente (scritte poco prima di uno stacco o di una chiusura). Una pagina sola copia: quella dell'auto se c'è.
+  _appLogCopy() {
+    if (!this._dlOn || !window.NaviHAApp?.appLog) return;
+    if (!this._isCarScreen?.() && window.NaviHAApp?.carConnected?.()) return;
+    let txt = "";
+    try { txt = window.NaviHAApp.appLog() || ""; } catch (e) { return; }
+    const lines = txt.split("\n").filter((l) => /^\d\d\/\d\d \d\d:\d\d:\d\d/.test(l) || /^ {2,}/.test(l));
+    if (!lines.length) return;
+    let last = "";
+    try { last = localStorage.getItem("navigator-applog-last") || ""; } catch (e) { /* niente */ }
+    const i = last ? lines.lastIndexOf(last) : -1;
+    const fresh = i >= 0 ? lines.slice(i + 1) : lines.slice(-300);
+    if (!fresh.length) return;
+    for (const l of fresh.slice(-400)) this._dl(`[app] ${l}`);
+    try { localStorage.setItem("navigator-applog-last", lines[lines.length - 1]); } catch (e) { /* niente */ }
   }
 
   async _dlFlush() {
