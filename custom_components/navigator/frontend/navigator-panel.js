@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.63";
+const PANEL_VERSION = "1.27.64";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7997,12 +7997,16 @@ class NavigatorPanel extends HTMLElement {
       wrap.appendChild(cv);
     }
     const ctx = cv.getContext("2d");
-    let lastLit = 0;
+    let lastLit = 0, lastF = 0;
     const frame = (now) => {
       this._radarRaf = requestAnimationFrame(frame);
       const g = this._g3;
       if (!g || !this._3d) return;
-      const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+      // 30 fotogrammi al secondo bastano per un fascio che gira lento: metà del lavoro, la mappa resta più fluida
+      if (now - lastF < 30) return;
+      lastF = now;
+      // risoluzione normale (non doppia): è una luce sfumata, la differenza non si vede ma costa un quarto
+      const W = cv.clientWidth, H = cv.clientHeight, d = 1;
       if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
       ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.clearRect(0, 0, W, H);
@@ -8010,7 +8014,7 @@ class NavigatorPanel extends HTMLElement {
       if (!Number.isFinite(p?.lat)) { const c = g.getCenter(); p = { lat: c.lat, lon: c.lng }; }
       // lunghezza in proporzione al modellino (che cresce allontanandosi): da vicino corto, sempre dentro lo schermo
       const carM = this._car3d?.meters || this._car3dMeters?.(g.getZoom()) || 2;
-      const R = Math.min(150, Math.max(35, 22 * carM));
+      const R = Math.min(75, Math.max(18, 11 * carM)); // fascio lungo la metà di prima
       const kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
       // proiezione: quella del modellino 3D (stessa matrice e quota), altrimenti quella della mappa
       const M = this._car3d?.visible ? this._carProjM : null;
@@ -8034,7 +8038,7 @@ class NavigatorPanel extends HTMLElement {
       const eA = 2.35 * carM, eB = 1.05 * carM, eH = 1.8 * carM;
       const r0At = (a) => { const t = a - dirC; return 1 / Math.sqrt((Math.cos(t) / eA) ** 2 + (Math.sin(t) / eB) ** 2); };
       const R0 = eA;
-      const tail = 0.9, steps = 18;
+      const tail = 0.9, steps = 12;
       // L'auto 3D è alta: quando il fascio va dalla parte opposta alla telecamera passa DIETRO l'auto, che lo deve
       // coprire. Si toglie dal disegno la sagoma dell'auto sullo schermo (8 spigoli del suo ingombro, a terra e in alto).
       ctx.save();
@@ -8070,10 +8074,12 @@ class NavigatorPanel extends HTMLElement {
       }
       const [sx, sy] = at(ang, r0At(ang)), [ex, ey] = at(ang, R);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
-      ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.shadowColor = "#5dff9a"; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
+      // alone fatto con un tratto largo e trasparente sotto quello pieno (la sfocatura dell'ombra costava molto)
+      ctx.strokeStyle = "rgba(93,255,154,.25)"; ctx.lineWidth = 9; ctx.stroke();
+      ctx.strokeStyle = "rgba(140,255,180,.95)"; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.restore();
       // edifici: 10 volte al secondo, accesi quando il fascio passa e poi sfumano (solo con "Edifici fino a" limitato)
-      if (now - lastLit > 100 && this._radarPts?.length && g.getSource("bldnear")) {
+      if (now - lastLit > 250 && this._radarPts?.length && g.getSource("bldnear")) {
         lastLit = now;
         const lit = this._radarLit || (this._radarLit = new Map());
         this._radarPts.forEach((pts, id) => {
@@ -8123,10 +8129,10 @@ class NavigatorPanel extends HTMLElement {
       const g = this._g3;
       const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
       if (!g || !this._3d) return;
-      const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(2, window.devicePixelRatio || 1);
+      const W = cv.clientWidth, H = cv.clientHeight, d = 1; // risoluzione normale: è fumo sfumato
       if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
       ctx.setTransform(d, 0, 0, d, 0, 0);
-      ctx.clearRect(0, 0, W, H);
+      if (P.length || !cv._clean) { ctx.clearRect(0, 0, W, H); cv._clean = !P.length; }
       const car = this._car3d;
       // (la matrice resta valida anche da fermi: la mappa ridisegna il modellino a ogni suo movimento)
       const M = car?.visible ? this._carProjM : null;
@@ -8163,6 +8169,8 @@ class NavigatorPanel extends HTMLElement {
           vy: -Math.cos(dir) * push * carM + (Math.random() - 0.5) * (moving ? 0.6 : 0.5) * carM,
           vup: (moving ? 0.05 : 1.0 + Math.random() * 0.6) * carM, a: moving ? 0.7 : 0.28 });
       }
+      if (!P.length) return; // niente sbuffi in aria: niente da disegnare
+      cv._clean = false;
       // profondità dell'auto e sua sagoma (per coprire il fumo che le sta dietro)
       const cc = proj(v.lon, v.lat, 0);
       const eA = 2.35 * carM, eB = 1.05 * carM, eH = 1.8 * carM;
@@ -14100,8 +14108,50 @@ class NavigatorPanel extends HTMLElement {
     if (this._dlBuf.length > 3000) this._dlBuf.splice(0, this._dlBuf.length - 3000); // Home Assistant non raggiungibile
   }
 
+  // Prestazioni nel registro dettagliato (ogni 30 s): fotogrammi al secondo della pagina, fotogrammi lenti, blocchi del
+  // codice, memoria della pagina, riquadri della mappa 3D, effetti accesi e, nell'app NaviHA, CPU, memoria e temperatura
+  _perfStart() {
+    if (this._perfT) return;
+    const st = (this._perfS = { n: 0, slow: 0, worst: 0, last: performance.now(), lt: 0, ltMs: 0, sec: [], secN: 0, secT: performance.now() });
+    const tick = (now) => {
+      if (!this._perfT) return;
+      requestAnimationFrame(tick);
+      const dt = now - st.last; st.last = now;
+      st.n++;
+      if (dt > 50) st.slow++;
+      if (dt > st.worst) st.worst = dt;
+      st.secN++;
+      if (now - st.secT >= 1000) { st.sec.push(st.secN * 1000 / (now - st.secT)); st.secN = 0; st.secT = now; }
+    };
+    try {
+      this._perfObs = new PerformanceObserver((l) => { for (const e of l.getEntries()) { st.lt++; st.ltMs += e.duration; } });
+      this._perfObs.observe({ type: "longtask", buffered: false });
+    } catch (e) { this._perfObs = null; }
+    this._perfT = setInterval(() => {
+      if (!this._dlOn || document.hidden) { st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = []; return; }
+      const fps = st.sec.length ? st.sec.reduce((a, b) => a + b, 0) / st.sec.length : 0, fmin = st.sec.length ? Math.min(...st.sec) : 0;
+      const parts = [`${Math.round(fps)} fps (peggior secondo ${Math.round(fmin)})`, `fotogrammi lenti ${st.slow}, il più lungo ${Math.round(st.worst)} ms`];
+      if (this._perfObs) parts.push(`blocchi del codice ${st.lt} (${Math.round(st.ltMs)} ms)`);
+      const mem = performance.memory;
+      if (mem) parts.push(`memoria pagina ${Math.round(mem.usedJSHeapSize / 1048576)}/${Math.round(mem.jsHeapSizeLimit / 1048576)} MB`);
+      try {
+        const tm = this._g3?.style?.tileManagers?.ofm;
+        const nt = tm?._inViewTiles?.getAllTiles?.().length;
+        if (this._3d) parts.push(`3D zoom ${this._g3?.getZoom?.().toFixed(1)} · riquadri edifici ${nt ?? "?"} · edifici vicini ${this._bldNearN || 0}`
+          + ` · effetti: ${[this._settings.radar3d ? "radar" : "", this._settings.smoke3d !== false ? `fumo (${this._smokeP?.length || 0} sbuffi)` : "",
+            this._aheadN ? `strade davanti ${this._aheadN}` : ""].filter(Boolean).join(", ") || "nessuno"}`);
+      } catch (e) { /* mappa in rifacimento */ }
+      try { const a = window.NaviHAApp?.perf?.(); if (a) parts.push(`app: ${a}`); } catch (e) { /* app vecchia */ }
+      parts.push(`processori ${navigator.hardwareConcurrency || "?"}${navigator.deviceMemory ? `, RAM ~${navigator.deviceMemory} GB` : ""}`);
+      this._dl(`prestazioni: ${parts.join(" · ")}`);
+      st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = [];
+    }, 30000);
+    requestAnimationFrame(tick);
+  }
+
   async _dlFlush() {
     // anche senza righe parte un segnale ogni 10 s: dice a Home Assistant che l'app è aperta (solo allora registra il backend)
+    if (this._dlOn && !this._perfT) this._perfStart();
     if (!this._dlOn || !this._dlBuf || this._dlSending || !this._hass?.connection) return;
     const lines = this._dlBuf.splice(0, 500);
     this._dlSending = true;
