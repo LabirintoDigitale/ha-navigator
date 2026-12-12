@@ -32,6 +32,17 @@ farmacie, ospedali, distributori e negozi prendono il colore della categoria e s
 <td align="center" valign="top"><img src="docs/images/screenshots/poi-3d.jpg" alt="Vista 3D con i punti di interesse: edifici colorati e icone sopra" width="300"><br><sub>Punti di interesse in 3D</sub></td>
 </tr></table>
 
+### 🌙 Luna, Marte e deserto
+Per un viaggio diverso dal solito, tra i **tipi di mappa** ci sono anche **Luna**, **Marte** e **deserto**: le tue strade e i tuoi
+paesi veri, con il rilievo vero, ma su un terreno grigio pieno di **crateri** (Luna), rosso-bruno con meno crateri (Marte) o di
+sabbia (deserto). Percorso, punti di interesse, nomi dei paesi in 3D e guida funzionano come sempre; nelle gallerie passano
+visitatori adatti alla mappa (rover lunare, rover marziano, cavaliere nel deserto…).
+
+<table align="center"><tr>
+<td align="center" valign="top"><img src="docs/images/screenshots/luna.jpg" alt="Vista 3D in modalità Luna: terreno grigio con i crateri, edifici, percorso e punti di interesse" width="250"><br><sub>Modalità Luna</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/marte.jpg" alt="Vista 3D in modalità Marte: terreno rosso-bruno con crateri, percorso con arrivo, punti di interesse e nomi dei paesi" width="250"><br><sub>Modalità Marte</sub></td>
+</tr></table>
+
 ### 🚗 In auto, con l'app NaviHA e Android Auto
 Lo stesso pannello sullo schermo dell'auto, pensato per il dito e per un'occhiata veloce:
 
