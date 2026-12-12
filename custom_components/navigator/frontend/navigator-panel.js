@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.61";
+const PANEL_VERSION = "1.27.62";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6379,6 +6379,19 @@ class NavigatorPanel extends HTMLElement {
       this._bldDistAt = null; // livelli nuovi: il limite di distanza va rimesso
     }
     this._bldDistSync(true);
+    // fuori dalla guida: strade possibili davanti al mezzo (stesso disegno delle strade agli incroci), sotto il percorso
+    if (!g.getSource("ahead")) g.addSource("ahead", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    if (!g.getLayer("ahead-b")) {
+      const W = (k) => ["interpolate", ["exponential", 1.75], ["zoom"], 14, ["*", ["get", "w"], k], 20, ["*", ["get", "w"], k * 11]];
+      g.addLayer({ id: "ahead-b", type: "line", source: "ahead", layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#ffffff", "line-width": W(13), "line-opacity": ["*", 0.9, ["get", "o"]] } }, "lines-j");
+      g.addLayer({ id: "ahead-a", type: "line", source: "ahead", layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#5f6368", "line-width": W(9), "line-opacity": ["get", "o"] } }, "lines-j");
+      g.addLayer({ id: "ahead-m", type: "line", source: "ahead", layout: { "line-join": "round" },
+        paint: { "line-color": "#ffffff", "line-width": W(1.5), "line-opacity": ["*", 0.9, ["get", "o"]], "line-dasharray": [3, 3] } }, "lines-j");
+      this._aheadAt = null;
+    }
+    this._aheadSync(true);
     // luce: più radente e un po' più forte con gli stili colorati, così le facciate hanno chiari e scuri come nei navigatori
     g.setLight(this._nightOn ? { anchor: "viewport", color: "#9fb4ff", intensity: 0.25, position: [1.3, 230, 45] }
       : style === "semplici" ? { anchor: "viewport", color: "#ffffff", intensity: 0.5, position: [1.15, 210, 30] }
@@ -6928,6 +6941,7 @@ class NavigatorPanel extends HTMLElement {
       g.getSource("lines").setData({ type: "FeatureCollection", features: feats });
     }
     this._bldDistSync(); // edifici entro la distanza scelta, seguendo il mezzo
+    this._aheadSync(); // fuori dalla guida: le strade possibili davanti al mezzo
     // icone: quelle uguali (stesso disegno, stesso punto) restano; si tolgono solo quelle sparite e si creano le nuove
     const old = this._g3markKeys || new Map();
     if (!this._g3markKeys) { for (const m of this._g3markers || []) m.remove(); }
@@ -8212,6 +8226,137 @@ class NavigatorPanel extends HTMLElement {
       this._bldInfo = `riquadri ${tiles.length}, toccati ${info.join(" ") || "nessuno"}`;
       return any ? out : null;
     } catch (e) { this._dl?.(`edifici: lettura riquadri non riuscita (${e.message || e})`); return null; }
+  }
+
+  // Fuori dalla guida: le strade che si possono prendere davanti al mezzo, per almeno 500 m di strada. Lette dai riquadri
+  // vettoriali già caricati (livello "transportation"), collegate fra loro nei punti in comune e percorse dalla strada
+  // sotto il mezzo, nel verso di marcia, a tutti i bivi. Si rifà ogni 15 m o cambiando direzione (al più ogni secondo).
+  _aheadSync(force = false) {
+    const g = this._g3, src = g?.getSource?.("ahead");
+    if (!src || !this._g3ok) return;
+    const p = !this._nav ? this._veh3dPos?.() : null;
+    if (!p || !Number.isFinite(p.lat)) {
+      if (this._aheadN) { src.setData({ type: "FeatureCollection", features: [] }); this._aheadN = 0; }
+      this._aheadAt = null;
+      return;
+    }
+    const at = this._aheadAt, now = performance.now();
+    const turn = at ? Math.abs((((p.dir - at.dir) % 360) + 540) % 360 - 180) : 999;
+    if (!force && at && (now - at.t < 1000 || (at.n && distM([at.lat, at.lon], [p.lat, p.lon]) < 15 && turn < 20) || (!at.n && now - at.t < 2500))) return;
+    let feats = null;
+    try { feats = this._aheadRead(g, p, 500); } catch (e) { this._dl?.(`strade davanti: errore ${e.message || e}`); }
+    this._aheadAt = { lat: p.lat, lon: p.lon, dir: p.dir, t: now, n: feats?.length || 0 };
+    if (!feats) return;
+    src.setData({ type: "FeatureCollection", features: feats });
+    this._aheadN = feats.length;
+  }
+
+  _aheadRead(g, p, LEN) {
+    const tm = g.style?.tileManagers?.ofm || g.style?.sourceCaches?.ofm;
+    const tiles = tm?._inViewTiles?.getAllTiles?.() || (tm?._tiles ? Object.values(tm._tiles) : null);
+    if (!tiles) return null;
+    const OK = { motorway: 1.25, trunk: 1.2, primary: 1.1, secondary: 1, tertiary: 0.95, minor: 0.8, service: 0.6 };
+    const R = LEN + 150;
+    const kx = 111320 * Math.cos((p.lat * Math.PI) / 180), ky = 110540;
+    const loc = (lo, la) => [(lo - p.lon) * kx, (la - p.lat) * ky]; // metri dal mezzo (x est, y nord)
+    const mx = (p.lon + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + (p.lat * Math.PI) / 360)) / Math.PI) / 2;
+    const mPerWorld = 40075016.7 * Math.cos((p.lat * Math.PI) / 180);
+    // nodi: punti uniti se distano meno di 2 m (fra riquadri vicini lo stesso punto ha coordinate appena diverse)
+    const nodes = [], grid = new Map(), adj = [];
+    const node = (x, y) => {
+      const cx = Math.round(x / 2), cy = Math.round(y / 2);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        for (const k of grid.get(`${cx + i},${cy + j}`) || []) if (Math.hypot(nodes[k][0] - x, nodes[k][1] - y) < 2) return k;
+      }
+      nodes.push([x, y]); adj.push([]);
+      const key = `${cx},${cy}`;
+      (grid.get(key) || grid.set(key, []).get(key)).push(nodes.length - 1);
+      return nodes.length - 1;
+    };
+    const done = new Set();
+    let any = false;
+    for (const t of tiles) {
+      const c = t.tileID?.canonical, fi = t.latestFeatureIndex;
+      if (!c || !fi?.loadVTLayers) continue;
+      const key = `${c.z}/${c.x}/${c.y}`;
+      if (done.has(key)) continue;
+      const n = 2 ** c.z, span = mPerWorld / n, tx = mx * n - c.x, ty = my * n - c.y, rr = R / span;
+      if (tx + rr < 0 || tx - rr > 1 || ty + rr < 0 || ty - rr > 1) continue;
+      done.add(key);
+      const L = fi.loadVTLayers().transportation;
+      if (!L) continue;
+      any = true;
+      const ext = L.extent || 4096;
+      for (let i = 0; i < L.length; i++) {
+        const f = L.feature(i);
+        if (f.type !== 2) continue;
+        const w = OK[f.properties.class];
+        if (!w || f.properties.brunnel === "tunnel" && f.properties.class === "service") continue;
+        for (const line of f.loadGeometry()) {
+          let prev = -1, pin = false;
+          for (const q of line) {
+            const X = (c.x + q.x / ext) / n, Y = (c.y + q.y / ext) / n;
+            const lo = X * 360 - 180, la = (Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180) / Math.PI;
+            const [x, y] = loc(lo, la);
+            const inR = x * x + y * y < R * R;
+            if (!inR && !pin) { prev = -1; continue; } // tratti lontani: saltati (ma il primo punto fuori resta, per unire)
+            const k = node(x, y);
+            if (prev >= 0 && prev !== k) {
+              const d = Math.hypot(nodes[k][0] - nodes[prev][0], nodes[k][1] - nodes[prev][1]);
+              adj[prev].push([k, d, w]); adj[k].push([prev, d, w]);
+            }
+            prev = inR ? k : -1;
+            pin = inR;
+          }
+        }
+      }
+    }
+    if (!any) return null;
+    // tratto sotto il mezzo: il più vicino (entro 30 m) che va nel verso di marcia
+    const dir = (((p.dir || 0) % 360) + 360) % 360, dx = Math.sin((dir * Math.PI) / 180), dy = Math.cos((dir * Math.PI) / 180);
+    let best = null;
+    for (let a = 0; a < nodes.length; a++) for (const [b, d] of adj[a]) {
+      if (b < a || !d) continue;
+      const [ax, ay] = nodes[a], [bx, by] = nodes[b], vx = bx - ax, vy = by - ay;
+      const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / (d * d)));
+      const ex = ax + vx * t, ey = ay + vy * t, dist = Math.hypot(ex, ey);
+      if (dist > 30) continue;
+      const cos = (vx * dx + vy * dy) / d; // verso del tratto rispetto alla marcia
+      const score = dist + (1 - Math.abs(cos)) * 25;
+      if (!best || score < best.score) best = { score, a, b, t, ex, ey, d, cos };
+    }
+    if (!best) return [];
+    // percorso a tutti i bivi (il più corto per ogni punto), fino a LEN metri
+    const dist = new Float64Array(nodes.length).fill(Infinity), from = new Int32Array(nodes.length).fill(-2);
+    const q = [];
+    const push = (k, d, f0) => { if (d < dist[k]) { dist[k] = d; from[k] = f0; q.push([d, k]); } };
+    const fwd = best.cos >= 0 ? best.b : best.a, back = fwd === best.b ? best.a : best.b;
+    // "davanti" secondo la strada sotto il mezzo (verso di marcia lungo il tratto)
+    const fx = nodes[fwd][0] - nodes[back][0], fy = nodes[fwd][1] - nodes[back][1], fl = Math.hypot(fx, fy) || 1;
+    const hx = Math.abs(best.cos) < 0.3 ? 0 : fx / fl, hy = Math.abs(best.cos) < 0.3 ? 0 : fy / fl;
+    push(fwd, (fwd === best.b ? 1 - best.t : best.t) * best.d, -1);
+    if (Math.abs(best.cos) < 0.3) push(back, (back === best.b ? 1 - best.t : best.t) * best.d, -1); // direzione incerta: tutti e due i versi
+    const out = [];
+    const wOf = (a, b) => adj[a].find((e) => e[0] === b)?.[2] || 0.8;
+    const fade = (d) => Math.max(0.15, Math.min(1, (LEN - d) / 150 + 0.15));
+    const ll = (x, y) => [+(p.lon + x / kx).toFixed(7), +(p.lat + y / ky).toFixed(7)];
+    out.push({ type: "Feature", properties: { w: wOf(best.a, best.b), o: 1 }, geometry: { type: "LineString", coordinates: [ll(best.ex, best.ey), ll(...nodes[fwd])] } });
+    while (q.length) {
+      let mi = 0;
+      for (let i = 1; i < q.length; i++) if (q[i][0] < q[mi][0]) mi = i;
+      const [d0, k] = q[mi]; q[mi] = q[q.length - 1]; q.pop();
+      if (d0 > dist[k] || d0 >= LEN) continue;
+      for (const [b, d, w] of adj[k]) {
+        if (b === from[k] || (from[k] === -1 && (b === best.a || b === best.b))) continue; // niente inversione a U
+        const d1 = d0 + d;
+        let [x1, y1] = nodes[b];
+        if (x1 * hx + y1 * hy < -80) continue; // solo davanti: niente rami che tornano dietro al mezzo
+        if (d1 > LEN) { const tt = (LEN - d0) / d; x1 = nodes[k][0] + (x1 - nodes[k][0]) * tt; y1 = nodes[k][1] + (y1 - nodes[k][1]) * tt; }
+        out.push({ type: "Feature", properties: { w, o: +fade(d0).toFixed(2) }, geometry: { type: "LineString", coordinates: [ll(...nodes[k]), ll(x1, y1)] } });
+        if (d1 <= LEN) push(b, d1, k);
+      }
+    }
+    return out;
   }
 
   // riquadri degli edifici appena arrivati (o richiesta troppo ravvicinata): si rifà la scelta poco dopo
