@@ -647,6 +647,10 @@ GATE_SERVICES = {
             vol.Required("action"): vol.All(str, vol.Length(min=1, max=120)),
             vol.Optional("service", default=""): vol.All(str, vol.Length(max=40)),
         })], vol.Length(max=20)),
+        # non ripetere: se queste entità (es. il relè del cancello, anche se scatta per 1 secondo) sono cambiate negli
+        # ultimi skip_s secondi, le azioni non partono (aperto a mano poco prima: un secondo comando lo richiuderebbe)
+        vol.Optional("skip_s"): vol.All(vol.Coerce(int), vol.Range(min=0, max=900)),
+        vol.Optional("watch"): vol.All([vol.All(str, vol.Length(max=120))], vol.Length(max=10)),
     }),
     vol.Optional("remove"): str,
 })
@@ -751,13 +755,23 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
         # ancora scattata) si salta: un secondo comando lo richiuderebbe
         import time as _t
 
-        skipped = []
+        skip_s = int(g.get("skip_s", 120))
+        recent = None
+        if skip_s > 0:  # entità da controllare: quelle scelte, altrimenti le azioni stesse
+            for e in (g.get("watch") or [x["action"] for x in acts]):
+                st = hass.states.get(e)
+                if st is None:
+                    continue
+                ago = _t.time() - max(st.last_changed.timestamp(), st.last_updated.timestamp())
+                if ago < skip_s:
+                    recent = (e, int(ago))
+                    break
+        skipped = [x["action"] for x in acts] if recent else []
+        if recent:
+            debuglog.log(hass, "passaggi", f"azioni saltate: {recent[0]} cambiata {recent[1]} s fa (limite {skip_s} s)")
         for x in acts:
             act = x["action"]
-            st = hass.states.get(act)
-            if st is not None and _t.time() - st.last_changed.timestamp() < 120:
-                skipped.append(act)
-                debuglog.log(hass, "passaggi", f"azione {act} saltata: comandata {int(_t.time() - st.last_changed.timestamp())} s fa")
+            if recent:
                 continue
             dom = act.split(".", 1)[0]
             ok = GATE_SERVICES.get(dom) or []

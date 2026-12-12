@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.71";
+const PANEL_VERSION = "1.27.72";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3899,6 +3899,18 @@ class NavigatorPanel extends HTMLElement {
           style="width:100%;box-sizing:border-box;margin:6px 0 0;padding:9px 10px;font-size:15px;border-radius:8px">
         <div data-f="res" class="arrres"></div>
         <div data-f="pop" class="gpop" hidden></div>
+        <div style="margin-top:12px"><b>Non ripetere se già comandato</b></div>
+        <div class="muted">Se il cancello è stato aperto da poco (a mano, col tasto all'arrivo…) le azioni non partono: un secondo
+          comando lo richiuderebbe. Conta ogni cambio, anche di un relè che scatta per un secondo.</div>
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+          <label style="display:flex;gap:6px;align-items:center">Se cambiato negli ultimi
+          <select data-f="skip">${[[0, "mai (sempre)"], [30, "30 s"], [60, "1 min"], [120, "2 min"], [180, "3 min"], [300, "5 min"]].map(([v, n]) =>
+            `<option value="${v}" ${v === (g.skip_s ?? 120) ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+        <label class="line" style="margin-top:4px"><span>Entità da controllare<div class="note">Es. il relè del cancello
+          (switch…). Vuoto: le azioni scelte sopra</div></span>
+          <input class="inp" data-f="watch" list="gwatchl" value="${esc((g.watch || []).join(", "))}" placeholder="switch.rele_cancello">
+          <datalist id="gwatchl">${Object.keys(this._hass.states).filter((e) => /^(switch|cover|lock|input_boolean|binary_sensor|button|input_button|script|light)\./.test(e))
+            .slice(0, 400).map((e) => `<option value="${esc(e)}">${esc(nameOf(e))}</option>`).join("")}</datalist></label>
         <div class="muted" style="margin-top:6px">L'evento contiene il nome della linea e chi è passato: in un'automazione usa il
           trigger "Evento" con tipo <code>navigator_passaggio</code>.</div>
         <div class="row" style="margin-top:12px;gap:8px">
@@ -3970,7 +3982,9 @@ class NavigatorPanel extends HTMLElement {
       g.name = wrap.querySelector('[data-f="name"]').value.trim() || "Passaggio";
       try {
         this._gates = (await this._hass.callWS({ type: "navigator/gates", gate: { ...(g.id ? { id: g.id } : {}), name: g.name, a: g.a, b: g.b, dir: g.dir,
-          action: g.actions[0]?.action || "", service: g.actions[0]?.service || "", actions: g.actions } })).gates;
+          action: g.actions[0]?.action || "", service: g.actions[0]?.service || "", actions: g.actions,
+          skip_s: +wrap.querySelector('[data-f="skip"]').value,
+          watch: wrap.querySelector('[data-f="watch"]').value.split(/[\s,]+/).filter((e) => /^[a-z_]+\.[a-z0-9_]+$/.test(e)).slice(0, 10) } })).gates;
         this._msg(`⚡ "${g.name}" salvato`);
       } catch (err) { this._msg(`Non salvato: ${err.message || err}`); return; }
       close();
