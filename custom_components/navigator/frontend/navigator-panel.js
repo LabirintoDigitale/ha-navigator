@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.0";
+const PANEL_VERSION = "1.28.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -13591,6 +13591,8 @@ class NavigatorPanel extends HTMLElement {
     };
     const name = (e) => String(this._hass?.states?.[e]?.attributes?.friendly_name || e || "").replace(/^camera\./, "");
     let shown = "", errAt = 0;
+    // non si vede: app in sottofondo, oppure in guida è nascosta nel blocco perché si vede un altro add-on
+    const away = () => document.visibilityState === "hidden" || !el.offsetParent;
     const msg = (t) => {
       img.removeAttribute("src"); img.style.visibility = "hidden"; shown = "";
       let er = el.querySelector(".aerr");
@@ -13606,7 +13608,7 @@ class NavigatorPanel extends HTMLElement {
       if (!st || st.state === "unavailable") { msg(`${name(eid)}: non disponibile`); return; }
       const tok = st.attributes?.access_token;
       if (!tok) { msg(`${name(eid)}: Home Assistant non dà l'immagine`); return; }
-      if (document.visibilityState === "hidden") { if (shown) { img.src = "data:,"; shown = ""; } return; } // app in sottofondo: niente video
+      if (away()) { if (shown) { img.src = "data:,"; shown = ""; } return; } // non si vede: niente video
       const live = w.live !== false;
       // dal vivo: si riapre solo se cambia telecamera o gettone (Home Assistant lo rinnova ogni 5 minuti: così un video
       // rimasto fermo riparte da solo); a foto: una nuova ogni "refresh" secondi
@@ -13657,12 +13659,12 @@ class NavigatorPanel extends HTMLElement {
     el._title = w.title || a.name;
     el._fmtLabel = () => name(cur()) || "—"; // in guida, ⟳ passa alla telecamera successiva
     el._fmtNext = () => step(1);
-    load(true);
+    requestAnimationFrame(() => load(true)); // appena messa sulla mappa (prima non si vede ancora)
     if (w.live === false) el._timer = setInterval(() => load(true), Math.max(1, w.refresh || 2) * 1000);
-    // finestra tolta dalla mappa o app in sottofondo: il video si chiude (altrimenti continuerebbe a scaricare)
+    // finestra tolta dalla mappa, nascosta nel blocco della guida o app in sottofondo: il video si chiude (altrimenti continuerebbe a scaricare)
     const chk = setInterval(() => {
       if (!el.isConnected) { clearInterval(chk); clearTimeout(el._retry); img.src = "data:,"; return; }
-      if (document.visibilityState === "hidden") { if (shown) { img.src = "data:,"; shown = ""; } }
+      if (away()) { if (shown) { img.src = "data:,"; shown = ""; } }
       else if (!shown && !el.querySelector(".aerr")) load(true);
     }, 2000);
   }
