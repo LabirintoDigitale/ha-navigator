@@ -20,8 +20,13 @@
           "osrm_url": "OSRM routing server (fallback)",
           "photon_url": "Photon search server",
           "nominatim_url": "Nominatim search server",
-          "debug_log": "Detailed log (debug): saves for 4 days everything the panel, the NaviHA app and the add-ons do, in /config/navigator_logs"
+          "debug_log": "Detailed log (debug): saves for 4 days everything the panel, the NaviHA app and the add-ons do, in /config/navigator_logs",
+          "remote_log": "Remote log access for support (read-only, with key, for 7 days)"
         }
+      },
+      "remote_key": {
+        "title": "Remote access key",
+        "description": "Remote access enabled for 7 days. Key (header X-Navigator-Key):\n\n`{key}`\n\nAddress: your Home Assistant + `{url}`. Copy it into the assistant environment's Network secrets: do not paste it in chat. It is also shown in the Navigator panel (⚙ → Debug → Detailed log). Untick to turn it off: the key stops working."
       }
     },
     "error": {

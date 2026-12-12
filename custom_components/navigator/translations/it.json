@@ -20,8 +20,13 @@
           "osrm_url": "Server percorsi OSRM (riserva)",
           "photon_url": "Server ricerca Photon",
           "nominatim_url": "Server ricerca Nominatim",
-          "debug_log": "Registro dettagliato (debug): salva per 4 giorni tutto quello che fanno il pannello, l'app NaviHA e gli add-on, in /config/navigator_logs"
+          "debug_log": "Registro dettagliato (debug): salva per 4 giorni tutto quello che fanno il pannello, l'app NaviHA e gli add-on, in /config/navigator_logs",
+          "remote_log": "Accesso remoto ai registri per l'assistenza (sola lettura, con chiave, per 7 giorni)"
         }
+      },
+      "remote_key": {
+        "title": "Chiave dell'accesso remoto",
+        "description": "Accesso remoto acceso per 7 giorni. Chiave (intestazione X-Navigator-Key):\n\n`{key}`\n\nIndirizzo: il tuo Home Assistant + `{url}`. Copiala e mettila nei Network secrets dell'ambiente dell'assistente: non scriverla in chat. La trovi anche nel pannello Navigator (⚙ → Debug → Registro dettagliato). Togli la spunta per spegnerlo: la chiave smette di valere."
       }
     },
     "error": {
