@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.69";
+const PANEL_VERSION = "1.27.70";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4137,12 +4137,12 @@ class NavigatorPanel extends HTMLElement {
   _gateCheck(lat, lon, acc = 0) {
     if (!this._gates?.length) return;
     const now = Date.now();
-    // ultimo punto buono anche dall'apertura di prima (fino a 12 ore): l'auto parcheggiata oltre la barriera, all'avvio
+    // ultimo punto buono anche dall'apertura di prima (fino a 3 giorni: la notte o il fine settimana in garage): l'auto parcheggiata oltre la barriera, all'avvio
     // il GPS è impreciso per un po' e la prima posizione buona arriva già passata la linea; senza il punto di prima
     // l'attraversamento non si vedeva (la barriera di uscita al mattino non partiva)
     if (!this._gatePrev) {
       // (solo se vicino, entro 500 m: un punto lontano farebbe un tratto lungo che taglia barriere mai attraversate)
-      try { const q = JSON.parse(localStorage.getItem("navigator-gateprev") || "null"); if (q && now - q[2] < 12 * 3600e3 && distM(q, [lat, lon]) < 500) this._gatePrev = q; } catch (e) { /* niente */ }
+      try { const q = JSON.parse(localStorage.getItem("navigator-gateprev") || "null"); if (q && now - q[2] < 72 * 3600e3 && distM(q, [lat, lon]) < 500) this._gatePrev = q; } catch (e) { /* niente */ }
     }
     if ((acc || 0) > 25) { // posizione troppo imprecisa: non conta né per l'attraversamento né per la conferma
       if (now - (this._gateImpT || 0) > 10000) {
