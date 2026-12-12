@@ -48,7 +48,7 @@ def async_setup(hass: HomeAssistant) -> None:
                     ws_garage_save, ws_trip_start, ws_trip_append, ws_trip_finish, ws_poi_tiles, ws_poi_info, ws_live_all, ws_garage_select, ws_cameras_area, ws_imagery, ws_layout, ws_speed_limit, ws_addons, ws_presence, ws_days, ws_day, ws_day_delete,
                     ws_player_register, ws_player_subscribe, ws_player_state, ws_player_sync, ws_playlists, ws_player_queue,
                     ws_music_folder, ws_log, ws_log_files, ws_remote_log, ws_settings, ws_junction, ws_junctions, ws_heights,
-                    ws_daypoint, ws_gates, ws_gate_pass):
+                    ws_daypoint, ws_gates, ws_gate_pass, ws_gate_test):
         websocket_api.async_register_command(hass, handler)
     hass.data[DATA_WS_REGISTERED] = True
 
@@ -681,6 +681,51 @@ async def ws_gates(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): "navigator/gate_test",
+    vol.Required("day"): vol.All(str, vol.Length(min=10, max=10)),
+    vol.Optional("user_id"): str,
+})
+@websocket_api.async_response
+async def ws_gate_test(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Prova delle barriere sulla traccia di un giorno (punti salvati, senza comandare niente): dove la traccia taglia
+    ogni linea, a che ora, se nel verso della freccia e con che angolo."""
+    import math
+
+    async def go():
+        uid, _name = _user(connection)
+        who = msg.get("user_id") or uid
+        if who != uid:
+            _admin(connection)
+        rows = await hass.async_add_executor_job(_data(hass).trips._db.raw_day, who, msg["day"])
+        out = []
+        for g in _data(hass).trips.gates:
+            a, b = g["a"], g["b"]
+            kx = 111320 * math.cos(math.radians(a[0]))
+            xy = lambda p: ((p[1] - a[1]) * kx, (p[0] - a[0]) * 110540)  # noqa: E731
+            A, B = xy(a), xy(b)
+            cr = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])  # noqa: E731
+            hits = []
+            near = None
+            for i in range(1, len(rows)):
+                (t1, la1, lo1), (t2, la2, lo2) = rows[i - 1], rows[i]
+                p1, p2 = xy((la1, lo1)), xy((la2, lo2))
+                dm = min(math.hypot(p2[0] - (A[0] + B[0]) / 2, p2[1] - (A[1] + B[1]) / 2), 1e9)
+                if near is None or dm < near[0]:
+                    near = (dm, t2)
+                s1, s2, s3, s4 = cr(A, B, p1), cr(A, B, p2), cr(p1, p2, A), cr(p1, p2, B)
+                if not (s1 * s2 < 0 and s3 * s4 < 0):
+                    continue
+                # verso: arrivati dalla parte della freccia (stesso calcolo del pannello: dir 1 = lato opposto)
+                ok = (s2 > 0) if g.get("dir", 0) != 1 else (s2 < 0)
+                hits.append({"ts": t2, "ok": ok, "gap": int(t2 - t1), "dist": int(math.hypot(p2[0] - p1[0], p2[1] - p1[1]))})
+            out.append({"id": g["id"], "name": g.get("name", ""), "hits": hits,
+                        "near_m": int(near[0]) if near else None, "near_ts": near[1] if near else None})
+        return {"points": len(rows), "gates": out}
+
+    await _run(connection, msg["id"], go())
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): "navigator/gate_pass",
     vol.Required("gate_id"): vol.All(vol.Coerce(str), vol.Length(max=40)),  # ("id" è il numero del messaggio)
 })
@@ -701,9 +746,19 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
                                                      "user": name, "action": ids[0] if ids else "", "actions": ids})
         from . import debuglog
 
-        # le azioni partono una dopo l'altra, nell'ordine della lista; se una non va le altre partono lo stesso
+        # le azioni partono una dopo l'altra, nell'ordine della lista; se una non va le altre partono lo stesso.
+        # Comandata da poco (meno di 2 minuti: aperto a mano o col tasto all'arrivo perché la barriera non era
+        # ancora scattata) si salta: un secondo comando lo richiuderebbe
+        import time as _t
+
+        skipped = []
         for x in acts:
             act = x["action"]
+            st = hass.states.get(act)
+            if st is not None and _t.time() - st.last_changed.timestamp() < 120:
+                skipped.append(act)
+                debuglog.log(hass, "passaggi", f"azione {act} saltata: comandata {int(_t.time() - st.last_changed.timestamp())} s fa")
+                continue
             dom = act.split(".", 1)[0]
             ok = GATE_SERVICES.get(dom) or []
             svc = x.get("service") if x.get("service") in ok else (ok[0] if ok else None)
@@ -714,7 +769,7 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
             except Exception as err:  # noqa: BLE001
                 debuglog.log(hass, "passaggi", f"azione {act} non eseguita: {err}")
         debuglog.log(hass, "passaggi", f"{name} ha passato \"{g.get('name', '')}\"{(' → ' + ', '.join(ids)) if ids else ''}")
-        return {"ok": True}
+        return {"ok": True, "skipped": skipped}
 
     await _run(connection, msg["id"], go())
 

@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.70";
+const PANEL_VERSION = "1.27.71";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4010,11 +4010,29 @@ class NavigatorPanel extends HTMLElement {
         <button class="icon" data-gs="${i}" title="Mostra sulla mappa">📍</button>
         ${admin ? `<button class="icon" data-ge="${i}" title="Modifica">✏️</button>
         <button class="icon" data-gd="${i}" title="Elimina">🗑</button>` : ""}</div>`).join("")
-        : `<div class="note" style="margin-top:6px">Nessun automatismo per ora.</div>`}</div>`;
+        : `<div class="note" style="margin-top:6px">Nessun automatismo per ora.</div>`}
+      ${gs.length ? `<div class="line" style="gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <span style="flex:1;min-width:160px">🧪 Prova sulla traccia di un giorno<div class="note">Senza comandare niente: dove la
+          traccia salvata di quel giorno taglia le linee, a che ora e se nel verso della freccia</div></span>
+        <input type="date" data-gtday value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}">
+        <button data-gtest>Prova</button></div><div data-gtout class="note" style="white-space:pre-wrap"></div>` : ""}</div>`;
   }
 
   _gatesBind(wrap) {
     const gs = this._gates || [];
+    wrap.querySelector("[data-gtest]")?.addEventListener("click", async () => {
+      const out = wrap.querySelector("[data-gtout]"), day = wrap.querySelector("[data-gtday]")?.value;
+      if (!out || !day) return;
+      out.textContent = "Controllo…";
+      try {
+        const r = await this._hass.callWS({ type: "navigator/gate_test", day });
+        const hm = (t) => new Date(t * 1000).toTimeString().slice(0, 8);
+        out.textContent = `${r.points} punti salvati il ${day.split("-").reverse().join("/")} (circa uno ogni 25 m o al minuto: è un'indicazione)\n`
+          + r.gates.map((g) => `• ${g.name}: ` + (g.hits.length
+            ? g.hits.map((h) => `${hm(h.ts)} ${h.ok ? "✓ nel verso della freccia: sarebbe scattata" : "✗ nel verso contrario: non scatta"} (punti a ${h.gap} s e ${h.dist} m)`).join("; ")
+            : `mai attraversata${g.near_m != null ? ` (al più vicino a ${g.near_m} m dal centro della linea, alle ${hm(g.near_ts)})` : ""}`)).join("\n");
+      } catch (err) { out.textContent = err.message || String(err); }
+    });
     const close = () => { const w = this.$("setwrap"); if (w) w.hidden = true; };
     wrap.querySelectorAll("[data-gs]").forEach((b) => b.addEventListener("click", () => {
       const g = gs[+b.dataset.gs];
@@ -4217,7 +4235,13 @@ class NavigatorPanel extends HTMLElement {
     // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
     // (il campo si chiama gate_id: "id" è il numero del messaggio e veniva sovrascritto, così nessun passaggio arrivava)
     const send = (n) => this._hass.callWS({ type: "navigator/gate_pass", gate_id: String(g.id) })
-      .then(() => { this._dl?.(`passaggio: ${g.name} ricevuto da Home Assistant`); this._msg(`⚡ Barriera geografica attivata: ${g.name}`); if (this._settings.gateVoice !== false) this._speak("Barriera geografica attivata", true, true); })
+      .then((r) => {
+        this._dl?.(`passaggio: ${g.name} ricevuto da Home Assistant${r?.skipped?.length ? ` · saltate (comandate da meno di 2 minuti): ${r.skipped.join(", ")}` : ""}`);
+        // già aperto a mano (o col tasto all'arrivo) poco prima: niente secondo comando, che lo richiuderebbe
+        if (r?.skipped?.length && r.skipped.length === this._gateActs(g).length) { this._msg(`⚡ ${g.name}: già comandato da poco, non ripetuto`); return; }
+        this._msg(`⚡ Barriera geografica attivata: ${g.name}`);
+        if (this._settings.gateVoice !== false) this._speak("Barriera geografica attivata", true, true);
+      })
       .catch((err) => {
         this._dl?.(`passaggio: ${g.name} non inviato (${err.message || err})${n < 3 ? ", riprovo" : ""}`);
         if (n < 3) setTimeout(() => send(n + 1), 3000); // rete assente un attimo: si riprova
