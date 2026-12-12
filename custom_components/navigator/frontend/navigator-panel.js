@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.62";
+const PANEL_VERSION = "1.27.63";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3032,6 +3032,7 @@ class NavigatorPanel extends HTMLElement {
     window.__navihaPlace = () => this._takePlace();
     setTimeout(() => this._takePlace(), 500);
     if (await this._takeHandoff()) return;
+    if (this._navResume()) return; // app chiusa (o auto scollegata) durante la guida: la guida riparte da sola
     if (this._points.every((p) => p)) this._compute(true);
   }
 
@@ -3310,6 +3311,20 @@ class NavigatorPanel extends HTMLElement {
       this._idleWatch = window.navigator.geolocation.watchPosition((pos) => {
         if (this._nav) return;
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
+        const acc = pos.coords.accuracy || 0;
+        // galleria senza guida: la posizione buona all'uscita la chiude; quelle imprecise (dalle celle) si ignorano
+        if (this._idleTun) {
+          if (acc <= 50 && Date.now() - this._idleTun.since > 3000) this._idleTunExit("posizione GPS buona");
+          else return;
+        }
+        // posizione molto imprecisa (±100 m e oltre, dalle celle) poco dopo una buona: si ignora (il mezzo saltava
+        // indietro di un chilometro); se si stava per entrare in una galleria, si entra
+        if (acc > 100 && Date.now() - (this._goodFixAt || 0) < 60000) {
+          if (this._idleTunArmed) this._idleTunEnter();
+          return;
+        }
+        if (acc <= 50) this._goodFixAt = Date.now();
+        if ((pos.coords.speed || 0) > 5) this._idleTunArm(lat, lon, pos.coords.speed);
         this._fixAt = Date.now(); // subito: i tasti all'arrivo (qui sotto) guardano se il GPS è recente
         this._meTurn(lat, lon, pos.coords.heading, pos.coords.speed);
         this._me = { lat, lon, src: "gps" };
@@ -4661,6 +4676,12 @@ class NavigatorPanel extends HTMLElement {
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
     try { localStorage.removeItem(`${STORE_KEY}-resume`); } catch (e) { /* niente */ } // guida partita: la ripresa è fatta
+    // guida in corso, ricordata (e rinfrescata ogni 30 s): se l'app si chiude o l'auto si scollega senza Ferma, alla
+    // riapertura la guida riparte da sola verso la stessa meta
+    const navOn = () => { try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ at: Date.now(), source, car: !!this._isCarScreen?.() })); } catch (e) { /* niente */ } };
+    navOn();
+    clearInterval(this._navOnT);
+    this._navOnT = setInterval(() => { if (this._nav) navOn(); }, 30000);
     // ricordato per la proposta "Naviga inverso" quando si riapre l'app vicino alla meta
     try {
       localStorage.setItem(`${STORE_KEY}-revoff`, JSON.stringify({ at: Date.now(), mode: this._mode,
@@ -4725,6 +4746,8 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav) return;
     this._dl("guida: fine");
+    clearInterval(this._navOnT);
+    try { localStorage.removeItem(`${STORE_KEY}-navon`); } catch (e) { /* niente */ } // fermata: niente da riprendere
     // dove si è fermata la guida e quanto mancava: alla riapertura serve a capire se proporre il ritorno (parcheggiati
     // vicino alla meta) o lasciare il percorso da continuare (fermati a metà strada)
     try {
@@ -5117,6 +5140,101 @@ class NavigatorPanel extends HTMLElement {
     return { ll, idx: i, t, dir: bearing(sh[i], sh[i + 1]) };
   }
 
+  // ---------------------------------------------------------------- galleria senza guida
+  // Anche senza navigazione (o col percorso solo in anteprima): in movimento si guarda se davanti, sulla stessa strada,
+  // comincia una galleria (riquadri vettoriali già caricati, strade con "tunnel"). Se poi il GPS si perde (niente
+  // posizioni per qualche secondo o solo posizioni imprecise) parte la stessa animazione della guida, con la stima di
+  // quanto manca all'uscita; finisce alla prima posizione buona o dopo il tempo per attraversarla con margine.
+  _idleTunArm(lat, lon, speed) {
+    const now = Date.now();
+    if (this._idleTun || now - (this._idleTunChk || 0) < 2000) return;
+    this._idleTunChk = now;
+    const g = this._g3;
+    let found = null;
+    try {
+      const tm = g?.style?.tileManagers?.ofm || g?.style?.sourceCaches?.ofm;
+      const tiles = tm?._inViewTiles?.getAllTiles?.() || (tm?._tiles ? Object.values(tm._tiles) : null);
+      const dir = this._meDir;
+      if (tiles && dir != null) {
+        const kx = 111320 * Math.cos((lat * Math.PI) / 180), ky = 110540;
+        const dx = Math.sin((dir * Math.PI) / 180), dy = Math.cos((dir * Math.PI) / 180);
+        const mx = (lon + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2;
+        const mPerWorld = 40075016.7 * Math.cos((lat * Math.PI) / 180);
+        const ahead = Math.max(150, speed * 8); // ~8 s di strada davanti
+        const done = new Set();
+        for (const t of tiles) {
+          const c = t.tileID?.canonical, fi = t.latestFeatureIndex;
+          if (!c || !fi?.loadVTLayers) continue;
+          const key = `${c.z}/${c.x}/${c.y}`;
+          const n = 2 ** c.z, span = mPerWorld / n, tx = mx * n - c.x, ty = my * n - c.y, rr = (ahead + 50) / span;
+          if (done.has(key) || tx + rr < 0 || tx - rr > 1 || ty + rr < 0 || ty - rr > 1) continue;
+          done.add(key);
+          const L = fi.loadVTLayers().transportation;
+          if (!L) continue;
+          const ext = L.extent || 4096;
+          for (let i = 0; i < L.length; i++) {
+            const f = L.feature(i);
+            if (f.type !== 2 || f.properties.brunnel !== "tunnel" || ["path", "track", "rail", "transit", "service"].includes(f.properties.class)) continue;
+            for (const line of f.loadGeometry()) {
+              const P = line.map((q) => { const X = (c.x + q.x / ext) / n, Y = (c.y + q.y / ext) / n;
+                return [(X * 360 - 180 - lon) * kx, ((Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180) / Math.PI - lat) * ky]; });
+              let len = 0, hit = false;
+              for (let k = 0; k < P.length - 1; k++) {
+                const [ax, ay] = P[k], [bx, by] = P[k + 1], sl = Math.hypot(bx - ax, by - ay);
+                len += sl;
+                if (!sl || hit) continue;
+                if (Math.abs(((bx - ax) * dx + (by - ay) * dy) / sl) < 0.7) continue; // tratto non nel verso di marcia
+                for (const [x, y] of [[ax, ay], [bx, by]]) {
+                  const al = x * dx + y * dy, lat2 = Math.abs(x * dy - y * dx);
+                  if (al > -30 && al < ahead && lat2 < 25) hit = true;
+                }
+              }
+              if (hit && len >= 60 && (!found || len > found.len)) found = { len };
+            }
+          }
+        }
+      }
+    } catch (e) { found = null; }
+    if (found) {
+      if (!this._idleTunArmed) this._dl?.(`galleria davanti (senza guida): ${Math.round(found.len)} m`);
+      this._idleTunArmed = { len: found.len, speed, t: now };
+      if (!this._idleTunWT) {
+        this._idleTunWT = setInterval(() => {
+          const a = this._idleTunArmed;
+          if (!a || this._nav || this._idleTun) { clearInterval(this._idleTunWT); this._idleTunWT = null; return; }
+          if (Date.now() - a.t > 30000) { this._idleTunArmed = null; return; } // superata senza perdere il GPS
+          if (this._goodFixAt && Date.now() - this._goodFixAt > 3500) this._idleTunEnter(); // GPS perso: si è dentro
+        }, 1000);
+      }
+    } else if (this._idleTunArmed && now - this._idleTunArmed.t > 6000) this._idleTunArmed = null;
+  }
+
+  _idleTunEnter() {
+    const a = this._idleTunArmed;
+    if (!a || this._nav || this._idleTun) return;
+    this._idleTunArmed = null;
+    const v = Math.max(a.speed, 8);
+    this._idleTun = { start: 0, end: a.len, len: a.len, speed: v, t0: this._goodFixAt || Date.now(), since: Date.now(),
+      maxMs: (a.len / v) * 1500 + 20000 };
+    this._dl?.(`galleria senza guida: dentro (${Math.round(a.len)} m) · stima a ${Math.round(v * 3.6)} km/h`);
+    clearInterval(this._idleTunTick);
+    this._idleTunTick = setInterval(() => {
+      const t = this._idleTun;
+      if (!t) return;
+      if (this._nav || Date.now() - t.since > t.maxMs) { this._idleTunExit(this._nav ? "guida partita" : "tempo finito"); return; }
+      this._tunnelFx();
+    }, 1000);
+    this._tunnelFx();
+  }
+
+  _idleTunExit(why) {
+    if (!this._idleTun) return;
+    this._dl?.(`galleria senza guida: fuori dopo ${Math.round((Date.now() - this._idleTun.since) / 1000)} s (${why})`);
+    this._idleTun = null;
+    clearInterval(this._idleTunTick);
+    this._tunnelFx();
+  }
+
   // galleria "armata": se le posizioni smettono di arrivare (più a lungo del solito) il GPS si è perso → si entra
   _tunnelWatch() {
     if (this._tunWatchT) return;
@@ -5244,9 +5362,10 @@ class NavigatorPanel extends HTMLElement {
   _tunnelFx() {
     const el = this.$("tunfx");
     if (!el) return;
-    const t = this._nav?.tun;
+    const idle = !this._nav?.tun && this._idleTun;
+    const t = this._nav?.tun || this._idleTun;
     if (this._dbgTun) return; // prova in corso (debug): la guida non la tocca
-    const show = !!t && this._isGuida() && (this._nav.snap?.along ?? 0) >= t.start - 10;
+    const show = !!t && (idle ? !this._nav : this._isGuida() && (this._nav.snap?.along ?? 0) >= t.start - 10);
     if (!show) {
       el.classList.remove("on");
       if (!el.hidden) setTimeout(() => { if (!el.classList.contains("on")) { el.hidden = true; this.$("mapwrap")?.classList.remove("tunon"); } }, 350);
@@ -5260,7 +5379,7 @@ class NavigatorPanel extends HTMLElement {
     this._tunnelVisitors(true);
     const v = t.speed || 0;
     el.style.setProperty("--tfd", `${Math.max(0.8, Math.min(3.5, 3.5 - v * 0.09)).toFixed(2)}s`);
-    const left = Math.max(0, t.end - (this._nav.snap?.along ?? t.start));
+    const left = idle ? Math.max(0, t.len - (t.speed * (Date.now() - t.t0)) / 1000) : Math.max(0, t.end - (this._nav.snap?.along ?? t.start));
     this.$("tunrem").textContent = v > 0.5 ? `uscita tra circa ${fmtDist(left)}` : `galleria di ${fmtDist(t.end - t.start)}`;
     this._tunnelBtns();
   }
@@ -11456,6 +11575,30 @@ class NavigatorPanel extends HTMLElement {
       this._exitOffer(true);
       return;
     }
+  }
+
+  // Riaperta l'app con una guida rimasta in corso (chiusa, auto scollegata, app riavviata) da meno di 20 minuti: appena
+  // c'è la posizione si ricalcola il percorso da qui alle tappe e alla meta di prima e la guida riparte da sola
+  _navResume() {
+    let r = null;
+    try { r = JSON.parse(localStorage.getItem(`${STORE_KEY}-navon`) || "null"); } catch (e) { r = null; }
+    const pts = this._points.filter(Boolean);
+    // solo sullo stesso schermo (auto o telefono) dove andava la guida: l'altro non la fa partire due volte
+    if (!r?.at || Date.now() - r.at > 20 * 60e3 || pts.length < 2 || !!r.car !== !!this._isCarScreen?.()) return false;
+    this._dl(`guida rimasta in corso ${Math.round((Date.now() - r.at) / 1000)} s fa: riparte da sola`);
+    const t0 = Date.now();
+    const go = async () => {
+      if (this._nav) return;
+      // si aspetta la posizione del GPS (al più 20 s; poi va bene anche quella di Home Assistant)
+      if ((r.source === "gps" || !r.source ? this._me?.src !== "gps" : !this._me) && Date.now() - t0 < 20000) { setTimeout(go, 1000); return; }
+      if (this._me) this._points[0] = this._mePoint();
+      await this._compute(true);
+      if (!this._result || this._nav) return;
+      this._msg("↻ Guida ripresa verso " + (this._points[this._points.length - 1]?.name || "la destinazione"));
+      this._startNav(r.source || "gps");
+    };
+    setTimeout(go, 500);
+    return true;
   }
 
   // riaperta l'app dopo essersi fermati a una tappa: il percorso da qui alle tappe rimaste è già pronto (si preme Parti)
