@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.58";
+const PANEL_VERSION = "1.27.59";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2395,6 +2395,14 @@ const STYLE = `
   .tf-label { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center;
     gap: 2px; background: rgba(0, 0, 0, .6); color: #fff; padding: 8px 18px; border-radius: 18px; font: 600 16px sans-serif; white-space: nowrap; }
   .tf-label small { font-weight: 400; font-size: 13px; opacity: .85; }
+  /* tasti della musica in grande sotto l'animazione: pausa/play, stop, successivo (gli stessi della finestra musica) */
+  .tf-btns { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); display: flex; gap: 22px; pointer-events: auto; }
+  .tunfx:has(.tf-btns:not(:empty)) .tf-label { top: 6%; } /* con i tasti sotto, la scritta va in alto */
+  .tf-btns:empty { display: none; }
+  .tf-btns button { width: clamp(60px, 16vmin, 88px); height: clamp(60px, 16vmin, 88px); border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(0,0,0,.55);
+    color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; }
+  .tf-btns button:active { background: rgba(255,255,255,.25); }
+  .tf-btns button svg { width: 55%; height: 55%; display: block; }
   /* "visitatori" della galleria: arrivano dal fondo del tunnel verso di noi (pipistrelli, e a Natale/Halloween sorprese) */
   .tf-vis { position: absolute; inset: 0; }
   .tf-v { position: absolute; left: 50%; top: 45%; width: 12vmin; height: 12vmin; margin: -6vmin 0 0 -6vmin; opacity: 0;
@@ -2714,7 +2722,7 @@ class NavigatorPanel extends HTMLElement {
           <div class="poistat" id="poistat" hidden></div>
           <div class="tunfx" id="tunfx" hidden><canvas class="tf-cv" id="tfcv"></canvas>
             <div class="tf-vis" id="tfvis"></div>
-            <div class="tf-label"><span>🚇 In galleria</span><small id="tunrem"></small></div></div>
+            <div class="tf-label"><span>🚇 In galleria</span><small id="tunrem"></small></div><div class="tf-btns" id="tfbtns"></div></div>
           <div id="arrbox"></div>
           <div class="spdbox" id="spdbox" hidden title="Velocità (tieni premuto per spostarlo)"><span class="lim" id="spdlim" hidden></span><div class="v" id="spdv"></div><span class="ucol"><span class="bat" id="spdbat" hidden title="Batteria del telefono"></span><span class="u">km/h</span></span><span class="spdside"><span class="net" id="spdnet" title="Connessione dati e Home Assistant"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1.6"/></svg></span>
             <span class="gps" id="gpscar" hidden title="GPS dell'auto (Android Auto)">🚗<b>GPS</b></span><span class="gps" id="gpsphone" title="GPS del telefono">📱<b>GPS</b></span></span></div>
@@ -5254,6 +5262,35 @@ class NavigatorPanel extends HTMLElement {
     el.style.setProperty("--tfd", `${Math.max(0.8, Math.min(3.5, 3.5 - v * 0.09)).toFixed(2)}s`);
     const left = Math.max(0, t.end - (this._nav.snap?.along ?? t.start));
     this.$("tunrem").textContent = v > 0.5 ? `uscita tra circa ${fmtDist(left)}` : `galleria di ${fmtDist(t.end - t.start)}`;
+    this._tunnelBtns();
+  }
+
+  // tasti della musica in grande nella galleria: copie dei tasti ⏯ ⏹ ⏭ della finestra musica (premono quelli veri)
+  _tunnelBtns() {
+    const box = this.$("tfbtns");
+    if (!box) return;
+    const KIND = { media_play: "pp", media_pause: "pp", media_play_pause: "pp", media_stop: "stop", media_next_track: "next" };
+    let want = [];
+    for (const w of this.shadowRoot.querySelectorAll(".addwin")) {
+      want = [];
+      for (const b of w.querySelectorAll(".abar button, .abl button")) {
+        const k = KIND[(b.dataset.svc || "").split(".").pop()];
+        if (!b.hidden && k && !want.some((x) => x.k === k)) want.push({ k, b });
+      }
+      if (want.length) break; // una sola finestra musica
+    }
+    const ord = { pp: 0, stop: 1, next: 2 };
+    want.sort((a, b) => ord[a.k] - ord[b.k]);
+    const sig = want.map((x) => x.k + (x.b.dataset.pp || "")).join(",");
+    this._tfBtnRefs = want.map((x) => x.b);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.innerHTML = want.map((x, i) => `<button data-i="${i}" title="${esc(x.b.title || "")}">${x.b.innerHTML}</button>`).join("");
+    box.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._tfBtnRefs?.[+btn.dataset.i]?.click();
+      setTimeout(() => this._tunnelBtns(), 500); // ⏯ cambia icona
+    }));
   }
 
   // debug: animazione della galleria per una data scelta (stagione dei visitatori), 40 s o fino a "Ferma"
@@ -7974,7 +8011,12 @@ class NavigatorPanel extends HTMLElement {
       const spd = this._nav ? (this._nav.speed || 0) : (this._meSpeed || 0); // m/s
       // emissione: dal retro, un po' a destra (scarico), più fitta in movimento
       const moving = spd > 1.5;
-      const every = moving ? 60 : 320; // da fermo: metà degli sbuffi
+      // accelerazione (km/h al secondo) dalle ultime velocità: in movimento il fumo esce solo se acceleri più di 2 km/h/s
+      const sh = (this._smokeSpd ||= { v: spd, t: now, acc: 0 });
+      if (spd !== sh.v && now - sh.t > 300) { const a = ((spd - sh.v) * 3.6) / ((now - sh.t) / 1000); sh.acc = sh.acc * 0.4 + a * 0.6; sh.v = spd; sh.t = now; }
+      else if (now - sh.t > 2500) sh.acc = 0; // velocità ferma da un po': niente accelerazione
+      const accel = moving && sh.acc > 2;
+      const every = moving ? (accel ? 60 : 1e9) : 320; // in movimento senza accelerare: niente fumo; da fermo: metà degli sbuffi
       if (now - lastEmit > every && P.length < 140) {
         lastEmit = now;
         const back = -2.35 * carM, side = 0.55 * carM;
@@ -12271,8 +12313,8 @@ class NavigatorPanel extends HTMLElement {
       const cz = this._carScale();
       el.innerHTML = `${w.title ? `<div class="at">${esc(w.title)}</div>` : ""}<div class="aimg"><img alt="" style="width:${Math.round(w.width * cz)}px;height:${Math.round(w.height * cz)}px">${
         w.marker ? `<i class="ame" title="Tu sei qui"></i>` : ""}${w.caption ? `<div class="acap"></div>` : ""}${
-        w.buttons?.some((b) => b.list) ? `<div class="abl">${w.buttons.map((b, i) => (b.list ? `<button data-b="${i}" title="${esc(b.label || "")}">${ADDON_ICONS(b.icon) || esc(b.icon || b.label)}</button>` : "")).join("")}</div>` : ""}${
-        w.buttons?.some((b) => !b.list) ? `<div class="abar">${w.buttons.map((b, i) => (!b.list ? `<button data-b="${i}" title="${esc(b.label || "")}">${ADDON_ICONS(b.icon) || esc(b.icon || b.label)}</button>` : "")).join("")}</div>` : ""}</div>${
+        w.buttons?.some((b) => b.list) ? `<div class="abl">${w.buttons.map((b, i) => (b.list ? `<button data-b="${i}" data-svc="${esc(b.service || "")}" title="${esc(b.label || "")}">${ADDON_ICONS(b.icon) || esc(b.icon || b.label)}</button>` : "")).join("")}</div>` : ""}${
+        w.buttons?.some((b) => !b.list) ? `<div class="abar">${w.buttons.map((b, i) => (!b.list ? `<button data-b="${i}" data-svc="${esc(b.service || "")}" title="${esc(b.label || "")}">${ADDON_ICONS(b.icon) || esc(b.icon || b.label)}</button>` : "")).join("")}</div>` : ""}</div>${
         alts ? `<div class="abtns" style="max-width:${w.width}px">${alts.map((it, k) => `<button data-k="${k}" class="${k === sel ? "on" : ""}">${esc(it.label)}</button>`).join("")}</div>` : ""}`;
       const img = el.querySelector("img");
       const cur = () => (alts ? alts[sel].image : w.image);
