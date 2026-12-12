@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.2";
+const PANEL_VERSION = "1.28.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4801,6 +4801,7 @@ class NavigatorPanel extends HTMLElement {
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
     try { localStorage.removeItem(`${STORE_KEY}-resume`); } catch (e) { /* niente */ } // guida partita: la ripresa è fatta
+    this._freeSet?.clear(); // guida nuova: add-on di nuovo raggruppati nel blocco
     // guida in corso, ricordata (e rinfrescata ogni 30 s): se l'app si chiude o l'auto si scollega senza Ferma, alla
     // riapertura la guida riparte da sola verso la stessa meta
     const navOn = () => { try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ at: Date.now(), source, car: !!this._isCarScreen?.() })); } catch (e) { /* niente */ } };
@@ -4871,6 +4872,7 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav) return;
     this._dl("guida: fine");
+    this._freeSet?.clear(); // la prossima guida riparte col blocco degli add-on
     clearInterval(this._navOnT);
     try { localStorage.removeItem(`${STORE_KEY}-navon`); } catch (e) { /* niente */ } // fermata: niente da riprendere
     // dove si è fermata la guida e quanto mancava: alla riapertura serve a capire se proporre il ritorno (parcheggiati
@@ -9824,8 +9826,11 @@ class NavigatorPanel extends HTMLElement {
       bar.id = "editbar"; bar.className = "editbar";
       wrap.appendChild(bar);
     }
-    bar.innerHTML = `<span>✥ Tocca un riquadro, poi trascina dove vuoi</span><button data-done>✓ Fine</button>`;
+    const guida = !!(this._nav && this._isGuida());
+    bar.innerHTML = `<span>✥ Tocca un riquadro, poi trascina dove vuoi</span>${guida ? `<button data-regroup>⤓ Raggruppa</button>` : ""}<button data-done>✓ Fine</button>`;
     bar.querySelector("[data-done]").addEventListener("click", (e) => { e.stopPropagation(); this._editMode(false); });
+    // in guida: rinuncia agli spostamenti degli add-on, tornano tutti nel blocco
+    bar.querySelector("[data-regroup]")?.addEventListener("click", (e) => { e.stopPropagation(); this._addonFree().clear(); this._editMode(false); });
   }
 
   _editPick(el) {
@@ -14234,12 +14239,12 @@ class NavigatorPanel extends HTMLElement {
     // solo spostata per vederla: la posizione scelta resta quella (su uno schermo più grande torna lì)
   }
 
-  // add-on staccati dal blocco della guida (id), salvati sul dispositivo
+  // add-on staccati dal blocco della guida (id)
   _addonFree() {
+    // solo per la guida in corso (prima restavano staccati per sempre e il blocco non si rifaceva più nei viaggi dopo)
     if (!this._freeSet) {
-      let ids = [];
-      try { ids = JSON.parse(localStorage.getItem(`${STORE_KEY}-gfree`) || "[]"); } catch (e) { ids = []; }
-      this._freeSet = new Set(Array.isArray(ids) ? ids : []);
+      this._freeSet = new Set();
+      try { localStorage.removeItem(`${STORE_KEY}-gfree`); } catch (e) { /* niente */ }
     }
     return this._freeSet;
   }
@@ -14248,7 +14253,13 @@ class NavigatorPanel extends HTMLElement {
     const f = this._addonFree();
     if (on === f.has(id)) return;
     if (on) f.add(id); else f.delete(id);
-    try { localStorage.setItem(`${STORE_KEY}-gfree`, JSON.stringify([...f])); } catch (e) { /* storage non disponibile */ }
+  }
+
+  // tutti di nuovo nel blocco della guida (inizio e fine guida, o "⤓ Raggruppa" in modalità spostamento)
+  _addonRegroup() {
+    if (!this._freeSet?.size) return;
+    this._freeSet.clear();
+    this._syncDock();
   }
 
   _placeAddons() {
