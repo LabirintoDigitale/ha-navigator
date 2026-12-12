@@ -27,7 +27,7 @@ lettere bianche in rilievo** che fluttua nel paesaggio, sempre girato verso di t
 farmacie, ospedali, distributori e negozi prendono il colore della categoria e sopra fluttua l'icona.
 
 <table align="center"><tr>
-<td align="center" valign="top"><img src="docs/images/screenshots/guida-3d.jpg" alt="Guida in 3D sul satellite, con rilievo, edifici e percorso" width="250"><br><sub>Guida in 3D</sub></td>
+<td align="center" valign="top"><img src="docs/images/screenshots/guida-3d.jpg" alt="Vista 3D sul satellite con rilievo, edifici, mezzo 3D, radar e strade agli incroci" width="250"><br><sub>Guida in 3D</sub></td>
 <td align="center" valign="top"><img src="docs/images/screenshots/nomi-3d.jpg" alt="Vista 3D con rilievo, edifici e i nomi dei paesi in 3D che fluttuano sopra il paesaggio" width="200"><br><sub>Nomi dei paesi in 3D (Poggibonsi, Gavignano)</sub></td>
 <td align="center" valign="top"><img src="docs/images/screenshots/poi-3d.jpg" alt="Vista 3D con i punti di interesse: edifici colorati e icone sopra" width="300"><br><sub>Punti di interesse in 3D</sub></td>
 </tr></table>
