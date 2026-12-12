@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.76";
+const PANEL_VERSION = "1.27.77";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3256,13 +3256,19 @@ class NavigatorPanel extends HTMLElement {
     const ext = () => {
       const q = [p.poi.name || d.name || "", (d.address || p.address || "").split(",").pop().trim()].filter(Boolean).join(" ");
       const ll = `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`;
-      const a = (url, txt) => `<a href="${esc(url)}" target="_blank" rel="noopener">${txt}</a>`;
+      const a = (url, txt) => `<a href="${esc(url)}" target="_blank" rel="noopener" data-web="${esc(txt.replace(/^\S+ /, ""))}">${txt}</a>`;
       return `<div class="pext">${a(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q || ll)}`, "📷 Foto e recensioni")}${
         a(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}`, "🚶 Street View")}${
         q ? a(`https://www.tripadvisor.it/Search?q=${encodeURIComponent(q)}`, "⭐ Tripadvisor") : ""}</div>${
-        this._isCarScreen?.() ? `<div class="muted" style="font-size:11px">Si aprono sul telefono</div>` : ""}`;
+        ""}`;
     };
-    if (!d.found) { el.innerHTML = `<div class="muted">Nessun dettaglio su OpenStreetMap per questo luogo.</div>${ext()}`; return; }
+    // nell'app NaviHA (anche sullo schermo dell'auto) si aprono in una finestra sopra la mappa, con la ✕ per chiudere
+    const bindExt = () => el.querySelectorAll("a[data-web]").forEach((x) => x.addEventListener("click", (e) => {
+      let ok = false;
+      try { ok = !!window.NaviHAApp?.openWeb?.(x.href, `${x.dataset.web} · ${p.poi.name || d.name || ""}`); } catch (err) { ok = false; }
+      if (ok) e.preventDefault();
+    }));
+    if (!d.found) { el.innerHTML = `<div class="muted">Nessun dettaglio su OpenStreetMap per questo luogo.</div>${ext()}`; bindExt(); return; }
     let html = "";
     if (d.address) {
       const a = this.$("placecard").querySelector(".a");
@@ -3308,6 +3314,7 @@ class NavigatorPanel extends HTMLElement {
         { n: "node", w: "way", r: "relation" }[osm[1]]}/${osm[2]}" target="_blank" rel="noopener">correggi o aggiungi orari</a></div>`;
     }
     el.innerHTML = html;
+    bindExt();
   }
 
   // ----------------------------------------------------------------- "Dove vai?": partito senza percorso
