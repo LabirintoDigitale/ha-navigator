@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.68";
+const PANEL_VERSION = "1.27.69";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4113,6 +4113,7 @@ class NavigatorPanel extends HTMLElement {
 
   async _gatesLoad() {
     try { this._gates = (await this._hass.callWS({ type: "navigator/gates" })).gates || []; } catch (e) { this._gates = []; }
+    this._dl?.(`barriere geografiche: ${this._gates.length}${this._gates.length ? ` (${this._gates.map((g) => g.name).join(", ")})` : ""}`);
     this._drawGates();
   }
 
@@ -4135,8 +4136,22 @@ class NavigatorPanel extends HTMLElement {
   //   che "balla" da fermi a cavallo della linea).
   _gateCheck(lat, lon, acc = 0) {
     if (!this._gates?.length) return;
-    if ((acc || 0) > 25) return; // posizione troppo imprecisa: non conta né per l'attraversamento né per la conferma
     const now = Date.now();
+    // ultimo punto buono anche dall'apertura di prima (fino a 12 ore): l'auto parcheggiata oltre la barriera, all'avvio
+    // il GPS è impreciso per un po' e la prima posizione buona arriva già passata la linea; senza il punto di prima
+    // l'attraversamento non si vedeva (la barriera di uscita al mattino non partiva)
+    if (!this._gatePrev) {
+      // (solo se vicino, entro 500 m: un punto lontano farebbe un tratto lungo che taglia barriere mai attraversate)
+      try { const q = JSON.parse(localStorage.getItem("navigator-gateprev") || "null"); if (q && now - q[2] < 12 * 3600e3 && distM(q, [lat, lon]) < 500) this._gatePrev = q; } catch (e) { /* niente */ }
+    }
+    if ((acc || 0) > 25) { // posizione troppo imprecisa: non conta né per l'attraversamento né per la conferma
+      if (now - (this._gateImpT || 0) > 10000) {
+        const kx0 = 111320 * Math.cos((lat * Math.PI) / 180);
+        const near = this._gates.find((g) => [g.a, g.b].some((p) => Math.hypot((p[1] - lon) * kx0, (p[0] - lat) * 111320) < 120));
+        if (near) { this._gateImpT = now; this._dl?.(`passaggio: vicino a ${near.name}, posizione imprecisa ±${Math.round(acc)} m: non conta`); }
+      }
+      return;
+    }
     const P = this._gatePrev;
     if (P && P[0] === lat && P[1] === lon) return;
     if (P && now > P[2]) {
@@ -4144,6 +4159,10 @@ class NavigatorPanel extends HTMLElement {
       if (v > 55 && distM(P, [lat, lon]) > 30) { this._dl?.(`passaggio: salto GPS scartato (${Math.round(v * 3.6)} km/h)`); return; }
     }
     this._gatePrev = [lat, lon, now];
+    if (now - (this._gatePrevSaved || 0) > 5000) {
+      this._gatePrevSaved = now;
+      try { localStorage.setItem("navigator-gateprev", JSON.stringify(this._gatePrev)); } catch (e) { /* niente */ }
+    }
     const kx = Math.cos((lat * Math.PI) / 180);
     const xy = (p) => [p[1] * kx * 111320, p[0] * 111320]; // metri
     const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -4196,9 +4215,15 @@ class NavigatorPanel extends HTMLElement {
     (this._gateLast ||= {})[g.id] = Date.now();
     this._dl?.(`passaggio: ${g.name} (${why})`);
     // a voce (anche con le indicazioni vocali spente) solo quando Home Assistant ha ricevuto il passaggio
-    this._hass.callWS({ type: "navigator/gate_pass", id: g.id })
-      .then(() => { this._msg(`⚡ Barriera geografica attivata: ${g.name}`); if (this._settings.gateVoice !== false) this._speak("Barriera geografica attivata", true, true); })
-      .catch((err) => this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`));
+    // (il campo si chiama gate_id: "id" è il numero del messaggio e veniva sovrascritto, così nessun passaggio arrivava)
+    const send = (n) => this._hass.callWS({ type: "navigator/gate_pass", gate_id: String(g.id) })
+      .then(() => { this._dl?.(`passaggio: ${g.name} ricevuto da Home Assistant`); this._msg(`⚡ Barriera geografica attivata: ${g.name}`); if (this._settings.gateVoice !== false) this._speak("Barriera geografica attivata", true, true); })
+      .catch((err) => {
+        this._dl?.(`passaggio: ${g.name} non inviato (${err.message || err})${n < 3 ? ", riprovo" : ""}`);
+        if (n < 3) setTimeout(() => send(n + 1), 3000); // rete assente un attimo: si riprova
+        else this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`);
+      });
+    send(1);
   }
 
   // riga sulla mappa nel popup: con il satellite la data dello scatto della foto in quel punto (metadati Esri),

@@ -682,7 +682,7 @@ async def ws_gates(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
 
 @websocket_api.websocket_command({
     vol.Required("type"): "navigator/gate_pass",
-    vol.Required("id"): str,
+    vol.Required("gate_id"): vol.All(vol.Coerce(str), vol.Length(max=40)),  # ("id" è il numero del messaggio)
 })
 @websocket_api.async_response
 async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -690,7 +690,7 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
     automazioni) e, se scelta, l'azione collegata (script, automazione o scena)."""
     async def go():
         uid, name = _user(connection)
-        g = next((x for x in _data(hass).trips.gates if x.get("id") == msg["id"]), None)
+        g = next((x for x in _data(hass).trips.gates if str(x.get("id")) == msg["gate_id"]), None)
         if g is None:
             raise NavigatorError("linea non trovata")
         acts = g.get("actions")
