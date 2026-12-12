@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.27.59";
+const PANEL_VERSION = "1.27.60";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10692,10 +10692,48 @@ class NavigatorPanel extends HTMLElement {
     const dmax = S * 0.08; // pendenza massima 8%
     for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
     for (let i = sm.length - 2; i >= 0; i--) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
+    // rotatorie: piane, tutte alla stessa quota (prima una rotatoria in pendio nel 3D era tutta in salita). Il tratto del
+    // percorso dentro la rotatoria resta in piano e attorno si raccorda con la stessa pendenza massima
+    const discs = [];
+    try {
+      const rt = this._result?.routes?.[this._sel], r0 = rt && this._geom(rt);
+      const mans = rt?.maneuvers || [];
+      const fixed = new Uint8Array(sm.length);
+      for (let mi = 0; mi < mans.length; mi++) {
+        const m = mans[mi];
+        if (m.type !== 26) continue;
+        const ex = mans.slice(mi + 1).find((x) => x.type === 27);
+        const a0 = r0._cum[m.begin] ?? 0, a1 = ex ? (r0._cum[ex.begin] ?? a0) : a0;
+        const ll = rt.shape[m.begin];
+        // anello vero da OpenStreetMap (già scaricato per il disegno degli incroci), se c'è: centro e raggio
+        const jc = this._juncCache?.get(`${(+ll[0]).toFixed(5)},${(+ll[1]).toFixed(5)}r`);
+        let cla = 0, clo = 0, n = 0, rad = 0;
+        for (const ln of (jc?.lines || []).slice(0, jc?.ring || 0)) for (const p of ln) { cla += p[0]; clo += p[1]; n++; }
+        if (n) {
+          cla /= n; clo /= n;
+          for (const ln of jc.lines.slice(0, jc.ring)) for (const p of ln) rad = Math.max(rad, distM([cla, clo], p));
+          if (rad > 120) { n = 0; rad = 0; }
+        }
+        if (!n) { // senza anello: il centro dei punti del percorso dentro la rotatoria
+          for (let i = m.begin; i <= (ex?.begin ?? m.begin); i++) { cla += +rt.shape[i][0]; clo += +rt.shape[i][1]; n++; }
+          cla /= n; clo /= n; rad = 18;
+        }
+        const i0 = Math.max(0, Math.floor((a0 - rad - 15) / S)), i1 = Math.min(sm.length - 1, Math.ceil((a1 + rad + 15) / S));
+        let sum = 0, k2 = 0;
+        for (let i = i0; i <= i1; i++) { sum += sm[i]; k2++; }
+        const h0 = k2 ? sum / k2 : sm[i0];
+        for (let i = i0; i <= i1; i++) { sm[i] = h0; fixed[i] = 1; }
+        discs.push({ la: cla, lo: clo, r: rad, h: h0 });
+      }
+      if (discs.length) {
+        for (let i = 1; i < sm.length; i++) if (!fixed[i]) sm[i] = Math.min(sm[i - 1] + dmax, Math.max(sm[i - 1] - dmax, sm[i]));
+        for (let i = sm.length - 2; i >= 0; i--) if (!fixed[i]) sm[i] = Math.min(sm[i + 1] + dmax, Math.max(sm[i + 1] - dmax, sm[i]));
+      }
+    } catch (e) { /* percorso cambiato nel frattempo */ }
     let s0 = Infinity, w0 = Infinity, n0 = -Infinity, e0 = -Infinity;
     for (const [la, lo] of pts) { s0 = Math.min(s0, la); n0 = Math.max(n0, la); w0 = Math.min(w0, lo); e0 = Math.max(e0, lo); }
-    this._carve = { pts, h: sm, bbox: [s0 - 0.001, w0 - 0.001, n0 + 0.001, e0 + 0.001] };
-    this._dl?.(`strada scavata: ${pts.length} quote ogni ${Math.round(S)} m · ${(tunnels || []).length} gallerie dritte`);
+    this._carve = { pts, h: sm, discs, bbox: [s0 - 0.001, w0 - 0.001, n0 + 0.001, e0 + 0.001] };
+    this._dl?.(`strada scavata: ${pts.length} quote ogni ${Math.round(S)} m · ${(tunnels || []).length} gallerie dritte · ${discs.length} rotatorie in piano`);
   }
 
   async _carveTile(z, x, y, buf) {
@@ -10713,7 +10751,8 @@ class NavigatorPanel extends HTMLElement {
       if (Math.max(a[0], b[0]) < Sx - mg || Math.min(a[0], b[0]) > N + mg || Math.max(a[1], b[1]) < W - mg || Math.min(a[1], b[1]) > E + mg) continue;
       segs.push(i);
     }
-    if (!segs.length) return null;
+    const discs = (P.discs || []).filter((c) => c.la > Sx - 0.002 && c.la < N + 0.002 && c.lo > W - 0.003 && c.lo < E + 0.003);
+    if (!segs.length && !discs.length) return null;
     const px = (la, lo) => {
       const s = Math.sin((la * Math.PI) / 180);
       return [(((lo + 180) / 360) * n - x) * 256, ((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n - y) * 256];
@@ -10735,6 +10774,18 @@ class NavigatorPanel extends HTMLElement {
         const k = yy * 256 + xx;
         if (w > wgt[k]) { wgt[k] = w; tgt[k] = P.h[i] + (P.h[i + 1] - P.h[i]) * t; }
       }
+    }
+    // rotatorie: un disco piano (anello più 8 m), raccordato col terreno nei 30 m attorno; vince sulla strada
+    for (const c of discs) {
+      const [cx, cy] = px(c.la, c.lo), rin = c.r + 8, rout = rin + 30, rpx = rout / mpp;
+      for (let yy = Math.max(0, Math.floor(cy - rpx)); yy <= Math.min(255, Math.ceil(cy + rpx)); yy++)
+        for (let xx = Math.max(0, Math.floor(cx - rpx)); xx <= Math.min(255, Math.ceil(cx + rpx)); xx++) {
+          const d = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy) * mpp;
+          if (d >= rout) continue;
+          const w = d <= rin ? 1 : 0.5 * (1 + Math.cos((Math.PI * (d - rin)) / (rout - rin)));
+          const k = yy * 256 + xx;
+          if (w >= wgt[k]) { wgt[k] = w; tgt[k] = c.h; }
+        }
     }
     const bmp = await createImageBitmap(new Blob([buf]));
     const cv = new OffscreenCanvas(256, 256);
@@ -10779,6 +10830,12 @@ class NavigatorPanel extends HTMLElement {
       cache.set(pick[i].ck, { lines: it.lines || [], ring: it.ring || 0, ways: it.ways });
     });
     while (cache.size > 300) cache.delete(cache.keys().next().value);
+    // arrivati gli anelli delle rotatorie: il terreno del 3D si rifà con le rotatorie in piano al posto giusto
+    if (this._carveRaw && pick.some((w) => w.round)) {
+      this._carveBuild(this._carveRaw, this._tunnelRanges(this._geom(rt)));
+      this._carveN = (this._carveN || 0) + 1;
+      this._carveSync();
+    }
     this._dl(`incroci del percorso: ${pick.length} svolte${failed ? ", Overpass non risponde: riprovo" : " pronte"}`);
     // la svolta mostrata adesso (in guida o nell'anteprima), se c'è, si ridisegna con i dati arrivati
     if (this._juncKey && this._juncLast) { this._juncKey = null; this._junctionSync({ ...this._juncLast, verbose: false }); }
