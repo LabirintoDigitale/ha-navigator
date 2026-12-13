@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.5";
+const PANEL_VERSION = "1.28.6";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -10359,7 +10359,8 @@ class NavigatorPanel extends HTMLElement {
       }
     } catch (e) { /* niente */ }
     this._settings._t = Date.now(); // ora dell'ultima modifica: fra questa copia e quella in Home Assistant vince la più recente
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* storage non disponibile */ }
+    // (effetti spenti per la prova delle prestazioni: si salvano con il valore scelto dall'utente, non quello di prova)
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...this._settings, ...(this._probeKeep || {}) })); } catch (e) { /* storage non disponibile */ }
     clearTimeout(this._setSyncT);
     this._setSyncT = setTimeout(() => this._settingsPush(), 3000);
   }
@@ -10375,7 +10376,7 @@ class NavigatorPanel extends HTMLElement {
 
   _settingsSnap() {
     const data = {};
-    for (const [k, v] of Object.entries(this._settings)) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
+    for (const [k, v] of Object.entries({ ...this._settings, ...(this._probeKeep || {}) })) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
     const ls = {};
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -14515,6 +14516,7 @@ class NavigatorPanel extends HTMLElement {
       try { const a = window.NaviHAApp?.perf?.(); if (a) parts.push(`app: ${a}`); } catch (e) { /* app vecchia */ }
       parts.push(`processori ${navigator.hardwareConcurrency || "?"}${navigator.deviceMemory ? `, RAM ~${navigator.deviceMemory} GB` : ""}`);
       this._dl(`prestazioni: ${parts.join(" · ")}`);
+      this._perfProbe(fps);
       st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = [];
     }, 30000);
     requestAnimationFrame(tick);
@@ -14538,6 +14540,63 @@ class NavigatorPanel extends HTMLElement {
     if (!fresh.length) return;
     for (const l of fresh.slice(-400)) this._dl(`[app] ${l}`);
     try { localStorage.setItem("navigator-applog-last", lines[lines.length - 1]); } catch (e) { /* niente */ }
+  }
+
+  // Prova automatica quando la pagina è troppo lenta (sotto 8 fotogrammi al secondo in 3D): si spegne un effetto alla
+  // volta per 30 s e si scrive nel registro quanto migliora, poi lo si riaccende. Finito il giro, l'effetto che ha
+  // aiutato di più (almeno il doppio dei fotogrammi) resta spento fino alla chiusura dell'app, con un avviso.
+  _perfProbe(fps) {
+    const g = this._g3;
+    if (!this._3d || !g || !this._g3ok) return;
+    const S = this._settings;
+    const keep = (this._probeKeep ||= {});
+    const KEY = { radar: "radar3d", fumo: "smoke3d", "nomi dei paesi in 3D": "names3d", "strada scavata": "carve", "mezzo 3D": "veh3d" };
+    const mark = (name, on) => { const k = KEY[name]; if (!k) return; if (!on) { if (!(k in keep)) keep[k] = S[k]; } else delete keep[k]; };
+    const steps0 = [
+      ["radar", () => S.radar3d, (on) => { S.radar3d = on; this._radarSync(); }],
+      ["fumo", () => S.smoke3d !== false, (on) => { S.smoke3d = on; this._smokeSync(); }],
+      ["nomi dei paesi in 3D", () => S.names3d !== false, (on) => { S.names3d = on; this._apply3dSettings?.(); g.triggerRepaint(); }],
+      ["edifici 3D", () => true, (on) => { for (const id of ["bld", "bld-roof", "bldnear", "bldnear-roof", "poi-bld"]) { if (g.getLayer(id)) { if (on) { this._bldDistAt = null; } else g.setLayoutProperty(id, "visibility", "none"); } } if (on) { this._g3heavyOn = null; this._bldDistSync(true); this._g3Heavy(true); } }],
+      ["strada scavata", () => S.carve !== false, (on) => { S.carve = on; this._carveKey = null; this._carveSync(); }],
+      ["rilievo del terreno", () => !!g.getTerrain(), (on) => { if (on) g.setTerrain({ source: "dem", exaggeration: +S.terrainEx || 1.5 }); else g.setTerrain(null); }],
+      ["mezzo 3D", () => S.veh3d !== false, (on) => { S.veh3d = on; this._drawVeh3d(); g.triggerRepaint(); }],
+    ];
+    // ogni spegnimento ricorda il valore dell'utente (per i salvataggi), ogni riaccensione lo toglie
+    const steps = steps0.map(([n, has, set]) => [n, has, (on) => { mark(n, on); set(on); }]);
+    const pr = this._probe;
+    if (pr?.step != null) { // una prova in corso: si misura, si riaccende, si passa alla prossima
+      const [name, , set] = steps[pr.step];
+      if (pr.was) set(true);
+      pr.res.push([name, fps, pr.was]);
+      if (pr.was) this._dl(`prova prestazioni: senza ${name} ${Math.round(pr.base)} → ${Math.round(fps)} fps`);
+      let k = pr.step + 1;
+      while (k < steps.length && !steps[k][1]()) k++;
+      if (k >= steps.length) { // giro finito
+        const best = pr.res.filter((r) => r[2]).sort((a, b) => b[1] - a[1])[0];
+        this._probe = { done: true };
+        if (best && best[1] >= Math.max(8, pr.base * 2)) {
+          const st = steps.find((x) => x[0] === best[0]);
+          st[2](false);
+          this._probeOff = best[0];
+          this._dl(`prova prestazioni: finita, ${best[0]} spento fino alla chiusura (da ${Math.round(pr.base)} a ${Math.round(best[1])} fps)`);
+          this._msg(`🐢 Pagina lenta: ${best[0]} spento per renderla più fluida (fino alla chiusura)`);
+        } else this._dl(`prova prestazioni: finita, nessun effetto da solo la rende fluida (${pr.res.map((r) => `${r[0]} ${Math.round(r[1])}`).join(", ")})`);
+        return;
+      }
+      pr.step = k; pr.was = steps[k][1]();
+      if (pr.was) steps[k][2](false);
+      return;
+    }
+    if (pr?.done || fps >= 8 || fps <= 0) { if (fps >= 8 && this._probeSlow) this._probeSlow = 0; return; }
+    // lenta per due misure di fila (un minuto): comincia il giro di prove
+    this._probeSlow = (this._probeSlow || 0) + 1;
+    if (this._probeSlow < 2) return;
+    let k = 0;
+    while (k < steps.length && !steps[k][1]()) k++;
+    if (k >= steps.length) return;
+    this._probe = { step: k, base: fps, res: [], was: true };
+    this._dl(`prova prestazioni: pagina lenta (${Math.round(fps)} fps), spengo un effetto alla volta per 30 s`);
+    steps[k][2](false);
   }
 
   async _dlFlush() {
