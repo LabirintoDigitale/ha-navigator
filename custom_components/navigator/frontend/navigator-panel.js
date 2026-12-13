@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.7";
+const PANEL_VERSION = "1.28.8";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6417,7 +6417,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); this._perfRemembered(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -14557,6 +14557,8 @@ class NavigatorPanel extends HTMLElement {
     const KEY = { radar: "radar3d", fumo: "smoke3d", "nomi dei paesi in 3D": "names3d", "strada scavata": "carve", "mezzo 3D": "veh3d" };
     const mark = (name, on) => { const k = KEY[name]; if (!k) return; if (!on) { if (!(k in keep)) keep[k] = S[k]; } else delete keep[k]; };
     const steps0 = [
+      ["ombreggiatura del rilievo", () => !!g.getLayer("hs") && g.getLayoutProperty("hs", "visibility") !== "none", (on) => g.setLayoutProperty("hs", "visibility", on ? "visible" : "none")],
+      ["rilievo dettagliato", () => !!g.getTerrain() && !this._demLightOn, (on) => this._demLight(!on)],
       ["radar", () => S.radar3d, (on) => { S.radar3d = on; this._radarSync(); }],
       ["fumo", () => S.smoke3d !== false, (on) => { S.smoke3d = on; this._smokeSync(); }],
       ["nomi dei paesi in 3D", () => S.names3d !== false, (on) => { S.names3d = on; this._apply3dSettings?.(); g.triggerRepaint(); }],
@@ -14576,12 +14578,17 @@ class NavigatorPanel extends HTMLElement {
       let k = pr.step + 1;
       while (k < steps.length && !steps[k][1]()) k++;
       if (k >= steps.length) { // giro finito
-        const best = pr.res.filter((r) => r[2]).sort((a, b) => b[1] - a[1])[0];
+        // si sceglie la soluzione più leggera che basta (nell'ordine delle prove: prima ombreggiatura e rilievo
+        // leggero, poi via il rilievo), altrimenti quella che aiuta di più
+        const tried = pr.res.filter((r) => r[2]);
+        const best = tried.find((r) => r[1] >= Math.max(20, pr.base * 2)) || tried.slice().sort((a, b) => b[1] - a[1])[0];
         this._probe = { done: true };
         if (best && best[1] >= Math.max(8, pr.base * 2)) {
           const st = steps.find((x) => x[0] === best[0]);
           st[2](false);
           this._probeOff = best[0];
+          // ricordato (sullo schermo dell'auto o sul telefono, per 14 giorni): alla prossima apertura parte già così
+          try { localStorage.setItem(`navigator-perf-off-${this._isCarScreen() ? "auto" : "tel"}`, JSON.stringify({ name: best[0], at: Date.now() })); } catch (e) { /* niente */ }
           this._dl(`prova prestazioni: finita, ${best[0]} spento fino alla chiusura (da ${Math.round(pr.base)} a ${Math.round(best[1])} fps)`);
           this._msg(`🐢 Pagina lenta: ${best[0]} spento per renderla più fluida (fino alla chiusura)`);
         } else this._dl(`prova prestazioni: finita, nessun effetto da solo la rende fluida (${pr.res.map((r) => `${r[0]} ${Math.round(r[1])}`).join(", ")})`);
@@ -14601,6 +14608,44 @@ class NavigatorPanel extends HTMLElement {
     this._probe = { step: k, base: fps, res: [], was: true };
     this._dl(`prova prestazioni: pagina lenta (${Math.round(fps)} fps), spengo un effetto alla volta per 30 s`);
     steps[k][2](false);
+  }
+
+  // rilievo leggero: dati del rilievo meno dettagliati (fino allo zoom 12 invece del 15) e quindi molti meno riquadri
+  // e triangoli da disegnare; la forma delle montagne resta
+  _demLight(on) {
+    const g = this._g3;
+    if (!g || !g.getSource("dem") || !!this._demLightOn === !!on) return;
+    this._demLightOn = !!on;
+    const ter = g.getTerrain();
+    const src = g.getSource("dem");
+    const tiles = src.tiles || [DEM_URL.replace(/^https:\/\//, "navc://")];
+    try {
+      g.setTerrain(null);
+      g.removeSource("dem");
+      g.addSource("dem", { type: "raster-dem", tiles, tileSize: 256, maxzoom: on ? 12 : 15, encoding: "terrarium", attribution: DEM_ATTR });
+      g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
+      this._carveApplied = -1; this._carveSync(); // la strada scavata va rimessa sulla sorgente nuova
+    } catch (e) { this._dl?.(`rilievo leggero non applicato: ${e.message || e}`); }
+  }
+
+  // effetto trovato lento le volte scorse (prova automatica): spento subito all'apertura della vista 3D, per 14 giorni
+  _perfRemembered() {
+    let r = null;
+    try { r = JSON.parse(localStorage.getItem(`navigator-perf-off-${this._isCarScreen() ? "auto" : "tel"}`) || "null"); } catch (e) { r = null; }
+    if (!r?.name || Date.now() - (r.at || 0) > 14 * 86400e3) return;
+    const g = this._g3, S = this._settings;
+    const keep = (this._probeKeep ||= {});
+    const act = {
+      "ombreggiatura del rilievo": () => g.getLayer("hs") && g.setLayoutProperty("hs", "visibility", "none"),
+      "rilievo dettagliato": () => this._demLight(true),
+      "rilievo del terreno": () => g.setTerrain(null),
+      "strada scavata": () => { if (!("carve" in keep)) keep.carve = S.carve; S.carve = false; this._carveKey = null; this._carveSync(); },
+    }[r.name];
+    if (!act) return;
+    try { act(); } catch (e) { return; }
+    this._probeOff = r.name;
+    this._dl?.(`prestazioni: ${r.name} spento all'apertura (era lento le volte scorse)`);
+    this._msg(`🐢 ${r.name[0].toUpperCase()}${r.name.slice(1)}: alleggerito per fluidità (provato le volte scorse)`);
   }
 
   async _dlFlush() {
