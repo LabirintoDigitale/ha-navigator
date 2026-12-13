@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.6";
+const PANEL_VERSION = "1.28.7";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3351,6 +3351,7 @@ class NavigatorPanel extends HTMLElement {
         if (this._nav) return;
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
         const acc = pos.coords.accuracy || 0;
+        this._gateCheck(lat, lon, acc); // barriere geografiche per prime (prima del disegno e del resto)
         // galleria senza guida: la posizione buona all'uscita la chiude; quelle imprecise (dalle celle) si ignorano
         if (this._idleTun) {
           if (acc <= 50 && Date.now() - this._idleTun.since > 3000) this._idleTunExit("posizione GPS buona");
@@ -3371,7 +3372,6 @@ class NavigatorPanel extends HTMLElement {
         this._meKeepInView();
         this._autoDestCheck(this._me);
         this._reverseOffer(this._me);
-        this._gateCheck(lat, lon, pos.coords.accuracy || 0); // automatizza al passaggio
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
         this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
@@ -4280,6 +4280,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _gateFire(pd, why) {
+    this._gateBusy = Date.now() + 4000; // per 4 s il 3D e gli effetti aspettano: prima la barriera e la sua voce
     clearTimeout(pd.timer);
     this._gatePend = null;
     const g = pd.g;
@@ -4976,6 +4977,8 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _onFix(fix) {
+    // barriere geografiche per prime, prima di guida, 3D e tutto il resto: anche con la pagina sotto sforzo scattano subito
+    if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0);
     const nav = this._nav;
     if (!nav || !this._result) return;
     const now = Date.now();
@@ -5051,7 +5054,6 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopArrival(fix);
-    if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0); // automatizza al passaggio
     // traccia del giorno in guida: un punto ogni ~25 m (al massimo uno ogni 2 s), non solo ogni 10 s con il Live: a
     // 70-80 km/h erano 200 m fra un punto e l'altro e le curve diventavano corde dritte
     if (!fix.est && (fix.acc || 0) <= 50) {
@@ -7147,6 +7149,8 @@ class NavigatorPanel extends HTMLElement {
 
   _schedule3d() {
     if ((this._tapUntil || 0) > performance.now()) { this._afterTap("3d", () => this._schedule3d()); return; }
+    const gb = (this._gateBusy || 0) - Date.now(); // barriera appena scattata: il ridisegno aspetta
+    if (gb > 0) { clearTimeout(this._gateBusyT); this._gateBusyT = setTimeout(() => this._schedule3d(), gb + 20); return; }
     if (!this._3d || this._g3pending) return;
     this._g3pending = true;
     requestAnimationFrame(() => { this._g3pending = false; this._update3d(); });
@@ -8159,7 +8163,7 @@ class NavigatorPanel extends HTMLElement {
       const g = this._g3;
       if (!g || !this._3d) return;
       // 30 fotogrammi al secondo bastano per un fascio che gira lento: metà del lavoro, la mappa resta più fluida
-      if (now - lastF < 30) return;
+      if (now - lastF < 30 || Date.now() < (this._gateBusy || 0)) return; // (fermo mentre scatta una barriera)
       lastF = now;
       // risoluzione normale (non doppia): è una luce sfumata, la differenza non si vede ma costa un quarto
       const W = cv.clientWidth, H = cv.clientHeight, d = 1;
@@ -8284,7 +8288,7 @@ class NavigatorPanel extends HTMLElement {
       this._smokeRaf = requestAnimationFrame(frame);
       const g = this._g3;
       const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
-      if (!g || !this._3d) return;
+      if (!g || !this._3d || Date.now() < (this._gateBusy || 0)) return; // (fermo mentre scatta una barriera)
       const W = cv.clientWidth, H = cv.clientHeight, d = 1; // risoluzione normale: è fumo sfumato
       if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
       ctx.setTransform(d, 0, 0, d, 0, 0);
