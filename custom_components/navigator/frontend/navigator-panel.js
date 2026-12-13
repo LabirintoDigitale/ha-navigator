@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.8";
+const PANEL_VERSION = "1.28.9";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -3351,7 +3351,6 @@ class NavigatorPanel extends HTMLElement {
         if (this._nav) return;
         const lat = pos.coords.latitude, lon = pos.coords.longitude;
         const acc = pos.coords.accuracy || 0;
-        this._gateCheck(lat, lon, acc); // barriere geografiche per prime (prima del disegno e del resto)
         // galleria senza guida: la posizione buona all'uscita la chiude; quelle imprecise (dalle celle) si ignorano
         if (this._idleTun) {
           if (acc <= 50 && Date.now() - this._idleTun.since > 3000) this._idleTunExit("posizione GPS buona");
@@ -3372,6 +3371,7 @@ class NavigatorPanel extends HTMLElement {
         this._meKeepInView();
         this._autoDestCheck(this._me);
         this._reverseOffer(this._me);
+        this._gateCheck(lat, lon, pos.coords.accuracy || 0); // automatizza al passaggio
         if (this._settings.arrNoNav) this._arrivalButtons(); // tasti all'arrivo anche senza guida, vicino a Casa
         this._idleSpeed(lat, lon, pos.coords.speed, pos.coords.heading, pos.coords.accuracy);
         this._fixAt = Date.now();
@@ -4280,7 +4280,6 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _gateFire(pd, why) {
-    this._gateBusy = Date.now() + 4000; // per 4 s il 3D e gli effetti aspettano: prima la barriera e la sua voce
     clearTimeout(pd.timer);
     this._gatePend = null;
     const g = pd.g;
@@ -4302,7 +4301,6 @@ class NavigatorPanel extends HTMLElement {
         else this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`);
       });
     send(1);
-    setTimeout(() => this._dlFlush?.(), 1500); // registro mandato subito: arrivati a casa l'app spesso si chiude prima
   }
 
   // riga sulla mappa nel popup: con il satellite la data dello scatto della foto in quel punto (metadati Esri),
@@ -4977,8 +4975,6 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _onFix(fix) {
-    // barriere geografiche per prime, prima di guida, 3D e tutto il resto: anche con la pagina sotto sforzo scattano subito
-    if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0);
     const nav = this._nav;
     if (!nav || !this._result) return;
     const now = Date.now();
@@ -5054,6 +5050,7 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     this._stopArrival(fix);
+    if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0); // automatizza al passaggio
     // traccia del giorno in guida: un punto ogni ~25 m (al massimo uno ogni 2 s), non solo ogni 10 s con il Live: a
     // 70-80 km/h erano 200 m fra un punto e l'altro e le curve diventavano corde dritte
     if (!fix.est && (fix.acc || 0) <= 50) {
@@ -6417,7 +6414,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); this._perfRemembered(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -7149,8 +7146,6 @@ class NavigatorPanel extends HTMLElement {
 
   _schedule3d() {
     if ((this._tapUntil || 0) > performance.now()) { this._afterTap("3d", () => this._schedule3d()); return; }
-    const gb = (this._gateBusy || 0) - Date.now(); // barriera appena scattata: il ridisegno aspetta
-    if (gb > 0) { clearTimeout(this._gateBusyT); this._gateBusyT = setTimeout(() => this._schedule3d(), gb + 20); return; }
     if (!this._3d || this._g3pending) return;
     this._g3pending = true;
     requestAnimationFrame(() => { this._g3pending = false; this._update3d(); });
@@ -8163,7 +8158,7 @@ class NavigatorPanel extends HTMLElement {
       const g = this._g3;
       if (!g || !this._3d) return;
       // 30 fotogrammi al secondo bastano per un fascio che gira lento: metà del lavoro, la mappa resta più fluida
-      if (now - lastF < 30 || Date.now() < (this._gateBusy || 0)) return; // (fermo mentre scatta una barriera)
+      if (now - lastF < 30) return;
       lastF = now;
       // risoluzione normale (non doppia): è una luce sfumata, la differenza non si vede ma costa un quarto
       const W = cv.clientWidth, H = cv.clientHeight, d = 1;
@@ -8288,7 +8283,7 @@ class NavigatorPanel extends HTMLElement {
       this._smokeRaf = requestAnimationFrame(frame);
       const g = this._g3;
       const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
-      if (!g || !this._3d || Date.now() < (this._gateBusy || 0)) return; // (fermo mentre scatta una barriera)
+      if (!g || !this._3d) return;
       const W = cv.clientWidth, H = cv.clientHeight, d = 1; // risoluzione normale: è fumo sfumato
       if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
       ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -10363,8 +10358,7 @@ class NavigatorPanel extends HTMLElement {
       }
     } catch (e) { /* niente */ }
     this._settings._t = Date.now(); // ora dell'ultima modifica: fra questa copia e quella in Home Assistant vince la più recente
-    // (effetti spenti per la prova delle prestazioni: si salvano con il valore scelto dall'utente, non quello di prova)
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...this._settings, ...(this._probeKeep || {}) })); } catch (e) { /* storage non disponibile */ }
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this._settings)); } catch (e) { /* storage non disponibile */ }
     clearTimeout(this._setSyncT);
     this._setSyncT = setTimeout(() => this._settingsPush(), 3000);
   }
@@ -10380,7 +10374,7 @@ class NavigatorPanel extends HTMLElement {
 
   _settingsSnap() {
     const data = {};
-    for (const [k, v] of Object.entries({ ...this._settings, ...(this._probeKeep || {}) })) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
+    for (const [k, v] of Object.entries(this._settings)) if (!NavigatorPanel.DEVICE_KEYS.includes(k)) data[k] = v;
     const ls = {};
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -14520,7 +14514,6 @@ class NavigatorPanel extends HTMLElement {
       try { const a = window.NaviHAApp?.perf?.(); if (a) parts.push(`app: ${a}`); } catch (e) { /* app vecchia */ }
       parts.push(`processori ${navigator.hardwareConcurrency || "?"}${navigator.deviceMemory ? `, RAM ~${navigator.deviceMemory} GB` : ""}`);
       this._dl(`prestazioni: ${parts.join(" · ")}`);
-      this._perfProbe(fps);
       st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = [];
     }, 30000);
     requestAnimationFrame(tick);
@@ -14544,108 +14537,6 @@ class NavigatorPanel extends HTMLElement {
     if (!fresh.length) return;
     for (const l of fresh.slice(-400)) this._dl(`[app] ${l}`);
     try { localStorage.setItem("navigator-applog-last", lines[lines.length - 1]); } catch (e) { /* niente */ }
-  }
-
-  // Prova automatica quando la pagina è troppo lenta (sotto 8 fotogrammi al secondo in 3D): si spegne un effetto alla
-  // volta per 30 s e si scrive nel registro quanto migliora, poi lo si riaccende. Finito il giro, l'effetto che ha
-  // aiutato di più (almeno il doppio dei fotogrammi) resta spento fino alla chiusura dell'app, con un avviso.
-  _perfProbe(fps) {
-    const g = this._g3;
-    if (!this._3d || !g || !this._g3ok) return;
-    const S = this._settings;
-    const keep = (this._probeKeep ||= {});
-    const KEY = { radar: "radar3d", fumo: "smoke3d", "nomi dei paesi in 3D": "names3d", "strada scavata": "carve", "mezzo 3D": "veh3d" };
-    const mark = (name, on) => { const k = KEY[name]; if (!k) return; if (!on) { if (!(k in keep)) keep[k] = S[k]; } else delete keep[k]; };
-    const steps0 = [
-      ["ombreggiatura del rilievo", () => !!g.getLayer("hs") && g.getLayoutProperty("hs", "visibility") !== "none", (on) => g.setLayoutProperty("hs", "visibility", on ? "visible" : "none")],
-      ["rilievo dettagliato", () => !!g.getTerrain() && !this._demLightOn, (on) => this._demLight(!on)],
-      ["radar", () => S.radar3d, (on) => { S.radar3d = on; this._radarSync(); }],
-      ["fumo", () => S.smoke3d !== false, (on) => { S.smoke3d = on; this._smokeSync(); }],
-      ["nomi dei paesi in 3D", () => S.names3d !== false, (on) => { S.names3d = on; this._apply3dSettings?.(); g.triggerRepaint(); }],
-      ["edifici 3D", () => true, (on) => { for (const id of ["bld", "bld-roof", "bldnear", "bldnear-roof", "poi-bld"]) { if (g.getLayer(id)) { if (on) { this._bldDistAt = null; } else g.setLayoutProperty(id, "visibility", "none"); } } if (on) { this._g3heavyOn = null; this._bldDistSync(true); this._g3Heavy(true); } }],
-      ["strada scavata", () => S.carve !== false, (on) => { S.carve = on; this._carveKey = null; this._carveSync(); }],
-      ["rilievo del terreno", () => !!g.getTerrain(), (on) => { if (on) g.setTerrain({ source: "dem", exaggeration: +S.terrainEx || 1.5 }); else g.setTerrain(null); }],
-      ["mezzo 3D", () => S.veh3d !== false, (on) => { S.veh3d = on; this._drawVeh3d(); g.triggerRepaint(); }],
-    ];
-    // ogni spegnimento ricorda il valore dell'utente (per i salvataggi), ogni riaccensione lo toglie
-    const steps = steps0.map(([n, has, set]) => [n, has, (on) => { mark(n, on); set(on); }]);
-    const pr = this._probe;
-    if (pr?.step != null) { // una prova in corso: si misura, si riaccende, si passa alla prossima
-      const [name, , set] = steps[pr.step];
-      if (pr.was) set(true);
-      pr.res.push([name, fps, pr.was]);
-      if (pr.was) this._dl(`prova prestazioni: senza ${name} ${Math.round(pr.base)} → ${Math.round(fps)} fps`);
-      let k = pr.step + 1;
-      while (k < steps.length && !steps[k][1]()) k++;
-      if (k >= steps.length) { // giro finito
-        // si sceglie la soluzione più leggera che basta (nell'ordine delle prove: prima ombreggiatura e rilievo
-        // leggero, poi via il rilievo), altrimenti quella che aiuta di più
-        const tried = pr.res.filter((r) => r[2]);
-        const best = tried.find((r) => r[1] >= Math.max(20, pr.base * 2)) || tried.slice().sort((a, b) => b[1] - a[1])[0];
-        this._probe = { done: true };
-        if (best && best[1] >= Math.max(8, pr.base * 2)) {
-          const st = steps.find((x) => x[0] === best[0]);
-          st[2](false);
-          this._probeOff = best[0];
-          // ricordato (sullo schermo dell'auto o sul telefono, per 14 giorni): alla prossima apertura parte già così
-          try { localStorage.setItem(`navigator-perf-off-${this._isCarScreen() ? "auto" : "tel"}`, JSON.stringify({ name: best[0], at: Date.now() })); } catch (e) { /* niente */ }
-          this._dl(`prova prestazioni: finita, ${best[0]} spento fino alla chiusura (da ${Math.round(pr.base)} a ${Math.round(best[1])} fps)`);
-          this._msg(`🐢 Pagina lenta: ${best[0]} spento per renderla più fluida (fino alla chiusura)`);
-        } else this._dl(`prova prestazioni: finita, nessun effetto da solo la rende fluida (${pr.res.map((r) => `${r[0]} ${Math.round(r[1])}`).join(", ")})`);
-        return;
-      }
-      pr.step = k; pr.was = steps[k][1]();
-      if (pr.was) steps[k][2](false);
-      return;
-    }
-    if (pr?.done || fps >= 8 || fps <= 0) { if (fps >= 8 && this._probeSlow) this._probeSlow = 0; return; }
-    // lenta per due misure di fila (un minuto): comincia il giro di prove
-    this._probeSlow = (this._probeSlow || 0) + 1;
-    if (this._probeSlow < 2) return;
-    let k = 0;
-    while (k < steps.length && !steps[k][1]()) k++;
-    if (k >= steps.length) return;
-    this._probe = { step: k, base: fps, res: [], was: true };
-    this._dl(`prova prestazioni: pagina lenta (${Math.round(fps)} fps), spengo un effetto alla volta per 30 s`);
-    steps[k][2](false);
-  }
-
-  // rilievo leggero: dati del rilievo meno dettagliati (fino allo zoom 12 invece del 15) e quindi molti meno riquadri
-  // e triangoli da disegnare; la forma delle montagne resta
-  _demLight(on) {
-    const g = this._g3;
-    if (!g || !g.getSource("dem") || !!this._demLightOn === !!on) return;
-    this._demLightOn = !!on;
-    const ter = g.getTerrain();
-    const src = g.getSource("dem");
-    const tiles = src.tiles || [DEM_URL.replace(/^https:\/\//, "navc://")];
-    try {
-      g.setTerrain(null);
-      g.removeSource("dem");
-      g.addSource("dem", { type: "raster-dem", tiles, tileSize: 256, maxzoom: on ? 12 : 15, encoding: "terrarium", attribution: DEM_ATTR });
-      g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
-      this._carveApplied = -1; this._carveSync(); // la strada scavata va rimessa sulla sorgente nuova
-    } catch (e) { this._dl?.(`rilievo leggero non applicato: ${e.message || e}`); }
-  }
-
-  // effetto trovato lento le volte scorse (prova automatica): spento subito all'apertura della vista 3D, per 14 giorni
-  _perfRemembered() {
-    let r = null;
-    try { r = JSON.parse(localStorage.getItem(`navigator-perf-off-${this._isCarScreen() ? "auto" : "tel"}`) || "null"); } catch (e) { r = null; }
-    if (!r?.name || Date.now() - (r.at || 0) > 14 * 86400e3) return;
-    const g = this._g3, S = this._settings;
-    const keep = (this._probeKeep ||= {});
-    const act = {
-      "ombreggiatura del rilievo": () => g.getLayer("hs") && g.setLayoutProperty("hs", "visibility", "none"),
-      "rilievo dettagliato": () => this._demLight(true),
-      "rilievo del terreno": () => g.setTerrain(null),
-      "strada scavata": () => { if (!("carve" in keep)) keep.carve = S.carve; S.carve = false; this._carveKey = null; this._carveSync(); },
-    }[r.name];
-    if (!act) return;
-    try { act(); } catch (e) { return; }
-    this._probeOff = r.name;
-    this._dl?.(`prestazioni: ${r.name} spento all'apertura (era lento le volte scorse)`);
-    this._msg(`🐢 ${r.name[0].toUpperCase()}${r.name.slice(1)}: alleggerito per fluidità (provato le volte scorse)`);
   }
 
   async _dlFlush() {
