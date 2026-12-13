@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.10";
+const PANEL_VERSION = "1.28.11";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5911,6 +5911,9 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     this._dl("guida: ricalcolo del percorso");
     nav.rerouting = true;
+    // ricalcolo di nuovo entro 4 minuti: il percorso di prima è stato ignorato (es. superstrada senza inversione, si va
+    // dritto). Si chiedono anche le alternative e si sceglie quella che continua sulla strada che stai facendo
+    this._rerouteAhead = !!nav.lastReroute && Date.now() - nav.lastReroute < 240000;
     nav.lastReroute = Date.now();
     this._navPopup("warn", "↻", "Fuori percorso<br><b>Ricalcolo del percorso…</b>", 0);
     if (!this._settings.muteGuide) this._speak(PHRASES[this._settings.lang].reroute, true);
@@ -5933,7 +5936,8 @@ class NavigatorPanel extends HTMLElement {
       this._renderPoints();
       this._drawMarkers();
       const s = this._result.routes[0].summary;
-      this._navPopup("ok", "✓", `Nuovo percorso<br><b>${fmtTime(s.time)} · ${fmtKm(s.length_km)}</b>`, 3500);
+      const ah = this._aheadPicked; this._aheadPicked = false;
+      this._navPopup("ok", "✓", `${ah ? "Percorso che continua su questa strada" : "Nuovo percorso"}<br><b>${fmtTime(s.time)} · ${fmtKm(s.length_km)}</b>`, 3500);
     } catch (err) {
       this._points = before;
       if (this._nav) this._navPopup("warn", "⚠", `Ricalcolo non riuscito: ${esc(err.message || err)}<br>Riprovo tra poco.`, 4000);
@@ -11424,6 +11428,28 @@ class NavigatorPanel extends HTMLElement {
 
   // ----------------------------------------------------------------- calcolo del percorso
 
+  // Fra i percorsi trovati, quello che continua più a lungo sulla strada che stai facendo (senza svolte, uscite o
+  // inversioni all'inizio), se non è troppo più lento (al massimo 1,5 volte il più veloce): diventa il primo
+  _pickAhead(r) {
+    const CONT = new Set([1, 2, 3, 8, 17, 22, 23, 24, 25]); // partenza, dritto, stai sulla strada, immissione
+    const ahead = (rt) => {
+      try {
+        const g = this._geom(rt);
+        const m = (rt.maneuvers || []).find((x) => !CONT.has(x.type));
+        return m ? g._cum[m.begin] ?? 0 : g._cum[g._cum.length - 1];
+      } catch (e) { return 0; }
+    };
+    const fast = Math.min(...r.routes.map((x) => x.summary?.time || Infinity));
+    const ok = r.routes.filter((x) => (x.summary?.time || Infinity) <= fast * 1.5);
+    const best = ok.reduce((a, b) => (ahead(b) > ahead(a) ? b : a), r.routes[0]);
+    const a0 = ahead(r.routes[0]), a1 = ahead(best);
+    this._dl?.(`ricalcolo ripetuto: ${r.routes.length} percorsi, dritto per ${Math.round(a0)} m il più veloce, ${Math.round(a1)} m quello scelto`);
+    if (best !== r.routes[0] && a1 > a0 + 300) {
+      r.routes = [best, ...r.routes.filter((x) => x !== best)];
+      this._aheadPicked = true;
+    }
+  }
+
   async _compute(fit = true, reroute = false) {
     if (!this._points[0] && this._points[this._points.length - 1]) { // partenza vuota: la propria posizione
       this._points[0] = this._mePoint();
@@ -11451,10 +11477,11 @@ class NavigatorPanel extends HTMLElement {
         avoid_highways: this._avoid.highways,
         avoid_ferries: this._avoid.ferries,
         exclude: [...this._excluded.flatMap((e) => e.points), ...(this._blocked || [])].slice(0, 40),
-        alternatives: !reroute && !this._nav,
+        alternatives: (!reroute && !this._nav) || (reroute && !!this._rerouteAhead),
         language: this._settings.lang,
       });
       if (my !== this._reqId) return;
+      if (reroute && this._rerouteAhead && r.routes?.length > 1) { this._pickAhead(r); r.routes = [r.routes[0]]; } // in guida uno solo
       this._result = r;
       this._sel = 0;
       setTimeout(() => this._junctionPrefetch(), 1500); // strade alternative di tutte le svolte, in sottofondo
