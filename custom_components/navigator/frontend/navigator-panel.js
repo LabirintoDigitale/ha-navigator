@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.4";
+const PANEL_VERSION = "1.28.5";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4301,6 +4301,7 @@ class NavigatorPanel extends HTMLElement {
         else this._msg(`⚡ ${g.name}: non inviato (${err.message || err})`);
       });
     send(1);
+    setTimeout(() => this._dlFlush?.(), 1500); // registro mandato subito: arrivati a casa l'app spesso si chiude prima
   }
 
   // riga sulla mappa nel popup: con il satellite la data dello scatto della foto in quel punto (metadati Esri),

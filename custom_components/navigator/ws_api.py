@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 from typing import Any
@@ -778,8 +779,19 @@ async def ws_gate_pass(hass: HomeAssistant, connection: websocket_api.ActiveConn
             svc = x.get("service") if x.get("service") in ok else (ok[0] if ok else None)
             if not svc:
                 continue
+            st0 = hass.states.get(act)
             try:
                 await hass.services.async_call(dom, svc, {"entity_id": act}, blocking=False)
+                # stato prima e 3 s dopo il comando: per capire se il cancello ha ricevuto l'impulso (con "inverti" un
+                # relè rimasto acceso in Home Assistant si spegne invece di dare l'impulso)
+                debuglog.log(hass, "passaggi", f"{act}.{svc}: stato prima \"{st0.state if st0 else '?'}\"")
+
+                async def _after(e=act):
+                    await asyncio.sleep(3)
+                    st1 = hass.states.get(e)
+                    debuglog.log(hass, "passaggi", f"{e}: stato 3 s dopo \"{st1.state if st1 else '?'}\"")
+
+                hass.async_create_task(_after())
             except Exception as err:  # noqa: BLE001
                 debuglog.log(hass, "passaggi", f"azione {act} non eseguita: {err}")
         debuglog.log(hass, "passaggi", f"{name} ha passato \"{g.get('name', '')}\"{(' → ' + ', '.join(ids)) if ids else ''}")
