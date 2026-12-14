@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.12";
+const PANEL_VERSION = "1.28.13";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6657,6 +6657,7 @@ class NavigatorPanel extends HTMLElement {
       }
       if (!g.getSource("bldnear")) {
         g.addSource("bldnear", { type: "geojson", generateId: true, data: { type: "FeatureCollection", features: [] } });
+        this._bldNearSig = null; // sorgente nuova e vuota: gli edifici vicini si rimettono alla prossima lettura
         // riquadri nuovi arrivati: si rilegge (una volta sola, a caricamento finito) se c'è un limite di distanza
         g.on("sourcedata", (e) => { if (e.sourceId === "ofm" && e.tile && (this._settings.bldDist || "medi") !== "lontani") this._bldDistLater(); });
       }
@@ -8456,10 +8457,17 @@ class NavigatorPanel extends HTMLElement {
     const ms = Math.round(performance.now() - t0);
     if (near && near.length) {
       n = near.length;
-      g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near });
-      // centro (primo punto) di ogni gruppo di edifici vicini, per accenderli al passaggio del fascio del radar
-      this._radarPts = near.map((f) => [f.geometry.coordinates[0][0]]);
-      this._radarLit = new Map();
+      // stessi edifici di prima (succede quasi sempre: arrivano riquadri nuovi ma il cerchio è lo stesso): niente
+      // setData, che rifaceva da capo tutti i riquadri degli edifici 3D e bloccava la pagina a ogni riquadro in arrivo
+      const sig = `${n}|${near.map((f) => f.geometry.coordinates[0][0].join(",")).join(";")}`;
+      if (sig !== this._bldNearSig) {
+        this._bldNearSig = sig;
+        g.getSource("bldnear")?.setData({ type: "FeatureCollection", features: near });
+        this._pfBld = (this._pfBld || 0) + 1;
+        // centro (primo punto) di ogni gruppo di edifici vicini, per accenderli al passaggio del fascio del radar
+        this._radarPts = near.map((f) => [f.geometry.coordinates[0][0]]);
+        this._radarLit = new Map();
+      }
     }
     else if (R) { n = this._bldNearN || 0; this._bldDistAt = at; } // niente di nuovo: resta tutto com'era, si riprova
     if (near && near.length) this._bldNearN = n;
@@ -8555,7 +8563,7 @@ class NavigatorPanel extends HTMLElement {
 
   // Fuori dalla guida: le strade che si possono prendere davanti al mezzo, per almeno 500 m di strada. Lette dai riquadri
   // vettoriali già caricati (livello "transportation"), collegate fra loro nei punti in comune e percorse dalla strada
-  // sotto il mezzo, nel verso di marcia, a tutti i bivi. Si rifà ogni 15 m o cambiando direzione (al più ogni secondo).
+  // sotto il mezzo, nel verso di marcia, a tutti i bivi. Si rifà ogni 40 m o cambiando direzione (al più ogni 3 s).
   _aheadSync(force = false) {
     const g = this._g3, src = g?.getSource?.("ahead");
     if (!src || !this._g3ok) return;
@@ -8567,7 +8575,8 @@ class NavigatorPanel extends HTMLElement {
     }
     const at = this._aheadAt, now = performance.now();
     const turn = at ? Math.abs((((p.dir - at.dir) % 360) + 540) % 360 - 180) : 999;
-    if (!force && at && (now - at.t < 1000 || (at.n && distM([at.lat, at.lon], [p.lat, p.lon]) < 15 && turn < 20) || (!at.n && now - at.t < 2500))) return;
+    // ogni 40 m o cambiando direzione, al più ogni 3 s (prima ogni 15 m / 1 s: lettura e disegno quasi continui)
+    if (!force && at && (now - at.t < 3000 || (at.n && distM([at.lat, at.lon], [p.lat, p.lon]) < 40 && turn < 20) || (!at.n && now - at.t < 5000))) return;
     let feats = null;
     try { feats = this._aheadRead(g, p, 500); } catch (e) { this._dl?.(`strade davanti: errore ${e.message || e}`); }
     this._aheadAt = { lat: p.lat, lon: p.lon, dir: p.dir, t: now, n: feats?.length || 0 };
@@ -8687,7 +8696,10 @@ class NavigatorPanel extends HTMLElement {
   // riquadri degli edifici appena arrivati (o richiesta troppo ravvicinata): si rifà la scelta poco dopo
   _bldDistLater() {
     clearTimeout(this._bldLaterT);
-    this._bldLaterT = setTimeout(() => this._afterTap("bld", () => this._bldDistSync(true)), 800);
+    // in viaggio i riquadri nuovi arrivano di continuo: con gli edifici già trovati si rilegge al più ogni 10 s
+    // (prima ogni ~1 s: lettura e livello degli edifici rifatti di continuo, pagina bloccata sullo schermo dell'auto)
+    const at = this._bldDistAt, wait = at && this._bldNearN ? Math.max(800, 10000 - (performance.now() - at.t)) : 800;
+    this._bldLaterT = setTimeout(() => this._afterTap("bld", () => this._bldDistSync(true)), wait);
   }
 
   _g3Heavy(on) {
@@ -11119,6 +11131,7 @@ class NavigatorPanel extends HTMLElement {
       this._carveN = (this._carveN || 0) + 1;
     }
     if (key === this._carveKey && (!g || this._carveApplied === this._carveN)) return;
+    const fresh = key !== this._carveKey;
     if (key !== this._carveKey) {
       this._carveKey = key;
       this._carveTkey = tkey;
@@ -11146,9 +11159,19 @@ class NavigatorPanel extends HTMLElement {
       this._carveN = (this._carveN || 0) + 1;
     }
     window.__navDemCarve = this._carve ? (z, x, y, buf) => this._carveTile(z, x, y, buf) : null;
-    // le quote del 3D si ricaricano (con o senza strada scavata)
+    // le quote del 3D si ricaricano (con o senza strada scavata). Ricaricarle costa molto (tutti i riquadri del rilievo
+    // riscaricati, riscavati e rifatti): per gallerie e rotatorie scoperte dopo, al più una volta ogni 20 s; un percorso
+    // nuovo subito. Prima si ricaricava 3-4 volte per ogni percorso o ricalcolo.
+    const since = performance.now() - (this._carveAppliedAt || -1e9);
+    if (!fresh && g && since < 20000) {
+      clearTimeout(this._carveLaterT);
+      this._carveLaterT = setTimeout(() => { this._carveLaterT = null; this._carveSync(); }, Math.round(20000 - since) + 50);
+      return;
+    }
     const src = g?.getSource?.("dem");
     if (src?.setTiles) {
+      this._carveAppliedAt = performance.now();
+      this._pfDem = (this._pfDem || 0) + 1;
       src.setTiles([`${DEM_URL.replace(/^https:\/\//, "navc://")}?carve=${this._carve ? this._carveN : 0}`]);
       this._carveApplied = this._carveN;
     }
@@ -14580,7 +14603,9 @@ class NavigatorPanel extends HTMLElement {
         const nt = tm?._inViewTiles?.getAllTiles?.().length;
         if (this._3d) parts.push(`3D zoom ${this._g3?.getZoom?.().toFixed(1)} · riquadri edifici ${nt ?? "?"} · edifici vicini ${this._bldNearN || 0}`
           + ` · effetti: ${[this._settings.radar3d ? "radar" : "", this._settings.smoke3d !== false ? `fumo (${this._smokeP?.length || 0} sbuffi)` : "",
-            this._aheadN ? `strade davanti ${this._aheadN}` : ""].filter(Boolean).join(", ") || "nessuno"}`);
+            this._aheadN ? `strade davanti ${this._aheadN}` : ""].filter(Boolean).join(", ") || "nessuno"}`
+          + ` · rifatti in 30 s: edifici ${this._pfBld || 0}, rilievo ${this._pfDem || 0}`);
+        this._pfBld = 0; this._pfDem = 0;
       } catch (e) { /* mappa in rifacimento */ }
       try { const a = window.NaviHAApp?.perf?.(); if (a) parts.push(`app: ${a}`); } catch (e) { /* app vecchia */ }
       parts.push(`processori ${navigator.hardwareConcurrency || "?"}${navigator.deviceMemory ? `, RAM ~${navigator.deviceMemory} GB` : ""}`);
