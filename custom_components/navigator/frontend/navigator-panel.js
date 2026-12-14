@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.11";
+const PANEL_VERSION = "1.28.12";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -66,6 +66,10 @@ const OFM_URL = "https://tiles.openfreemap.org/planet";
 const OFM_ATTR = 'Edifici <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> &copy; OpenMapTiles';
 // stile degli edifici 3D
 const BLD_STYLES = [["colorati", "Colorati (secondo l'altezza)"], ["finestre", "Con finestre"], ["semplici", "Semplici"]];
+// dettaglio del rilievo 3D, da 1 a 10: quote fino allo zoom 15 (10, un punto ogni ~5 m) giù fino allo zoom 10 con
+// riquadri contati doppi (1, un punto ogni ~150 m: montagne e valli morbide, ma ancora montagne, niente punte).
+// Meno dettaglio = molti meno riquadri e triangoli da ridisegnare a ogni fotogramma (il rilievo è ciò che pesa di più)
+const TERRAIN_DETAIL = { 1: [10, 512], 2: [11, 512], 3: [11, 256], 4: [12, 512], 5: [12, 256], 6: [13, 512], 7: [13, 256], 8: [14, 512], 9: [14, 256], 10: [15, 256] };
 const TERRAIN_EX = [["1", "Reale"], ["1.5", "Accentuato"], ["2", "Molto accentuato"]];
 
 // ----------------------------------------------------------------- memoria delle mappe sul telefono
@@ -6384,7 +6388,8 @@ class NavigatorPanel extends HTMLElement {
     const el = this.$("map3d");
     el.hidden = false; // MapLibre misura il contenitore alla creazione
     const c = this._map.getCenter();
-    const dem = { type: "raster-dem", tiles: [ml.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: 256, maxzoom: 15, encoding: "terrarium" };
+    const [dmz, dts] = this._terrDetail();
+    const dem = { type: "raster-dem", tiles: [ml.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: dts, maxzoom: dmz, encoding: "terrarium" };
     const g = new ml.Map({
       container: el, center: [c.lng, c.lat], zoom: this._map.getZoom() + Z3D, pitch: this._pitch3d(), maxPitch: 80,
       attributionControl: { compact: true },
@@ -6551,6 +6556,36 @@ class NavigatorPanel extends HTMLElement {
   }
 
   // impostazioni della vista 3D: rilievo ed edifici
+  // livello di dettaglio del rilievo (1-10) di questo schermo: uno per l'auto e uno per telefono/browser
+  _terrLevel() {
+    const v = Math.round(+(this._isCarScreen() ? this._settings.terrDetailCar : this._settings.terrDetail) || 10);
+    return Math.max(1, Math.min(10, v));
+  }
+
+  _terrDetail() { return TERRAIN_DETAIL[this._terrLevel()]; }
+
+  // cambiato il dettaglio: le quote (rilievo e ombreggiatura) si rifanno con la nuova risoluzione, senza ricreare la mappa
+  _demApply() {
+    const g = this._g3;
+    if (!g || !this._g3ok || !g.getSource("dem")) return;
+    const [mz, ts] = this._terrDetail();
+    try {
+      const ter = g.getTerrain();
+      const tiles = g.getSource("dem").tiles || [DEM_URL.replace(/^https:\/\//, "navc://")];
+      const order = g.getStyle().layers.map((l) => l.id), hi = order.indexOf("hs");
+      const hsLayer = hi >= 0 ? g.getStyle().layers[hi] : null, before = hi >= 0 ? order[hi + 1] : undefined;
+      g.setTerrain(null);
+      if (hsLayer) g.removeLayer("hs");
+      for (const id of ["dem", "hs"]) if (g.getSource(id)) g.removeSource(id);
+      g.addSource("dem", { type: "raster-dem", tiles, tileSize: ts, maxzoom: mz, encoding: "terrarium", attribution: DEM_ATTR });
+      g.addSource("hs", { type: "raster-dem", tiles: [NAVML?.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: ts, maxzoom: mz, encoding: "terrarium" });
+      if (hsLayer) g.addLayer(hsLayer, before);
+      g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
+      this._carveApplied = -1; this._carveSync(); // strada scavata sulla sorgente nuova
+      this._dl?.(`rilievo: dettaglio ${this._terrLevel()} (quote fino allo zoom ${mz}, riquadri ${ts})`);
+    } catch (e) { this._dl?.(`rilievo: dettaglio non applicato (${e.message || e})`); }
+  }
+
   _apply3dSettings() {
     const g = this._g3;
     if (!g || !this._g3ok) return;
@@ -10708,6 +10743,10 @@ class NavigatorPanel extends HTMLElement {
       <div class="grp"><h3>Vista 3D</h3>
         <div class="note">Tasto <b>3D</b> sulla mappa e nella barra della guida: mappa inclinata con il rilievo del terreno. Usa la grafica del
           telefono e scarica anche le quote del terreno: consuma più batteria e dati della mappa piatta.</div>
+        <label class="line"><span>Dettaglio del rilievo${this._isCarScreen() ? " (schermo dell'auto)" : ""}<div class="note">10 montagne
+          dettagliate; più basso montagne più morbide ma mappa molto più fluida in movimento (il rilievo è la parte più pesante)</div></span>
+          <select data-s="${this._isCarScreen() ? "terrDetailCar" : "terrDetail"}">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) =>
+            `<option value="${v}" ${this._terrLevel() === v ? "selected" : ""}>${v}${v === 10 ? " (massimo)" : v === 1 ? " (minimo)" : ""}</option>`).join("")}</select></label>
         <label class="line"><span>Rilievo</span><select data-s="terrainEx">${TERRAIN_EX.map(([v, n]) => `<option value="${v}" ${String(s.terrainEx) === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("veh3d", "Veicolo in 3D", "Il tuo mezzo come modellino 3D (forma e colore del veicolo del garage); spento: il disegno piatto")}
         ${sw("b3d", "Edifici in 3D", "Da vicino, con l'altezza degli edifici dove è nota (OpenFreeMap, dati OpenStreetMap)")}
@@ -10840,6 +10879,7 @@ class NavigatorPanel extends HTMLElement {
       this._saveSettings();
       if (k === "voiceStyle") { this._unlockAudio(); this._speak(PHRASES[s.lang].test, true, true); }
       if (k === "terrainEx" || k === "bldStyle") this._apply3dSettings();
+      if (k === "terrDetail" || k === "terrDetailCar") this._demApply();
       if (k === "bldDist") this._bldDistSync(true);
       if (k === "carScale") { this._czLast = null; this._applyCarScale(); }
       if (k === "nightMode") { delete s.nightOverride; this._saveSettings(); this._applyNight(); this._syncNightBtn(); }
