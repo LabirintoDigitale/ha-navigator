@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.13";
+const PANEL_VERSION = "1.28.14";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7302,17 +7302,83 @@ class NavigatorPanel extends HTMLElement {
     if (Date.now() < (this._idlePanUntil || 0)) return;  // stai guardando altrove: non ti strappo la mappa
     const lat = this._me.lat, lon = this._me.lon;
     if (lat == null || lon == null) return;
+    // Si guarda l'area libera dai pannelli (barre, add-on, velocità…), non lo schermo intero: il mezzo torna nel mezzo
+    // di quell'area quando entra nella fascia esterna (20% per lato), cioè molto prima di arrivare sotto un pannello.
+    const A = this._safeArea();
+    if (!A.W || !A.H) return;
+    const mx = (A.r - A.l) * 0.2, my = (A.b - A.t) * 0.2;
+    const inside = (x, y) => x >= A.l + mx && x <= A.r - mx && y >= A.t + my && y <= A.b - my;
+    const ex = (A.l + A.r) / 2 - A.W / 2, ey = (A.t + A.b) / 2 - A.H / 2; // dove va il mezzo, rispetto al centro
     if (this._3d && this._g3 && this._g3ok) {
       try {
-        const g = this._g3, b = g.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast();
-        const mx = (ne.lng - sw.lng) * 0.18, my = (ne.lat - sw.lat) * 0.18;
-        if (lon < sw.lng + mx || lon > ne.lng - mx || lat < sw.lat + my || lat > ne.lat - my) g.panTo([lon, lat], { duration: 600 });
+        const g = this._g3, p = g.project([lon, lat]);
+        if (inside(p.x, p.y)) return;
+        g.panTo(g.unproject([p.x - ex, p.y - ey]), { duration: 600 });
       } catch (e) { /* mappa 3D non pronta */ }
       return;
     }
-    if (!this._map) return;
+    const m = this._map;
+    if (!m) return;
     const ll = L.latLng(lat, lon);
-    if (!this._map.getBounds().pad(-0.18).contains(ll)) this._map.panTo(ll, { animate: true });
+    // mappa 2D girata a mano: dalla mappa allo schermo si gira di −rot, dallo schermo alla mappa di +rot
+    const r = this._rotated() ? ((this._rot || 0) * Math.PI) / 180 : 0, co = Math.cos(r), si = Math.sin(r);
+    const sz = m.getSize(), cp = m.latLngToContainerPoint(ll);
+    const qx = cp.x - sz.x / 2, qy = cp.y - sz.y / 2;
+    if (inside(A.W / 2 + qx * co + qy * si, A.H / 2 - qx * si + qy * co)) return;
+    m.panTo(m.unproject(m.project(ll).subtract(L.point(ex * co - ey * si, ex * si + ey * co))), { animate: true });
+  }
+
+  // Area della mappa libera dai pannelli (pixel di mapwrap): { W, H, t, b, l, r }. Ogni pannello visibile (barre della
+  // guida, add-on, velocità, orologio, tasti all'arrivo) si "attacca" al bordo per cui toglie meno mappa; i finestrini
+  // che compaiono in mezzo allo schermo (avvisi, menu) non contano. Ricalcolata al più una volta al secondo o dopo un
+  // ridimensionamento / spostamento di un riquadro: chi la chiede a ogni posizione GPS non legge il layout ogni volta.
+  _safeArea() {
+    const now = Date.now();
+    const c = this._safeA;
+    if (c && now - c.at < 1000) return c;
+    const wrap = this.$?.("mapwrap");
+    const W = wrap?.clientWidth || 0, H = wrap?.clientHeight || 0;
+    const a = { at: now, W, H, t: 0, b: H, l: 0, r: W };
+    this._safeA = a;
+    if (!W || !H) return a;
+    const wr = wrap.getBoundingClientRect();
+    const kx = wr.width ? W / wr.width : 1, ky = wr.height ? H / wr.height : 1; // schermo dell'auto ingrandito
+    const hid = wrap.classList.contains("autohid");
+    const dock = this.$("addock");
+    const boxes = [];
+    for (const el of wrap.querySelectorAll("#navtop, #navbot, #addock, .addwin, #spdbox, #pitchctl, .arrsq")) {
+      if (el.closest("[hidden]") || (dock && el !== dock && dock.contains(el))) continue; // nel blocco: conta il blocco
+      if (hid && el.closest(".ahsel")) continue; // nascosto da solo in guida (torna al tocco)
+      const rc = el.getBoundingClientRect();
+      const x0 = Math.max(0, (rc.left - wr.left) * kx), x1 = Math.min(W, (rc.right - wr.left) * kx);
+      const y0 = Math.max(0, (rc.top - wr.top) * ky), y1 = Math.min(H, (rc.bottom - wr.top) * ky);
+      if (x1 - x0 < 4 || y1 - y0 < 4) continue;
+      boxes.push({ x0, x1, y0, y1, k: Math.min(y1 / H, (H - y0) / H, x1 / W, (W - x0) / W) });
+    }
+    boxes.sort((p, q) => p.k - q.k); // prima quelli più attaccati a un bordo
+    for (const p of boxes) {
+      if (p.x1 <= a.l || p.x0 >= a.r || p.y1 <= a.t || p.y0 >= a.b) continue; // già fuori dall'area libera
+      const opt = [["t", (p.y1 - a.t) / H], ["b", (a.b - p.y0) / H], ["l", (p.x1 - a.l) / W], ["r", (a.r - p.x0) / W]]
+        .sort((u, v) => u[1] - v[1])[0];
+      if (opt[1] > 0.45) continue; // in mezzo allo schermo: non è un pannello di bordo
+      if (opt[0] === "t") a.t = p.y1; else if (opt[0] === "b") a.b = p.y0; else if (opt[0] === "l") a.l = p.x1; else a.r = p.x0;
+    }
+    // area troppo stretta (pannelli enormi): in quella direzione si torna allo schermo intero
+    if (a.r - a.l < W * 0.25) { a.l = 0; a.r = W; }
+    if (a.b - a.t < H * 0.25) { a.t = 0; a.b = H; }
+    const lk = [a.W, a.H, a.t, a.b, a.l, a.r].map(Math.round).join(",");
+    if (lk !== this._safeLog) {
+      this._safeLog = lk;
+      this._alog?.(`area libera dai pannelli: ${Math.round(a.l)}–${Math.round(a.r)} × ${Math.round(a.t)}–${Math.round(a.b)}px `
+        + `(schermo ${W}×${H}, ${boxes.length} pannelli)`);
+    }
+    return a;
+  }
+
+  // posizione orizzontale del mezzo in guida: al centro dell'area libera (un add-on di lato la restringe)
+  _carXpx() {
+    const A = this._safeArea();
+    return (A.l + A.r) / 2;
   }
 
   // posizione del mezzo 3D: quella della guida, altrimenti quella seguita ("La mia posizione", prima di partire)
@@ -8893,15 +8959,17 @@ class NavigatorPanel extends HTMLElement {
   _carKey() { return `${this.classList.contains("carscr") ? "auto" : "tel"}-${window.innerHeight > window.innerWidth ? "v" : "o"}`; }
 
   _carYpx(def) {
-    const H = this.$("mapwrap")?.clientHeight || 0;
-    const bot = this.$("navbot");
+    const A = this._safeArea(); // (in cache: niente letture del layout a ogni posizione)
+    const H = A.H;
     const off = +(this._settings.carYOff?.[this._carKey()]) || 0;
-    // l'altezza predefinita resta sopra la barra in basso; quella scelta trascinando la mappa si rispetta così com'è
+    // l'altezza predefinita resta ben dentro l'area libera dai pannelli (barra in basso, indicazioni in alto, add-on);
+    // quella scelta trascinando la mappa si rispetta così com'è, ma mai sotto un pannello
     // (prima il limite della barra valeva sempre: in orizzontale o sullo schermo dell'auto, dove la barra è alta rispetto
     // allo schermo, il mezzo tornava quasi al centro per quanto lo si portasse in basso)
-    const barZone = !off && bot && !bot.hidden ? bot.offsetHeight + 20 + 14 : 30; // barra (bottom:20px) + margine
+    const span = Math.max(0, A.b - A.t);
+    const mg = Math.min(off ? 30 : Math.max(40, span * 0.12), span / 2); // distanza minima dai pannelli
     const f = Math.max(0.25, Math.min(0.92, def + off));
-    const y = Math.max(H * 0.25, Math.min(H * f, H - barZone));
+    const y = Math.max(A.t + mg, Math.min(A.b - mg, Math.max(H * 0.25, H * f)));
     // nel registro (Impostazioni → Debug) quando l'altezza usata cambia di almeno il 3%: per capire chi la sposta
     const pct = H ? Math.round((y / H) * 100) : 0;
     // per ogni uso (3D 62%, 2D 75%) a parte: prima i due si alternavano e scrivevano due righe al secondo per tutta la guida
@@ -8910,14 +8978,14 @@ class NavigatorPanel extends HTMLElement {
     if (H && Math.abs(pct - (this._carYlogs[lk] ?? -99)) >= 3) {
       this._carYlogs[lk] = pct;
       this._alog?.(`mezzo: ${pct}% dall'alto (${Math.round(H - y)}px dal fondo) · ${this._3d ? "3D" : "2D"} ${this._carKey()} · `
-        + `scelta ${off ? `${Math.round((def + off) * 100)}%` : "nessuna"} · barra ${bot && !bot.hidden ? bot.offsetHeight : 0}px · schermo ${H}px`);
+        + `scelta ${off ? `${Math.round((def + off) * 100)}%` : "nessuna"} · area libera ${Math.round(A.t)}–${Math.round(A.b)}px · schermo ${H}px`);
     }
     return y;
   }
 
   // trascinata la mappa in guida di dy pixel in verticale: il mezzo resta a quella nuova altezza (si continua a seguire)
   _carDragged(dy) {
-    const H = this.$("mapwrap")?.clientHeight || 0;
+    const H = this._safeArea().H;
     this._alog?.(`mezzo trascinato di ${Math.round(dy)}px (${this._3d ? "3D" : "2D"})${Math.abs(dy) < 20 ? ": troppo poco, ignorato" : ""}`);
     if (!H || Math.abs(dy) < 20) return false;
     const def = this._3d ? 0.62 : 0.75;
@@ -8928,10 +8996,11 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _guidaPad() {
-    const H = this.$("mapwrap")?.clientHeight || 0;
+    const A = this._safeArea();
     const wantY = this._carYpx(0.62); // posizione del veicolo sullo schermo (62%: più centrato, con strada davanti)
-    const delta = 2 * wantY - H;                    // centro Y = (top + H − bottom) / 2 = wantY
-    return { top: Math.max(0, delta), bottom: Math.max(0, -delta), left: 0, right: 0 };
+    const delta = 2 * wantY - A.H;                  // centro Y = (top + H − bottom) / 2 = wantY
+    const dx = 2 * this._carXpx() - A.W;            // in orizzontale al centro dell'area libera dai pannelli
+    return { top: Math.max(0, delta), bottom: Math.max(0, -delta), left: Math.max(0, dx), right: Math.max(0, -dx) };
   }
 
   _sync3dCam() {
@@ -8953,7 +9022,7 @@ class NavigatorPanel extends HTMLElement {
       const guida = this._isGuida();
       const pad = guida ? this._guidaPad() : null;
       const pos = this._navPos(); // all'avvio l'inizio della linea, poi il GPS reale
-      const key = `${pos.lat},${pos.lon},${z},${nav.dir},${guida},${this._pitch3d()},${pad ? Math.round(pad.top) + "/" + Math.round(pad.bottom) : ""}`;
+      const key = `${pos.lat},${pos.lon},${z},${nav.dir},${guida},${this._pitch3d()},${pad ? Math.round(pad.top) + "/" + Math.round(pad.bottom) + "/" + Math.round(pad.left) + "/" + Math.round(pad.right) : ""}`;
       if (key === this._g3key) return;
       this._g3key = key;
       const cam = this._clearCamera({ keepSide: guida, center: [pos.lon, pos.lat], zoom: z,
@@ -8984,6 +9053,7 @@ class NavigatorPanel extends HTMLElement {
   _relayout() {
     const m = this._map;
     if (!m) return;
+    this._safeA = null; // area libera dai pannelli da rimisurare
     this._applyNavTopPos(); this._applyNavBotPos();
     this._applyFloat("pitchctl"); this._applyFloat("spdbox");
     // mappa della stessa misura di prima (es. aperto un pannello sopra, un add-on, un menu): la mappa non si tocca
@@ -9097,9 +9167,12 @@ class NavigatorPanel extends HTMLElement {
     nav.zoomed = true;
     let ll = L.latLng(f.lat, f.lon);
     if (this._isGuida() && nav.dir != null) {
-      const d = this._carYpx(0.75) - this.$("mapwrap").clientHeight / 2; // predefinito: a 3/4 dello schermo
-      const rad = (nav.dir * Math.PI) / 180;
-      ll = this._map.unproject(this._map.project(ll, z).add(L.point(Math.sin(rad) * d, -Math.cos(rad) * d)), z);
+      const A = this._safeArea();
+      const d = this._carYpx(0.75) - A.H / 2;  // predefinito: a 3/4 dello schermo (sotto il centro)
+      const dx = this._carXpx() - A.W / 2;     // a destra del centro (un add-on a sinistra lo sposta di qua)
+      const rad = (nav.dir * Math.PI) / 180, co = Math.cos(rad), si = Math.sin(rad);
+      // mappa girata con la marcia in alto: "avanti" = (sin, −cos), "destra dello schermo" = (cos, sin)
+      ll = this._map.unproject(this._map.project(ll, z).add(L.point(si * d - co * dx, -co * d - si * dx)), z);
     }
     this._map.setView(ll, z, { animate });
   }
@@ -10093,6 +10166,7 @@ class NavigatorPanel extends HTMLElement {
 
   // mette il riquadro dove l'ha lasciato l'utente (solo in guida); senza posizione salvata resta al posto predefinito
   _applyFloat(id, key = id) {
+    this._safeA = null; // riquadro spostato o ridimensionato: area libera da rimisurare
     this._layoutSync();
     const el = this.$(id);
     const wrap = this.$("mapwrap");
@@ -10324,6 +10398,7 @@ class NavigatorPanel extends HTMLElement {
     requestAnimationFrame(() => {
       const y = Math.max(4, Math.min(Math.max(4, wrap.clientHeight - bot.offsetHeight - 4), fy * wrap.clientHeight));
       bot.style.setProperty("--nby", `${y}px`);
+      this._safeA = null;
       this._syncDock();
     });
   }
