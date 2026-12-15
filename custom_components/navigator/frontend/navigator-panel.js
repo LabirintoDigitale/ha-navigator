@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.16";
+const PANEL_VERSION = "1.28.17";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6046,23 +6046,6 @@ class NavigatorPanel extends HTMLElement {
     return this._isCarC;
   }
 
-  // Quanti riquadri disegna la vista 3D inclinata verso l'orizzonte: MapLibre di base mette fino a ~9 livelli di
-  // dettaglio sullo schermo (riquadri piccolissimi fino all'orizzonte, centinaia da disegnare col rilievo a ogni
-  // fotogramma). Con meno livelli i riquadri lontani sono più grandi e meno: lontano un po' meno nitido, molto più
-  // fluido. Sullo schermo dell'auto (largo e basso, si vede tanto orizzonte) ancora meno. Vale per ogni sorgente,
-  // anche quelle aggiunte dopo (si controlla quando cambia lo stile).
-  _lodApply() {
-    const g = this._g3;
-    if (!g?.setSourceTileLodParams || !g.style?.tileManagers) return;
-    const lv = this._isCarScreen() ? 4 : 6, key = `${lv}`;
-    let todo = false;
-    for (const id of Object.keys(g.style.tileManagers)) {
-      const src = g.getSource(id);
-      if (src && src._navLod !== key) { src._navLod = key; todo = true; }
-    }
-    if (todo) { try { g.setSourceTileLodParams(lv, 3); } catch (e) { /* versione senza questa scelta */ } }
-  }
-
   // in auto: pannello di sinistra sopra la mappa, solo fuori dalla guida; il tasto ☰ compare solo lì
   _carSide(open) {
     const car = this._isCarScreen();
@@ -6447,12 +6430,12 @@ class NavigatorPanel extends HTMLElement {
       },
     });
     this._g3 = g;
+    this._pfMap(g);
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
     this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
-    g.on("styledata", () => this._lodApply()); // sorgenti nuove (rilievo rifatto, edifici, linee): meno riquadri lontani
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
       if (this._nav || !this._g3ok) return;
@@ -7466,7 +7449,8 @@ class NavigatorPanel extends HTMLElement {
     const want = to.dir != null && distM([from.lat, from.lon], [to.lat, to.lon]) > 4 ? to.dir : moveDir;
     const dd = ((((want - from.dir) % 360) + 540) % 360) - 180; // giro più corto per la direzione
     this._carAnim = { t0: performance.now(), dur: gap, from, to, dir0: from.dir, dd };
-    const step = () => {
+    const step = () => { const t = performance.now(); try { step0(); } finally { this._pfAdd("scorrimento mezzo", performance.now() - t); } };
+    const step0 = () => {
       const a = this._carAnim;
       if (!a || !this._nav) return;
       const t = Math.min(1.5, (performance.now() - a.t0) / a.dur); // oltre 1: il GPS tarda, si prosegue ancora un po'
@@ -7675,6 +7659,7 @@ class NavigatorPanel extends HTMLElement {
       },
     };
     try {
+      { const r0 = layer.render, self2 = this; layer.render = function (gl, a) { const s = performance.now(); try { return r0.call(this, gl, a); } finally { self2._pfAdd("mappa: modellino", performance.now() - s); } }; }
       g.addLayer(layer);
       this._car3dReady = true;
       this._car3dMeshKey = null;
@@ -7824,6 +7809,7 @@ class NavigatorPanel extends HTMLElement {
       },
     };
     try {
+      { const r0 = layer.render, self2 = this; layer.render = function (gl, a) { const s = performance.now(); try { return r0.call(this, gl, a); } finally { self2._pfAdd("mappa: nomi dei paesi", performance.now() - s); } }; }
       g.addLayer(layer, g.getLayer("car3d") ? "car3d" : undefined); // sotto al mezzo
       this._pl3Ready = true;
       this._THREE = this._THREE || THREE;
@@ -8290,7 +8276,8 @@ class NavigatorPanel extends HTMLElement {
     }
     const ctx = cv.getContext("2d");
     let lastLit = 0, lastF = 0;
-    const frame = (now) => {
+    const frame = (now) => { const t = performance.now(); try { frame0(now); } finally { this._pfAdd("radar", performance.now() - t); } };
+    const frame0 = (now) => {
       this._radarRaf = requestAnimationFrame(frame);
       const g = this._g3;
       if (!g || !this._3d) return;
@@ -8416,7 +8403,8 @@ class NavigatorPanel extends HTMLElement {
     const ctx = cv.getContext("2d");
     const P = (this._smokeP = []);
     let lastEmit = 0, lastT = performance.now();
-    const frame = (now) => {
+    const frame = (now) => { const t = performance.now(); try { frame0(now); } finally { this._pfAdd("fumo", performance.now() - t); } };
+    const frame0 = (now) => {
       this._smokeRaf = requestAnimationFrame(frame);
       const g = this._g3;
       const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
@@ -14687,6 +14675,58 @@ class NavigatorPanel extends HTMLElement {
     }).catch((err) => { box.textContent = err.message || String(err); });
   }
 
+  // Misure dei tempi (registro dettagliato, riga "tempi" ogni 30 s): quanto tempo del filo della pagina prende ogni
+  // pezzo del 3D (somma, volte, il più lungo). Servono a capire chi blocca la vista 3D sullo schermo dell'auto.
+  _pfAdd(k, ms) {
+    const P = (this._pfMs ||= {});
+    const e = (P[k] ||= [0, 0, 0]);
+    e[0] += ms; e[1]++; if (ms > e[2]) e[2] = ms;
+  }
+
+  _pfWrap() {
+    if (this._pfWrapped) return;
+    this._pfWrapped = true;
+    const names = ["_onFix", "_drawVeh3d", "_camFrame", "_sync3dCam", "_update3dData", "_bldDistSync", "_bldNearRead", "_aheadSync",
+      "_drawClouds", "_placePlate3d", "_carveSync", "_carveTile", "_drawRoute", "_junctionSync", "_schedulePlaces3d", "_drawArrows",
+      "_predictPos", "_safeArea", "_junctionPrefetch"];
+    for (const name of names) {
+      const orig = this[name];
+      if (typeof orig !== "function") continue;
+      const k = name.replace(/^_/, "");
+      // (per le funzioni asincrone conta solo la parte che tiene occupato il filo, fino alla prima attesa)
+      this[name] = function (...a) { const t = performance.now(); try { return orig.apply(this, a); } finally { this._pfAdd(k, performance.now() - t); } };
+    }
+  }
+
+  // la mappa 3D: tempo di ogni suo disegno (tutto MapLibre: rilievo, riquadri, edifici, linee, modellino, nomi)
+  _pfMap(g) {
+    try {
+      if (g._navPf) return;
+      g._navPf = true;
+      const r0 = g._render, self = this;
+      if (typeof r0 === "function") g._render = function (t) { const s = performance.now(); try { return r0.call(this, t); } finally { self._pfAdd("MAPPA disegno", performance.now() - s); } };
+    } catch (e) { /* versione diversa della libreria */ }
+  }
+
+  _pfLine() {
+    const P = this._pfMs || {};
+    this._pfMs = {};
+    const top = Object.entries(P).sort((a, b) => b[1][0] - a[1][0]).slice(0, 16)
+      .map(([k, [ms, n, mx]]) => `${k} ${Math.round(ms)} ms/${n}× (max ${Math.round(mx)})`);
+    let tiles = "";
+    try {
+      const g = this._g3, tms = g?.style?.tileManagers || {};
+      tiles = Object.keys(tms).map((id) => { const tm = tms[id]; const n = tm?._inViewTiles?.getAllTiles?.().length ?? Object.keys(tm?._tiles || {}).length; return n ? `${id} ${n}` : ""; })
+        .filter(Boolean).join(", ");
+      const tr = g?.terrain?.tileManager?._renderableTilesKeys?.length;
+      if (tr != null) tiles += `, rilievo disegnato ${tr}`;
+    } catch (e) { /* mappa in rifacimento */ }
+    const lt = Object.entries(this._pfLt || {}).map(([k, [n, ms]]) => `${k} ${n} (${Math.round(ms)} ms)`).join(", ");
+    this._pfLt = {};
+    return `tempi in 30 s: ${top.join(" · ") || "niente"} | riquadri in vista: ${tiles || "?"} | segnaposto 3D ${this._g3markers?.length ?? 0}`
+      + ` | blocchi per provenienza: ${lt || "nessuno"}`;
+  }
+
   _dl(msg) {
     if (!this._dlOn || !this._dlBuf) return;
     const t = new Date();
@@ -14699,6 +14739,7 @@ class NavigatorPanel extends HTMLElement {
   // codice, memoria della pagina, riquadri della mappa 3D, effetti accesi e, nell'app NaviHA, CPU, memoria e temperatura
   _perfStart() {
     if (this._perfT) return;
+    this._pfWrap();
     const st = (this._perfS = { n: 0, slow: 0, worst: 0, last: performance.now(), lt: 0, ltMs: 0, sec: [], secN: 0, secT: performance.now() });
     const tick = (now) => {
       if (!this._perfT) return;
@@ -14711,7 +14752,13 @@ class NavigatorPanel extends HTMLElement {
       if (now - st.secT >= 1000) { st.sec.push(st.secN * 1000 / (now - st.secT)); st.secN = 0; st.secT = now; }
     };
     try {
-      this._perfObs = new PerformanceObserver((l) => { for (const e of l.getEntries()) { st.lt++; st.ltMs += e.duration; } });
+      this._perfObs = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) {
+          st.lt++; st.ltMs += e.duration;
+          // provenienza: "self" = il pannello; "...descendant" = una pagina dentro (es. Music Assistant in sottofondo)
+          const k = e.name || "?", L = (this._pfLt ||= {}), v = (L[k] ||= [0, 0]); v[0]++; v[1] += e.duration;
+        }
+      });
       this._perfObs.observe({ type: "longtask", buffered: false });
     } catch (e) { this._perfObs = null; }
     this._perfT = setInterval(() => {
@@ -14734,6 +14781,7 @@ class NavigatorPanel extends HTMLElement {
       try { const a = window.NaviHAApp?.perf?.(); if (a) parts.push(`app: ${a}`); } catch (e) { /* app vecchia */ }
       parts.push(`processori ${navigator.hardwareConcurrency || "?"}${navigator.deviceMemory ? `, RAM ~${navigator.deviceMemory} GB` : ""}`);
       this._dl(`prestazioni: ${parts.join(" · ")}`);
+      this._dl(this._pfLine());
       st.n = 0; st.slow = 0; st.worst = 0; st.lt = 0; st.ltMs = 0; st.sec = [];
     }, 30000);
     requestAnimationFrame(tick);
