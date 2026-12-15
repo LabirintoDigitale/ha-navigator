@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.15";
+const PANEL_VERSION = "1.28.16";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4806,7 +4806,7 @@ class NavigatorPanel extends HTMLElement {
     const tv = this._curVehicle();
     this._tripVehicle = tv.type ? tv : { id: "base", name: "Base", plate: "", type: { piedi: "altro" }[this._mode] || this._mode };
     try { localStorage.removeItem(`${STORE_KEY}-resume`); } catch (e) { /* niente */ } // guida partita: la ripresa è fatta
-    this._freeSet?.clear(); // guida nuova: add-on di nuovo raggruppati nel blocco
+    this._freeSet?.clear(); this._pinSet?.clear(); // guida nuova: add-on di nuovo raggruppati nel blocco
     // guida in corso, ricordata (e rinfrescata ogni 30 s): se l'app si chiude o l'auto si scollega senza Ferma, alla
     // riapertura la guida riparte da sola verso la stessa meta
     const navOn = () => { try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ at: Date.now(), source, car: !!this._isCarScreen?.() })); } catch (e) { /* niente */ } };
@@ -4877,7 +4877,7 @@ class NavigatorPanel extends HTMLElement {
     const nav = this._nav;
     if (!nav) return;
     this._dl("guida: fine");
-    this._freeSet?.clear(); // la prossima guida riparte col blocco degli add-on
+    this._freeSet?.clear(); this._pinSet?.clear(); // la prossima guida riparte col blocco degli add-on
     clearInterval(this._navOnT);
     try { localStorage.removeItem(`${STORE_KEY}-navon`); } catch (e) { /* niente */ } // fermata: niente da riprendere
     // dove si è fermata la guida e quanto mancava: alla riapertura serve a capire se proporre il ritorno (parcheggiati
@@ -9973,6 +9973,8 @@ class NavigatorPanel extends HTMLElement {
       this._editSel = null;
       this.$("editbar")?.remove();
       this.$("editsz")?.remove();
+      // il tocco su ✓ Fine arriva ancora in modalità spostamento e non faceva ripartire il nascondi automatico
+      this._autoHideArm?.();
       return;
     }
     let bar = this.$("editbar");
@@ -9985,7 +9987,7 @@ class NavigatorPanel extends HTMLElement {
     bar.innerHTML = `<span>✥ Tocca un riquadro, poi trascina dove vuoi</span>${guida ? `<button data-regroup>⤓ Raggruppa</button>` : ""}<button data-done>✓ Fine</button>`;
     bar.querySelector("[data-done]").addEventListener("click", (e) => { e.stopPropagation(); this._editMode(false); });
     // in guida: rinuncia agli spostamenti degli add-on, tornano tutti nel blocco
-    bar.querySelector("[data-regroup]")?.addEventListener("click", (e) => { e.stopPropagation(); this._addonFree().clear(); this._editMode(false); });
+    bar.querySelector("[data-regroup]")?.addEventListener("click", (e) => { e.stopPropagation(); this._addonFree().clear(); this._pinSet?.clear(); this._editMode(false); });
   }
 
   _editPick(el) {
@@ -10051,13 +10053,14 @@ class NavigatorPanel extends HTMLElement {
       const el = this._editSel;
       // barra verde: solo su e giù (resta larga quanto lo schermo)
       const vert = el && (el.id === "navtop" || el.id === "navbot");
-      down = el ? { x: e.clientX, y: e.clientY, l: el.offsetLeft, t: vert ? el.getBoundingClientRect().top - wrap.getBoundingClientRect().top : el.offsetTop } : null;
+      down = el ? { x: e.clientX, y: e.clientY, mv: false, l: el.offsetLeft, t: vert ? el.getBoundingClientRect().top - wrap.getBoundingClientRect().top : el.offsetTop } : null;
       if (down) this._dragging = true; // durante lo spostamento niente ricollocazioni automatiche
       if (down) try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* puntatore simulato */ }
     }, true);
     wrap.addEventListener("pointermove", (e) => {
       if (!stop(e) || !down || !this._editSel) return;
       const el = this._editSel;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.mv = true;
       if (el.id === "navtop" || el.id === "navbot") {
         const y = Math.max(4, Math.min(wrap.clientHeight - el.offsetHeight - 4, down.t + e.clientY - down.y));
         el.classList.add("moved"); el.style.setProperty(el.id === "navtop" ? "--nty" : "--nby", `${y}px`);
@@ -10071,10 +10074,14 @@ class NavigatorPanel extends HTMLElement {
     }, true);
     const up = (e) => {
       if (!stop(e) || !down) return;
+      const mv = down.mv || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8;
       down = null;
       this._dragging = false;
       const el = this._editSel;
       if (!el) return;
+      // solo toccato per sceglierlo (senza trascinarlo): niente da salvare, e un add-on non si stacca dal blocco
+      // (prima bastava toccare la Musica per lasciarla staccata, sempre visibile, fino alla fine del viaggio)
+      if (!mv) return;
       if (el.id === "navtop" || el.id === "navbot") { // come lo spostamento col dito sul telefono: altezza in frazione della mappa
         const y = el.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
         (this._layout ||= {})[el.id] = { y: y / wrap.clientHeight };
@@ -10122,9 +10129,11 @@ class NavigatorPanel extends HTMLElement {
     for (const id of ["navbot", "pitchctl", "spdbox", "navtop"]) this.$(id)?.classList.toggle("ahsel", !skip.has(id));
     // con una chiamata in corso (o che squilla) la finestra Telefono resta sempre visibile
     const call = ["ringing", "offhook"].includes(this._phoneGet()?.state);
-    const free = this._addonFree();
+    // sempre visibili solo gli add-on scelti a mano dal menu dei km; quelli spostati in modalità spostamento si
+    // nascondono come gli altri (prima restavano sempre accesi fino alla fine del viaggio)
+    const pin = this._pinSet || new Set();
     wrap.querySelectorAll(".addwin").forEach((w) => w.classList.toggle("ahsel", !skip.has(`addon:${w.id.slice(6)}`)
-      && !(call && w.classList.contains("phwin")) && !free.has(w.id.slice(6))));
+      && !(call && w.classList.contains("phwin")) && !pin.has(w.id.slice(6))));
     const dock = this.$("addock");
     if (dock) {
       const wins = [...dock.querySelectorAll(".addwin")];
@@ -10143,8 +10152,20 @@ class NavigatorPanel extends HTMLElement {
 
   // ricompare tutto: nel blocco della guida torna l'add-on che si vedeva prima
   _autoHideShow() {
-    this.$("mapwrap")?.classList.remove("autohid");
+    const wrap = this.$("mapwrap");
+    const was = !!wrap?.classList.contains("autohid");
+    wrap?.classList.remove("autohid");
     if (this._dockIdxBack != null) { this._dockIdx = this._dockIdxBack; this._dockIdxBack = null; }
+    // in guida, con la musica che suona: ricompare sempre la sua finestra, nel blocco attaccato alla barra (se era stata
+    // staccata torna nel blocco)
+    const mu = was && this._nav && this._isGuida() ? [...wrap.querySelectorAll(".addwin")].find((w) => w._media && w._playing) : null;
+    if (mu) {
+      const id = mu.id.slice(6);
+      if (this._addonFree().delete(id)) this._pinSet?.delete(id);
+      if (!mu.closest(".addock")) this._syncDock();
+      const ws = [...(this.$("addock")?.querySelectorAll(".addwin") || [])], k = ws.indexOf(mu);
+      if (k >= 0) this._dockIdx = k;
+    }
     if (this.$("addock")) this._syncDock(); // conteggio e frecce di nuovo su tutti gli add-on
   }
 
@@ -13073,6 +13094,7 @@ class NavigatorPanel extends HTMLElement {
           let stv = st?.state;
           try { if (st?.attributes?.naviha_id && st.attributes.naviha_id === window.NaviHAApp?.playerId?.() && this._appPlayer?.state) stv = this._appPlayer.state; } catch (e) { /* niente */ }
           const playing = ["playing", "buffering"].includes(stv);
+          el._playing = playing; // la finestra ricompare nel blocco quando finisce il nascondi automatico
           // senza copertura dati restano solo ▶/⏸ (il brano già scaricato continua): successivo e stop nascosti, perché
           // il brano dopo non arriverebbe e lo stop farebbe perdere quello caricato
           const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
@@ -14197,7 +14219,7 @@ class NavigatorPanel extends HTMLElement {
       menu.remove();
       if (!a) return;
       this._addonClosed.delete(a.id);
-      if (this._nav && this._isGuida()) this._addonSetFree(a.id, true); // scelto a mano in guida: staccato e sempre visibile
+      if (this._nav && this._isGuida()) { this._addonSetFree(a.id, true); (this._pinSet ||= new Set()).add(a.id); } // scelto a mano in guida: staccato e sempre visibile
       if (!a.enabled) {
         try { await this._addonCall({ enable: a.id, on: true }); } catch (err) { this._msg(err.message || String(err)); }
       } else this._renderAddons();
@@ -14457,13 +14479,13 @@ class NavigatorPanel extends HTMLElement {
   _addonSetFree(id, on) {
     const f = this._addonFree();
     if (on === f.has(id)) return;
-    if (on) f.add(id); else f.delete(id);
+    if (on) f.add(id); else { f.delete(id); this._pinSet?.delete(id); }
   }
 
   // tutti di nuovo nel blocco della guida (inizio e fine guida, o "⤓ Raggruppa" in modalità spostamento)
   _addonRegroup() {
     if (!this._freeSet?.size) return;
-    this._freeSet.clear();
+    this._freeSet.clear(); this._pinSet?.clear();
     this._syncDock();
   }
 
