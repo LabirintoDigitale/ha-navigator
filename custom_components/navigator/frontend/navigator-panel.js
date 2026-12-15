@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.14";
+const PANEL_VERSION = "1.28.15";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6038,7 +6038,29 @@ class NavigatorPanel extends HTMLElement {
   // il pannello copre tutta la finestra di Home Assistant (barra laterale e intestazione comprese)
   // schermo dell'auto (app NaviHA con Android Auto)
   _isCarScreen() {
-    try { return !!window.NaviHAApp?.isCar?.(); } catch (e) { return false; }
+    // la risposta non cambia per tutta la vita della pagina: si chiede all'app una volta sola (ogni domanda all'app
+    // ferma la pagina finché l'app non risponde, e questa si faceva anche a ogni fotogramma)
+    if (this._isCarC === undefined) {
+      try { this._isCarC = !!window.NaviHAApp?.isCar?.(); } catch (e) { this._isCarC = false; }
+    }
+    return this._isCarC;
+  }
+
+  // Quanti riquadri disegna la vista 3D inclinata verso l'orizzonte: MapLibre di base mette fino a ~9 livelli di
+  // dettaglio sullo schermo (riquadri piccolissimi fino all'orizzonte, centinaia da disegnare col rilievo a ogni
+  // fotogramma). Con meno livelli i riquadri lontani sono più grandi e meno: lontano un po' meno nitido, molto più
+  // fluido. Sullo schermo dell'auto (largo e basso, si vede tanto orizzonte) ancora meno. Vale per ogni sorgente,
+  // anche quelle aggiunte dopo (si controlla quando cambia lo stile).
+  _lodApply() {
+    const g = this._g3;
+    if (!g?.setSourceTileLodParams || !g.style?.tileManagers) return;
+    const lv = this._isCarScreen() ? 4 : 6, key = `${lv}`;
+    let todo = false;
+    for (const id of Object.keys(g.style.tileManagers)) {
+      const src = g.getSource(id);
+      if (src && src._navLod !== key) { src._navLod = key; todo = true; }
+    }
+    if (todo) { try { g.setSourceTileLodParams(lv, 3); } catch (e) { /* versione senza questa scelta */ } }
   }
 
   // in auto: pannello di sinistra sopra la mappa, solo fuori dalla guida; il tasto ☰ compare solo lì
@@ -6393,6 +6415,9 @@ class NavigatorPanel extends HTMLElement {
     const g = new ml.Map({
       container: el, center: [c.lng, c.lat], zoom: this._map.getZoom() + Z3D, pitch: this._pitch3d(), maxPitch: 80,
       attributionControl: { compact: true },
+      // schermo dell'auto: un pixel della mappa per pixel della pagina (la mappa è fatta di immagini: la differenza quasi
+      // non si vede, ma i punti da disegnare a ogni fotogramma sono la metà o meno)
+      ...(this._isCarScreen() ? { pixelRatio: 1 } : {}),
       style: {
         version: 8,
         sources: {
@@ -6427,6 +6452,7 @@ class NavigatorPanel extends HTMLElement {
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
     this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
+    g.on("styledata", () => this._lodApply()); // sorgenti nuove (rilievo rifatto, edifici, linee): meno riquadri lontani
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
       if (this._nav || !this._g3ok) return;
@@ -7679,7 +7705,8 @@ class NavigatorPanel extends HTMLElement {
         map.getContainer().appendChild(cv);
         self._pl3Canvas = cv;
         self._pl3Cam = new THREE.Camera();
-        self._pl3Renderer = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, premultipliedAlpha: true });
+        // sullo schermo dell'auto senza antialias e a 1 pixel per pixel: è una seconda tela 3D ridisegnata a ogni fotogramma
+        self._pl3Renderer = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: !self._isCarScreen(), premultipliedAlpha: true });
         self._pl3Renderer.setClearColor(0x000000, 0);
         self._pl3Renderer.autoClear = false;
       },
@@ -7689,7 +7716,7 @@ class NavigatorPanel extends HTMLElement {
         if (!r) return;
         const g3 = self._g3, tr = g3.transform, ml = NAVML;
         { // la tela segue la grandezza della mappa
-          const mcv = g3.getCanvas(), w = mcv.clientWidth, h = mcv.clientHeight, pr = Math.min(2, window.devicePixelRatio || 1);
+          const mcv = g3.getCanvas(), w = mcv.clientWidth, h = mcv.clientHeight, pr = self._isCarScreen() ? 1 : Math.min(2, window.devicePixelRatio || 1);
           if (self._pl3Size !== `${w}x${h}x${pr}`) { self._pl3Size = `${w}x${h}x${pr}`; r.setPixelRatio(pr); r.setSize(w, h, false); }
         }
         r.clear();
@@ -14676,7 +14703,7 @@ class NavigatorPanel extends HTMLElement {
       try {
         const tm = this._g3?.style?.tileManagers?.ofm;
         const nt = tm?._inViewTiles?.getAllTiles?.().length;
-        if (this._3d) parts.push(`3D zoom ${this._g3?.getZoom?.().toFixed(1)} · riquadri edifici ${nt ?? "?"} · edifici vicini ${this._bldNearN || 0}`
+        if (this._3d) parts.push(`3D zoom ${this._g3?.getZoom?.().toFixed(1)} · inclinazione ${Math.round(this._g3?.getPitch?.() || 0)}° · pixel ${this._g3?.getPixelRatio?.() ?? "?"}x (schermo ${window.devicePixelRatio || 1}x) · riquadri edifici ${nt ?? "?"} · edifici vicini ${this._bldNearN || 0}`
           + ` · effetti: ${[this._settings.radar3d ? "radar" : "", this._settings.smoke3d !== false ? `fumo (${this._smokeP?.length || 0} sbuffi)` : "",
             this._aheadN ? `strade davanti ${this._aheadN}` : ""].filter(Boolean).join(", ") || "nessuno"}`
           + ` · rifatti in 30 s: edifici ${this._pfBld || 0}, rilievo ${this._pfDem || 0}`);
