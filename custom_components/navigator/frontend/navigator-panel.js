@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.17";
+const PANEL_VERSION = "1.28.18";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1997,6 +1997,8 @@ const STYLE = `
   #map3d .maplibregl-ctrl-attrib { font-size: 10px; }
   .main.guida #map3d .maplibregl-ctrl-bottom-right { bottom: 96px; }
   button.b3d { font-weight: 700; font-size: 13px; }
+  button.bterr.off { opacity: .55; text-decoration: line-through; }
+  .navbot button.bterr[hidden] { display: none; }
   /* inclinazione della vista 3D: dall'alto fino a quasi la telecamera dell'auto */
   /* comando a croce: ▲▼ inclinazione (su/giù) e −/+ zoom (sinistra/destra) attorno ai gradi; in 2D solo −/+ */
   .pitchctl { position: absolute; z-index: 1002; right: calc(10px + var(--nvr, 0px)); top: calc(56px + var(--nvt, 0px)); display: grid;
@@ -2779,6 +2781,7 @@ class NavigatorPanel extends HTMLElement {
             </div>
             <div class="cgrp">
               <button id="b3dbtn" class="b3d" title="Vista 3D con rilievo ed edifici">3D</button>
+              <button id="terrbtn" class="bterr" title="Rilievo (montagne) acceso o spento" hidden>⛰</button>
               <button id="editbtn" title="Sposta i riquadri (tocca un riquadro, poi trascina)" hidden>✥</button>
               <button id="fullbtn" title="Schermo intero">${FS_ON}</button>
             </div>
@@ -2954,6 +2957,7 @@ class NavigatorPanel extends HTMLElement {
     });
     $("sidebtn").addEventListener("click", () => this._carSide(!this.classList.contains("sideopen")));
     $("b3dbtn").addEventListener("click", () => this._toggle3d());
+    $("terrbtn").addEventListener("click", () => this._toggleTerr());
     $("editbtn").addEventListener("click", () => this._editMode(!this._editing));
     this._bindEditMode();
     this._bindAutoHide();
@@ -6370,6 +6374,15 @@ class NavigatorPanel extends HTMLElement {
       b.classList.toggle("attn", !!this._3d);
       b.title = this._3d ? "Torna alla mappa piatta" : "Vista 3D con rilievo ed edifici";
     }
+    // ⛰ accanto al 3D (solo in 3D): rilievo acceso (evidenziato) o spento
+    for (const b of [this.$("terrbtn"), this.$("navbot")?.querySelector('[data-n="terr"]')]) {
+      if (!b) continue;
+      b.hidden = !this._3d;
+      b.classList.toggle("attn", this._terrOn());
+      b.classList.toggle("off", !this._terrOn());
+      b.title = this._terrOn() ? "Rilievo acceso (montagne): tocca per spegnerlo, la mappa 3D diventa piana e più leggera"
+        : "Rilievo spento: tocca per riaccendere le montagne";
+    }
     this._northBtn(); // la bussola della mappa 2D girata non serve in 3D
   }
 
@@ -6425,7 +6438,7 @@ class NavigatorPanel extends HTMLElement {
           { id: "lines-d", type: "line", source: "lines", filter: ["==", ["get", "d"], 1], layout: { "line-join": "round" },
             paint: { "line-color": ["get", "c"], "line-width": LINE_WIDTH_3D, "line-opacity": ["get", "o"], "line-dasharray": [1.4, 1.4] } },
         ],
-        terrain: { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 },
+        ...(this._terrOn() ? { terrain: { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 } } : {}),
         sky: this._skySpec(),
       },
     });
@@ -6589,17 +6602,35 @@ class NavigatorPanel extends HTMLElement {
       g.addSource("dem", { type: "raster-dem", tiles, tileSize: ts, maxzoom: mz, encoding: "terrarium", attribution: DEM_ATTR });
       g.addSource("hs", { type: "raster-dem", tiles: [NAVML?.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: ts, maxzoom: mz, encoding: "terrarium" });
       if (hsLayer) g.addLayer(hsLayer, before);
-      g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
+      if (this._terrOn()) g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
       this._carveApplied = -1; this._carveSync(); // strada scavata sulla sorgente nuova
       this._dl?.(`rilievo: dettaglio ${this._terrLevel()} (quote fino allo zoom ${mz}, riquadri ${ts})`);
     } catch (e) { this._dl?.(`rilievo: dettaglio non applicato (${e.message || e})`); }
+  }
+
+  // Rilievo (montagne) acceso o spento, a parte per lo schermo dell'auto e per il telefono (tasto ⛰ accanto al 3D).
+  // Spento: vista 3D inclinata con edifici, percorso e modellino, ma su un terreno piano (niente quote né ombreggiatura).
+  _terrOn() {
+    return !(this._isCarScreen() ? this._settings.terrOffCar : this._settings.terrOff);
+  }
+
+  _toggleTerr() {
+    const k = this._isCarScreen() ? "terrOffCar" : "terrOff";
+    this._settings[k] = this._terrOn(); // acceso → spento e viceversa
+    this._saveSettings();
+    this._apply3dSettings();
+    this._sync3dBtns();
+    this._msg(this._terrOn() ? "⛰ Rilievo acceso" : "⛰ Rilievo spento: mappa 3D piana");
+    this._dl?.(`rilievo: ${this._terrOn() ? "acceso" : "spento"} col tasto ⛰ (${this._isCarScreen() ? "auto" : "telefono"})`);
   }
 
   _apply3dSettings() {
     const g = this._g3;
     if (!g || !this._g3ok) return;
     const ex = +this._settings.terrainEx || 1.5;
-    if (g.getTerrain()?.exaggeration !== ex) g.setTerrain({ source: "dem", exaggeration: ex });
+    if (!this._terrOn()) { if (g.getTerrain()) g.setTerrain(null); }
+    else if (g.getTerrain()?.exaggeration !== ex) g.setTerrain({ source: "dem", exaggeration: ex });
+    try { if (g.getLayer("hs")) { const v = this._terrOn() ? "visible" : "none"; if ((g.getLayoutProperty("hs", "visibility") || "visible") !== v) g.setLayoutProperty("hs", "visibility", v); } } catch (e) { /* stile in rifacimento */ }
     const want = this._settings.b3d !== false;
     if (!g.getSource("ofm")) {
       // con l'indirizzo dei riquadri già noto: dalla memoria del telefono (funziona anche senza rete); altrimenti come prima
@@ -11562,6 +11593,7 @@ class NavigatorPanel extends HTMLElement {
         <button data-n="center" title="Centra sulla tua posizione">◎</button>
         <button data-n="near" title="Distributori, parcheggi e autovelox">🔎</button>
         <button data-n="3d" class="b3d" title="Vista 3D con rilievo ed edifici">3D</button>
+        <button data-n="terr" class="bterr" title="Rilievo (montagne) acceso o spento" hidden>⛰</button>
         ${this._isCarScreen() ? `<button data-n="edit" title="Sposta i riquadri (tocca un riquadro, poi trascina)">✥</button>` : ""}
         <button class="stop" data-n="stop" title="Ferma la navigazione">■ Ferma</button>
       </div>`;
@@ -11569,6 +11601,7 @@ class NavigatorPanel extends HTMLElement {
     bot.querySelector('[data-n="near"]').addEventListener("click", () => this._openNearby(this._nearCat || "fuel"));
     bot.querySelector('[data-n="stop"]').addEventListener("click", () => { this._stopNav(); this._exitOffer(); });
     bot.querySelector('[data-n="3d"]').addEventListener("click", () => this._toggle3d());
+    bot.querySelector('[data-n="terr"]').addEventListener("click", () => this._toggleTerr());
     bot.querySelector('[data-n="edit"]')?.addEventListener("click", () => this._editMode(!this._editing));
     this._sync3dBtns();
   }
