@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.19";
+const PANEL_VERSION = "1.28.20";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6424,7 +6424,7 @@ class NavigatorPanel extends HTMLElement {
         },
         layers: [
           { id: "base", type: "raster", source: "base", paint: this._basePaint() },
-          { id: "hs", type: "hillshade", source: "hs", paint: { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": "#3e3a36" } },
+          { id: "hs", type: "hillshade", source: "hs", layout: { visibility: this._terrOn() && this._hsOn() ? "visible" : "none" }, paint: { "hillshade-exaggeration": 0.3, "hillshade-shadow-color": "#3e3a36" } },
           // strade alternative alle svolte, su livelli SOTTO quello del percorso (il blu le copre): bordi e asfalto, poi la
           // mezzeria tratteggiata
           { id: "lines-j", type: "line", source: "lines", filter: ["==", ["get", "d"], 3],
@@ -6614,6 +6614,12 @@ class NavigatorPanel extends HTMLElement {
     return !(this._isCarScreen() ? this._settings.terrOffCar : this._settings.terrOff);
   }
 
+  // Ombreggiatura del rilievo (seconda copia delle quote elaborata a parte): a parte per auto e telefono; sull'auto
+  // spenta di partenza, è la parte del rilievo che pesa di più dopo le quote stesse.
+  _hsOn() {
+    return this._isCarScreen() ? this._settings.hsCar === true : this._settings.hsPhone !== false;
+  }
+
   _toggleTerr() {
     const k = this._isCarScreen() ? "terrOffCar" : "terrOff";
     this._settings[k] = this._terrOn(); // acceso → spento e viceversa
@@ -6630,7 +6636,7 @@ class NavigatorPanel extends HTMLElement {
     const ex = +this._settings.terrainEx || 1.5;
     if (!this._terrOn()) { if (g.getTerrain()) g.setTerrain(null); }
     else if (g.getTerrain()?.exaggeration !== ex) g.setTerrain({ source: "dem", exaggeration: ex });
-    try { if (g.getLayer("hs")) { const v = this._terrOn() ? "visible" : "none"; if ((g.getLayoutProperty("hs", "visibility") || "visible") !== v) g.setLayoutProperty("hs", "visibility", v); } } catch (e) { /* stile in rifacimento */ }
+    try { if (g.getLayer("hs")) { const v = this._terrOn() && this._hsOn() ? "visible" : "none"; if ((g.getLayoutProperty("hs", "visibility") || "visible") !== v) g.setLayoutProperty("hs", "visibility", v); } } catch (e) { /* stile in rifacimento */ }
     const want = this._settings.b3d !== false;
     if (!g.getSource("ofm")) {
       // con l'indirizzo dei riquadri già noto: dalla memoria del telefono (funziona anche senza rete); altrimenti come prima
@@ -10901,6 +10907,9 @@ class NavigatorPanel extends HTMLElement {
           dettagliate; più basso montagne più morbide ma mappa molto più fluida in movimento (il rilievo è la parte più pesante)</div></span>
           <select data-s="${this._isCarScreen() ? "terrDetailCar" : "terrDetail"}">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) =>
             `<option value="${v}" ${this._terrLevel() === v ? "selected" : ""}>${v}${v === 10 ? " (massimo)" : v === 1 ? " (minimo)" : ""}</option>`).join("")}</select></label>
+        <label class="line"><span>Ombreggiatura del rilievo${this._isCarScreen() ? " (schermo dell'auto)" : ""}<div class="note">Le ombre sui
+          versanti delle montagne. Spenta il rilievo resta, ma la mappa 3D è più leggera (le quote non vengono elaborate una seconda volta)</div></span>
+          <span class="sw"><input type="checkbox" data-s="${this._isCarScreen() ? "hsCar" : "hsPhone"}" ${this._hsOn() ? "checked" : ""}><i></i></span></label>
         <label class="line"><span>Rilievo</span><select data-s="terrainEx">${TERRAIN_EX.map(([v, n]) => `<option value="${v}" ${String(s.terrainEx) === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("veh3d", "Veicolo in 3D", "Il tuo mezzo come modellino 3D (forma e colore del veicolo del garage); spento: il disegno piatto")}
         ${sw("b3d", "Edifici in 3D", "Da vicino, con l'altezza degli edifici dove è nota (OpenFreeMap, dati OpenStreetMap)")}
@@ -11022,6 +11031,10 @@ class NavigatorPanel extends HTMLElement {
       if (el.dataset.s === "names3d") { this._apply3dSettings(); this._g3?.triggerRepaint(); }
       if (el.dataset.s === "b3d") { this._apply3dSettings(); this._openSettings(); } // compare o sparisce lo stile degli edifici
       if (el.dataset.s === "autoZoom3d") { this._g3key = null; this._sync3d(); }
+      if (el.dataset.s === "hsCar" || el.dataset.s === "hsPhone") {
+        this._apply3dSettings();
+        this._dl?.(`rilievo: ombreggiatura ${el.checked ? "accesa" : "spenta"} (${el.dataset.s === "hsCar" ? "auto" : "telefono"})`);
+      }
       if (el.dataset.s === "carve") { this._carveKey = null; this._carveSync(); }
       if (el.dataset.s === "voice" && el.checked) this._unlockAudio();
     }));
@@ -14813,6 +14826,7 @@ class NavigatorPanel extends HTMLElement {
         if (this._3d) parts.push(`3D zoom ${this._g3?.getZoom?.().toFixed(1)} · inclinazione ${Math.round(this._g3?.getPitch?.() || 0)}° · pixel ${this._g3?.getPixelRatio?.() ?? "?"}x (schermo ${window.devicePixelRatio || 1}x) · riquadri edifici ${nt ?? "?"} · edifici vicini ${this._bldNearN || 0}`
           + ` · effetti: ${[this._settings.radar3d ? "radar" : "", this._settings.smoke3d !== false ? `fumo (${this._smokeP?.length || 0} sbuffi)` : "",
             this._aheadN ? `strade davanti ${this._aheadN}` : ""].filter(Boolean).join(", ") || "nessuno"}`
+          + ` · rilievo ${this._terrOn() ? `acceso, ombreggiatura ${this._hsOn() ? "accesa" : "spenta"}` : "spento"}`
           + ` · rifatti in 30 s: edifici ${this._pfBld || 0}, rilievo ${this._pfDem || 0}`);
         this._pfBld = 0; this._pfDem = 0;
       } catch (e) { /* mappa in rifacimento */ }
