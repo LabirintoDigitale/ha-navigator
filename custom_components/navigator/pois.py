@@ -45,6 +45,12 @@ OVERPASS_URLS = [
     "https://overpass.kumi.systems/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
+# pausa (secondi) per un server di Overpass dopo un errore: in pausa non si interroga, così un server che ha appena
+# risposto "troppe richieste" non riceve subito altre richieste (che allungherebbero il blocco)
+OVERPASS_PAUSE_429 = 120     # troppe richieste (o il valore di Retry-After, fino a 10 minuti)
+OVERPASS_PAUSE_BUSY = 30     # 502/503/504 o nessuna risposta in tempo: server carico
+OVERPASS_PAUSE_NET = 60      # connessione non riuscita
+OVERPASS_PAUSE_BAD = 300     # risposta non valida (non JSON) o altro errore: il server non è adatto per un po'
 FUEL_MAX_AGE = 24 * 3600
 POI_TILE = 0.02          # punti di interesse a riquadri di 0,02° (circa 2 km x 1,5 km)
 POI_TILE_MAX_AGE = 24 * 3600
@@ -279,7 +285,9 @@ class Pois:
         self._fail: dict[str, float] = {}
         self._prices: dict[str, list] | None = None
         self._prices_time = 0.0
-        self._locks = {k: asyncio.Lock() for k in ("fuel", "prices", "cams", "overpass")}
+        self._locks = {k: asyncio.Lock() for k in ("fuel", "prices", "cams", "overpass", "junc")}
+        self._ovp_lock = {u: asyncio.Lock() for u in OVERPASS_URLS}  # una richiesta alla volta per ogni server
+        self._ovp_off: dict[str, float] = {}  # server di Overpass in pausa dopo un errore: fino a quando (monotonic)
         self._junc: dict = {}  # incroci delle svolte già chiesti (linee grigie delle strade alternative)
         self._cache: dict[str, tuple[float, list]] = {}
         self._poi_tiles: OrderedDict[tuple[int, int], tuple[float, list]] = OrderedDict()
@@ -300,45 +308,95 @@ class Pois:
 
     # ------------------------------------------------------------------ Overpass
 
+    def _ovp_ok(self, url: str) -> bool:
+        return self._ovp_off.get(url, 0.0) <= time.monotonic()
+
+    def _ovp_pause(self, url: str, secs: float) -> None:
+        self._ovp_off[url] = max(self._ovp_off.get(url, 0.0), time.monotonic() + secs)
+
+    def _ovp_pause_status(self, url: str, resp: aiohttp.ClientResponse) -> None:
+        if resp.status == 429:
+            ra = (resp.headers.get("Retry-After") or "").strip()
+            self._ovp_pause(url, min(max(OVERPASS_PAUSE_429, int(ra)), 600) if ra.isdigit() else OVERPASS_PAUSE_429)
+        elif resp.status in (502, 503, 504):
+            self._ovp_pause(url, OVERPASS_PAUSE_BUSY)
+        else:
+            self._ovp_pause(url, OVERPASS_PAUSE_BAD)
+
+    def _ovp_urls(self) -> list[str]:
+        """Server di Overpass non in pausa; se lo sono tutti, errore subito (senza richieste)."""
+        urls = [u for u in OVERPASS_URLS if self._ovp_ok(u)]
+        if not urls:
+            wait = min(self._ovp_off.values()) - time.monotonic()
+            raise PoiError("I server di OpenStreetMap (Overpass) sono in pausa dopo troppe richieste o errori, "
+                           f"riprovo fra {max(1, round(wait))} s")
+        return urls
+
     async def _overpass(self, query: str, timeout: int = 60) -> list[dict]:
         last = None
         async with self._locks["overpass"]:  # una richiesta alla volta (regole d'uso dei server pubblici)
-            for url in OVERPASS_URLS:
+            for url in self._ovp_urls():
+                host = url.split("/")[2]
+                try:
+                    async with self._ovp_lock[url]:
+                        if not self._ovp_ok(url):  # messo in pausa mentre si aspettava
+                            last = f"{host}: in pausa"
+                            continue
+                        async with self._session.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT},
+                                                      timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                            if resp.status != 200:
+                                self._ovp_pause_status(url, resp)
+                                last = f"{host}: errore {resp.status}"
+                                continue
+                            data = await resp.json(content_type=None)
+                            return data.get("elements", [])
+                except asyncio.TimeoutError:
+                    self._ovp_pause(url, OVERPASS_PAUSE_BUSY)
+                    last = f"{host}: nessuna risposta in {timeout} s"
+                except aiohttp.ClientError as err:
+                    self._ovp_pause(url, OVERPASS_PAUSE_NET)
+                    last = f"{host}: {err.__class__.__name__}"
+                except ValueError:
+                    self._ovp_pause(url, OVERPASS_PAUSE_BAD)
+                    last = f"{host}: risposta non valida"
+        raise PoiError(f"I server di OpenStreetMap (Overpass) non rispondono, riprova fra poco ({last})")
+
+    async def _overpass_race(self, query: str, timeout: float) -> list[dict]:
+        """Richiesta interattiva: tutti i server non in pausa insieme, vince la prima risposta valida (entro timeout
+        secondi). Ogni server riceve una richiesta alla volta: se è già occupato si aspetta il proprio turno."""
+        async def one(url: str) -> list[dict]:
+            host = url.split("/")[2]
+            async with self._ovp_lock[url]:
+                if not self._ovp_ok(url):
+                    raise PoiError(f"{host}: in pausa dopo un errore")
                 try:
                     async with self._session.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT},
                                                   timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
                         if resp.status != 200:
-                            last = f"{url.split('/')[2]}: errore {resp.status}"
-                            continue
+                            self._ovp_pause_status(url, resp)
+                            raise PoiError(f"{host}: errore {resp.status}")
                         data = await resp.json(content_type=None)
-                        return data.get("elements", [])
-                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-                    last = f"{url.split('/')[2]}: {err.__class__.__name__}"
-        raise PoiError(f"I server di OpenStreetMap (Overpass) non rispondono, riprova fra poco ({last})")
-
-    async def _overpass_race(self, query: str, timeout: float) -> list[dict]:
-        """Richiesta interattiva: tutti i server insieme, vince la prima risposta valida (entro timeout secondi)."""
-        async def one(url: str) -> list[dict]:
-            async with self._session.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT},
-                                          timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
-                if resp.status != 200:
-                    raise PoiError(f"{url.split('/')[2]}: errore {resp.status}")
-                data = await resp.json(content_type=None)
-                if data.get("remark") and not data.get("elements"):
-                    raise PoiError(data["remark"][:80])
-                return data.get("elements", [])
+                except asyncio.TimeoutError as err:
+                    self._ovp_pause(url, OVERPASS_PAUSE_BUSY)
+                    raise PoiError(f"{host}: nessuna risposta in {int(timeout)} s") from err
+                except aiohttp.ClientError as err:
+                    self._ovp_pause(url, OVERPASS_PAUSE_NET)
+                    raise PoiError(f"{host}: {err.__class__.__name__}") from err
+                except ValueError as err:
+                    self._ovp_pause(url, OVERPASS_PAUSE_BAD)
+                    raise PoiError(f"{host}: risposta non valida") from err
+            if data.get("remark") and not data.get("elements"):
+                raise PoiError(data["remark"][:80])
+            return data.get("elements", [])
 
         async def named(url: str) -> list[dict]:
             try:
-                return await one(url)
-            except asyncio.TimeoutError as err:
-                raise PoiError(f"{url.split('/')[2]}: nessuna risposta in {int(timeout)} s") from err
-            except aiohttp.ClientError as err:
-                raise PoiError(f"{url.split('/')[2]}: {err.__class__.__name__}") from err
-            except ValueError as err:
-                raise PoiError(f"{url.split('/')[2]}: risposta non valida") from err
+                async with asyncio.timeout(timeout + 5):  # anche l'attesa del turno conta
+                    return await one(url)
+            except TimeoutError as err:
+                raise PoiError(f"{url.split('/')[2]}: occupato da un'altra richiesta") from err
 
-        tasks = [asyncio.ensure_future(named(u)) for u in OVERPASS_URLS]
+        tasks = [asyncio.ensure_future(named(u)) for u in self._ovp_urls()]
         errs: list[str] = []
         try:
             for fut in asyncio.as_completed(tasks):
@@ -688,6 +746,12 @@ class Pois:
         """Tutti gli incroci delle svolte di un percorso con UNA sola richiesta a Overpass (calcolato il percorso, in
         sottofondo): arrivati alla svolta le linee sono già pronte, anche se in quel momento Overpass è carico."""
         keys = [(round(a, 5), round(b, 5), bool(r), bool(lg)) for a, b, r, lg in points]
+        # una richiesta di percorso alla volta: quella che aspettava trova in cache gli incroci appena scaricati e non
+        # li richiede di nuovo (due ricalcoli di fila chiedevano gli stessi incroci due volte)
+        async with self._locks["junc"]:
+            return await self._junctions(keys, points)
+
+    async def _junctions(self, keys: list[tuple], points: list[tuple[float, float, bool, bool]]) -> list[dict]:
         todo = [(k, p) for k, p in zip(keys, points) if k not in self._junc]
         if todo:
             parts = "".join(f"way(around:130,{a},{b})[highway~\"^({JUNC_ROADS})$\"];" for _k, (a, b, _r, _lg) in todo)

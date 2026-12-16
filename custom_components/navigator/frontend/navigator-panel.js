@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.18";
+const PANEL_VERSION = "1.28.19";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -11465,7 +11465,11 @@ class NavigatorPanel extends HTMLElement {
 
   // calcolato il percorso: le strade alternative di tutte le svolte con una richiesta sola, in sottofondo (Overpass a
   // volte è lento o carico: così alla svolta sono già pronte). Se non risponde si riprova fra 30 s, fino a 3 volte.
-  async _junctionPrefetch(tries = 0) {
+  // Vale solo l'ultimo percorso: a ogni ricalcolo i tentativi del percorso precedente si fermano (prima ogni ricalcolo
+  // aggiungeva una sua serie di tentativi e Overpass riceveva le stesse richieste più volte).
+  async _junctionPrefetch(tries = 0, gen = null) {
+    if (gen === null) gen = this._juncGen = (this._juncGen || 0) + 1;
+    else if (gen !== this._juncGen) return;
     if (this._settings.junction === false || !this._result?.routes?.[this._sel]) return;
     const rt = this._result.routes[this._sel];
     const cache = (this._juncCache ||= new Map());
@@ -11498,8 +11502,9 @@ class NavigatorPanel extends HTMLElement {
     this._dl(`incroci del percorso: ${pick.length} svolte${failed ? ", Overpass non risponde: riprovo" : " pronte"}`);
     // la svolta mostrata adesso (in guida o nell'anteprima), se c'è, si ridisegna con i dati arrivati
     if (this._juncKey && this._juncLast) { this._juncKey = null; this._junctionSync({ ...this._juncLast, verbose: false }); }
-    if (failed && tries < 3) setTimeout(() => this._junctionPrefetch(tries + 1), 30000);
-    else if (want.length > 80) setTimeout(() => this._junctionPrefetch(tries), 3000);
+    if (gen !== this._juncGen) return; // nel frattempo il percorso è cambiato: ci pensa la richiesta nuova
+    if (failed && tries < 3) setTimeout(() => this._junctionPrefetch(tries + 1, gen), 30000);
+    else if (want.length > 80) setTimeout(() => this._junctionPrefetch(tries, gen), 3000);
   }
 
   _renderNav() {
