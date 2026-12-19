@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.22";
+const PANEL_VERSION = "1.29.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -842,7 +842,7 @@ const SETTINGS_KEY = "navigator-panel-settings";
 const DEFAULT_SETTINGS = { voice: false, lang: "it", voiceSel: "f", out: "auto", autoZoom: true, beep: false,
   fuelBrands: [], fuelKind: "", camAlert: true, view3d: false, b3d: true, clouds3d: true, veh3d: true, terrainEx: "1.5", pitch3d: 60, zoom3dOff: 0,
   voiceStyle: "normale", voiceRate: 1, voicePitch: 1, bldStyle: "colorati", bldDist: "medi",
-  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, radar3d: false, smoke3d: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
+  poiKinds: ["farmacia", "ospedale", "supermercato"], arrEntities: [], arrHomeOnly: true, arrNoNav: false, nightMode: "auto", wxAlert: true, radar3d: false, smoke3d: true, muteGuide: false, muteAlarm: false, gateVoice: true, trafficSensor: "", autoDest: true, stopOffer: true, musicAuto: true, wx3d: true, arrDist: 500, tileAhead: 100, clickSnd: true, names3d: true,
   // luminosità dello schermo dell'autoradio (app NaviHA Bridge), in percentuale, di giorno e di notte
   brightDay: 100, brightNight: 40 };
 // marche dei distributori (come nell'anagrafica del MIMIT)
@@ -1763,6 +1763,10 @@ const STYLE = `
     background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 12px;
     box-shadow: 0 4px 18px rgba(0,0,0,.4); padding: 8px 10px; }
   .adpop[hidden] { display: none; }
+  /* fuori percorso: "Aggiungo una tappa intermedia?" con i preferiti più vicini della meta, sparisce dopo 10 s */
+  .tapop { z-index: 1005; }
+  .tapop .tacd { margin-top: 6px; font-size: 13px; color: var(--secondary-text-color, #727272); text-align: center; }
+  .tapop .tacd b { color: var(--primary-text-color, #212121); }
   /* "Naviga inverso" alla riapertura vicino alla meta dell'ultima guida: grande al centro, sparisce da solo dopo 20 s */
   .revoff { position: absolute; z-index: 1004; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex;
     flex-direction: column; align-items: center; gap: 8px; }
@@ -2766,6 +2770,7 @@ class NavigatorPanel extends HTMLElement {
           <div class="navbot" id="navbot" hidden></div>
           <div class="navpop" id="navpop" hidden></div>
           <div class="adpop" id="adpop" hidden></div>
+          <div class="adpop big tapop" id="tapop" hidden></div>
           <div class="revoff" id="revoff" hidden></div>
           <div class="revoff" id="exitoff" hidden></div>
           <div class="adpop big" id="vehpop" hidden></div>
@@ -4909,6 +4914,7 @@ class NavigatorPanel extends HTMLElement {
     if (nav.watch != null) window.navigator.geolocation.clearWatch(nav.watch);
     this._phoneGuida(false, nav);
     clearTimeout(nav.popTimer);
+    this._stopOfferHide();
     this._nav = null;
     this._spdBox(null, false); // via il riquadro della velocità
     this._autoHideShow(); // fuori dalla guida niente nascondi automatico: tutto torna visibile
@@ -5107,11 +5113,16 @@ class NavigatorPanel extends HTMLElement {
         nav.offlineWarned = true;
         this._navPopup("warn", "📵", "Fuori percorso, senza rete<br><b>Ricalcolo appena torna la connessione</b>", 6000);
       }
-      if (!offline && !nav.rerouting && now - nav.offSince >= OFF_ROUTE_MS && nav.offCount >= 2 && (now - nav.lastReroute > 12000 || nav.offlineWarned)) {
+      if (!offline && !nav.rerouting && !nav.stopOffer && now - nav.offSince >= OFF_ROUTE_MS && nav.offCount >= 2 && (now - nav.lastReroute > 12000 || nav.offlineWarned)) {
         nav.offlineWarned = false; // rete tornata: si ricalcola subito
-        this._reroute(fix);
+        // forse sei uscito per fermarti da qualche parte: se ci sono preferiti più vicini della meta, prima li si propone
+        // come tappa intermedia (10 s), poi si ricalcola verso la meta
+        const cands = this._stopOfferCands(fix);
+        if (cands.length) this._stopOffer(fix, cands);
+        else this._reroute(fix);
       }
     } else {
+      if (nav.stopOffer) this._stopOfferHide("tornato sul percorso: proposta della tappa chiusa, nessun ricalcolo");
       nav.offSince = null;
       nav.offCount = 0;
       nav.offlineWarned = false; // tornati sul percorso: un'altra uscita senza rete avviserà di nuovo
@@ -5942,8 +5953,81 @@ class NavigatorPanel extends HTMLElement {
     }
   }
 
-  // nuovo percorso dalla posizione attuale verso le tappe non ancora raggiunte
-  async _reroute(fix) {
+  // Fuori percorso: preferiti che possono essere una tappa intermedia. Solo quelli più vicini a te della meta (in linea
+  // d'aria), non già raggiunti (150 m), che non siano la meta o una tappa ancora da fare; i più vicini per primi, fino a 5.
+  // Rifiutata la proposta, per 3 minuti le altre uscite ricalcolano subito.
+  _stopOfferCands(fix) {
+    const nav = this._nav;
+    if (!nav || this._settings.stopOffer === false || !fix) return [];
+    if (nav.stopOfferAt && Date.now() - nav.stopOfferAt < 180000) return [];
+    const ahead = this._points.slice(1 + nav.passed).filter(Boolean);
+    const dest = ahead[ahead.length - 1];
+    if (!dest) return [];
+    const here = [fix.lat, fix.lon];
+    const dDest = distM(here, [dest.lat, dest.lon]);
+    const out = [];
+    for (const f of this._info?.favorites || []) {
+      if (f.lat == null || f.lon == null) continue;
+      const ll = [f.lat, f.lon];
+      const d = distM(here, ll);
+      if (d >= dDest || d < 150) continue;
+      if (ahead.some((p) => distM([p.lat, p.lon], ll) < 200)) continue;
+      out.push({ ...f, d });
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, 5);
+  }
+
+  // riquadro "Aggiungo una tappa intermedia?": toccando un preferito diventa la prossima tappa e si ricalcola passando
+  // di lì; ✕ o 10 secondi senza scelta: si ricalcola verso la meta (come prima). Tornando sul percorso si chiude da solo.
+  _stopOffer(fix, list) {
+    const nav = this._nav;
+    const el = this.$("tapop");
+    if (!el) { this._reroute(fix); return; }
+    nav.stopOffer = true;
+    nav.stopOfferAt = Date.now();
+    const ahead = this._points.slice(1 + nav.passed).filter(Boolean);
+    const dest = ahead[ahead.length - 1];
+    let left = 10;
+    el.innerHTML = `<div class="adh">➕ <span>Aggiungo una tappa intermedia?</span><button data-ta="x" title="No, ricalcola">✕</button></div>
+      <div class="adl">${list.map((x, i) => `<div class="adi" data-i="${i}"><span>${esc(x.icon || "★")}</span>
+        <span class="nm">${esc(x.name)}</span><small>${fmtKm(x.d / 1000)}</small></div>`).join("")}</div>
+      <div class="tacd">Altrimenti ricalcolo verso ${esc(dest?.name || "la meta")} fra <b>${left}</b> s</div>`;
+    el.classList.toggle("tall", false);
+    el.hidden = false;
+    this._dl(`guida: fuori percorso, proposti come tappa ${list.length} preferiti (${list.map((x) => `${x.name} ${Math.round(x.d)} m`).join(", ")})`);
+    const done = (f) => {
+      this._stopOfferHide();
+      if (this._nav !== nav) return;
+      if (f) {
+        // la tappa va prima di quelle ancora da fare: _reroute riparte da qui verso [tappa, …resto]
+        this._points.splice(1 + nav.passed, 0, { name: f.name, address: f.address || "", lat: f.lat, lon: f.lon });
+        this._dl(`guida: tappa intermedia aggiunta: ${f.name}`);
+      } else this._dl("guida: nessuna tappa scelta, ricalcolo verso la meta");
+      this._reroute(nav.fix || fix, f);
+    };
+    clearInterval(this._tapopT);
+    this._tapopT = setInterval(() => {
+      left -= 1;
+      const b = el.querySelector(".tacd b");
+      if (b) b.textContent = String(left);
+      if (left <= 0) done(null);
+    }, 1000);
+    el.querySelector('[data-ta="x"]').onclick = () => done(null);
+    el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => done(list[+it.dataset.i]); });
+  }
+
+  _stopOfferHide(why) {
+    clearInterval(this._tapopT);
+    this._tapopT = null;
+    const el = this.$("tapop");
+    if (el) el.hidden = true;
+    if (this._nav) this._nav.stopOffer = false;
+    if (why) this._dl(`guida: ${why}`);
+  }
+
+  // nuovo percorso dalla posizione attuale verso le tappe non ancora raggiunte (stop: tappa appena aggiunta)
+  async _reroute(fix, stop) {
     const nav = this._nav;
     this._dl("guida: ricalcolo del percorso");
     nav.rerouting = true;
@@ -5951,7 +6035,7 @@ class NavigatorPanel extends HTMLElement {
     // dritto). Si chiedono anche le alternative e si sceglie quella che continua sulla strada che stai facendo
     this._rerouteAhead = !!nav.lastReroute && Date.now() - nav.lastReroute < 240000;
     nav.lastReroute = Date.now();
-    this._navPopup("warn", "↻", "Fuori percorso<br><b>Ricalcolo del percorso…</b>", 0);
+    this._navPopup("warn", "↻", stop ? `Tappa: ${esc(stop.name)}<br><b>Ricalcolo del percorso…</b>` : "Fuori percorso<br><b>Ricalcolo del percorso…</b>", 0);
     if (!this._settings.muteGuide) this._speak(PHRASES[this._settings.lang].reroute, true);
     this._renderNav();
     const before = this._points;
@@ -5973,7 +6057,7 @@ class NavigatorPanel extends HTMLElement {
       this._drawMarkers();
       const s = this._result.routes[0].summary;
       const ah = this._aheadPicked; this._aheadPicked = false;
-      this._navPopup("ok", "✓", `${ah ? "Percorso che continua su questa strada" : "Nuovo percorso"}<br><b>${fmtTime(s.time)} · ${fmtKm(s.length_km)}</b>`, 3500);
+      this._navPopup("ok", "✓", `${stop ? `Passando da ${esc(stop.name)}` : ah ? "Percorso che continua su questa strada" : "Nuovo percorso"}<br><b>${fmtTime(s.time)} · ${fmtKm(s.length_km)}</b>`, 3500);
     } catch (err) {
       this._points = before;
       if (this._nav) this._navPopup("warn", "⚠", `Ricalcolo non riuscito: ${esc(err.message || err)}<br>Riprovo tra poco.`, 4000);
@@ -10969,6 +11053,7 @@ class NavigatorPanel extends HTMLElement {
         ${sw("junction", "Strade alternative alle svolte", "Negli ultimi 300 m prima di una svolta, in grigio i primi 50 m delle altre strade dell'incrocio (uscite della rotatoria, rami del bivio), sotto il percorso blu")}
         <label class="line"><span>Modalità notte</span><select data-s="nightMode">${NIGHT_MODES.map(([v, n]) => `<option value="${v}" ${(s.nightMode || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${sw("autoDest", "Proponi la destinazione quando parti senza percorso", "Dopo 400 m senza un percorso impostato: i preferiti e le mete dei viaggi in archivio verso cui stai andando")}
+        ${sw("stopOffer", "Proponi una tappa quando esci dal percorso", "In guida, uscito dal percorso: per 10 secondi i preferiti più vicini a te della meta; toccandone uno diventa tappa intermedia, altrimenti si ricalcola verso la meta")}
         ${sw("wxAlert", "Avvisi meteo in guida", "Pioggia, neve, gelo, vento o nebbia a meno di 10 km davanti (meteo lungo il percorso, Open-Meteo)")}
       </div>
       <div class="grp"><h3>Vista 3D</h3>
