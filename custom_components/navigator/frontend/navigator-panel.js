@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.21";
+const PANEL_VERSION = "1.28.22";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5019,7 +5019,24 @@ class NavigatorPanel extends HTMLElement {
     const limit = (slow ? 30 : 45) + Math.min(fix.acc || 0, 80);
     nav.snap = snap;
     this._routeProgress();
-    nav.dir = this._direction(rt, snap, fix, limit);
+    // contromano sul percorso: la posizione resta sulla linea blu (entro la tolleranza) ma si va nel verso opposto, per
+    // esempio dopo un'inversione o salendo per la strada da cui il percorso scende. Prima non contava come "fuori
+    // percorso": niente ricalcolo, e il mezzo, rivolto nel verso del percorso, sembrava andare in retromarcia.
+    // Contromano: in movimento (oltre 9 km/h), direzione di marcia opposta (oltre 120°) a quella della linea e già 40 m
+    // indietro rispetto al punto più avanti raggiunto sul percorso
+    nav.alongMax = Math.max(nav.alongMax ?? snap.along, snap.along);
+    let wrongWay = false;
+    if (snap.dist < limit && rt.shape[snap.idx + 1] && (nav.speed || 0) > 2.5) {
+      const hd = fix.heading != null && !Number.isNaN(fix.heading) && (fix.speed || 0) > 2 ? fix.heading : nav.heading;
+      if (Number.isFinite(hd)) {
+        const rb = bearing(rt.shape[snap.idx], rt.shape[snap.idx + 1]);
+        const diff = Math.abs(((((hd - rb) % 360) + 540) % 360) - 180);
+        wrongWay = diff > 120 && nav.alongMax - snap.along > 40;
+      }
+    }
+    if (wrongWay && !nav.wrongWay) this._dl(`guida: contromano sul percorso (${Math.round(nav.alongMax - snap.along)} m indietro): conta come fuori percorso`);
+    nav.wrongWay = wrongWay;
+    nav.dir = this._direction(rt, snap, fix, wrongWay ? -1 : limit); // contromano: il muso segue il movimento vero
     // posizione mostrata (mezzo e telecamera): all'avvio, finché non ci si muove davvero, sta sull'inizio della linea del
     // percorso; appena ti muovi davvero (oltre ~12 m o >2,5 m/s) passa alla posizione GPS reale
     nav.startPos = nav.startPos || [fix.lat, fix.lon];
@@ -5036,7 +5053,7 @@ class NavigatorPanel extends HTMLElement {
       // calamita: sulla strada (entro i limiti del percorso) il mezzo si aggancia alla linea blu, un po' sulla destra
       // (come gli altri navigatori). Il GPS e la linea non coincidono mai del tutto (imprecisione, linea semplificata,
       // prospettiva 3D): vicino alla linea il mezzo ci sta sopra; allontanandosi torna man mano sul GPS vero
-      if (this._settings.magnet !== false && snap.dist < limit && rt.shape[snap.idx + 1]) {
+      if (this._settings.magnet !== false && !wrongWay && snap.dist < limit && rt.shape[snap.idx + 1]) {
         const a = rt.shape[snap.idx], b = rt.shape[snap.idx + 1];
         const pl = a[0] + (b[0] - a[0]) * snap.t, pn = a[1] + (b[1] - a[1]) * snap.t;
         const br = (bearing(a, b) + 90) * Math.PI / 180, off = 2; // 2 m a destra del centro della linea
@@ -5080,8 +5097,8 @@ class NavigatorPanel extends HTMLElement {
     }
     if (nav.arrived) { this._renderNav(); return; }
 
-    if (snap.dist > limit) {
-      // fuori percorso: si aspetta qualche secondo (e almeno due posizioni) prima di ricalcolare
+    if (snap.dist > limit || wrongWay) {
+      // fuori percorso (o contromano): si aspetta qualche secondo (e almeno due posizioni) prima di ricalcolare
       if (nav.offSince == null) nav.offSince = now;
       nav.offCount += 1;
       const offline = window.navigator.onLine === false || this._netOk === false;
@@ -5946,7 +5963,7 @@ class NavigatorPanel extends HTMLElement {
     try {
       await this._compute(false, true);
       if (!this._nav) return;
-      Object.assign(nav, { passed: 0, idx: 0, offSince: null, offCount: 0 });
+      Object.assign(nav, { passed: 0, idx: 0, offSince: null, offCount: 0, alongMax: null, wrongWay: false });
       // aggancia subito la posizione al nuovo percorso
       const fresh = this._geom(this._result.routes[0]);
       nav.snap = this._snap(fresh, nav.fix || fix, 0);
@@ -9920,7 +9937,7 @@ class NavigatorPanel extends HTMLElement {
     try {
       await this._compute(false, true);
       if (!this._nav) return;
-      Object.assign(nav, { idx: 0, offSince: null, offCount: 0 });
+      Object.assign(nav, { idx: 0, offSince: null, offCount: 0, alongMax: null, wrongWay: false });
       if (nav.fix) { nav.snap = this._snap(this._geom(this._result.routes[0]), nav.fix, 0); nav.idx = nav.snap.idx; }
       this._saveState();
       this._renderPoints();
