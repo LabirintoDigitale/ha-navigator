@@ -461,7 +461,7 @@ class MapServices:
                     if e:
                         r["elev"] = e
             if MODES[mode][0] in ("auto", "motorcycle"):
-                await self._speed_limits(result["routes"][0], MODES[mode][0])
+                await self._speed_limits(result["routes"][0], MODES[mode][0], language)
                 await self._lanes(result["routes"], points, mode)
         except NavigatorError as err:
             if getattr(err, "no_route", False):
@@ -603,16 +603,24 @@ class MapServices:
                 if len(lanes) > 1:
                     m["lanes"] = lanes
 
-    async def _speed_limits(self, route: dict, costing: str) -> None:
-        """Limiti di velocità lungo il percorso: [[inizio, fine, km/h], ...] sugli indici della forma."""
+    async def _speed_limits(self, route: dict, costing: str, language: str = "it") -> None:
+        """Limiti di velocità lungo il percorso: [[inizio, fine, km/h], ...] sugli indici della forma.
+
+        Con la stessa richiesta si cercano anche i bivi che Valhalla non annuncia (vedi _forks).
+        """
         limits: list[list[int]] = []
+        forks: list[tuple[int, int, str]] = []
         try:
             for offset, enc in route.get("_legs_enc", []):
                 body = {
                     "encoded_polyline": enc,
                     "costing": costing,
                     "shape_match": "edge_walk",
-                    "filters": {"attributes": ["edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index"],
+                    "filters": {"attributes": ["edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index",
+                                               "edge.begin_heading", "edge.end_heading", "edge.names", "edge.road_class",
+                                               "node.intersecting_edge.begin_heading",
+                                               "node.intersecting_edge.road_class", "node.intersecting_edge.use",
+                                               "node.intersecting_edge.driveability"],
                                 "action": "include"},
                 }
                 async with self._session.post(f"{self.valhalla}/trace_attributes", json=body, headers=self._headers,
@@ -620,6 +628,7 @@ class MapServices:
                     if resp.status >= 400:
                         return
                     data = await resp.json(content_type=None)
+                forks += _forks(data.get("edges", []), offset)
                 for e in data.get("edges", []):
                     lim = e.get("speed_limit")
                     if not isinstance(lim, (int, float)) or lim <= 0 or lim > 200:
@@ -632,6 +641,8 @@ class MapServices:
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return  # senza limiti la navigazione funziona lo stesso
         route["speed_limits"] = limits
+        if forks:
+            _add_forks(route, forks, language)
 
     async def _valhalla(self, points, mode, avoid_tolls, avoid_highways, avoid_ferries, exclude, alternatives,
                         language: str = "it-IT") -> dict:
@@ -851,6 +862,94 @@ _LANE_WANT = {
     15: ("left",), 14: ("sharp left", "left"),
     12: ("uturn",), 13: ("uturn",),
 }
+
+
+# bivi che Valhalla non annuncia: la strada prosegue con lo stesso nome e per lui è "dritto", ma sul posto la carreggiata
+# si divide a Y in due strade simili (es. SP79 del Brocon a Pianazzi Bivio, Canal San Bovo) e non si capisce quale prendere
+_FORK_TEXT = {
+    "it": ("Al bivio tieni la sinistra", "Al bivio tieni la destra", " su {}"),
+    "en": ("Keep left at the fork", "Keep right at the fork", " onto {}"),
+    "de": ("An der Gabelung links halten", "An der Gabelung rechts halten", " auf {}"),
+    "fr": ("À l'embranchement, restez à gauche", "À l'embranchement, restez à droite", " sur {}"),
+    "es": ("En la bifurcación, mantente a la izquierda", "En la bifurcación, mantente a la derecha", " por {}"),
+}
+_FORK_USES = ("road", "ramp")  # niente vialetti, sentieri, piste, parcheggi, corsie di svolta
+_ROAD_RANK = {"motorway": 7, "trunk": 6, "primary": 5, "secondary": 4, "tertiary": 3, "unclassified": 2,
+              "residential": 1, "service_other": 0}
+
+
+def _angle(a: float, b: float) -> float:
+    """Differenza fra due direzioni in gradi, da -180 a 180 (positiva = b è a destra di a)."""
+    return (b - a + 540) % 360 - 180
+
+
+def _forks(edges: list[dict], offset: int) -> list[tuple[int, int, str]]:
+    """Bivi a Y lungo il percorso (risposta di trace_attributes): [(indice della forma, 24 sinistra / 23 destra, nome)].
+
+    Al nodo fra due tratti del percorso c'è un bivio se un'altra strada percorribile in questo verso parte quasi nella
+    stessa direzione: entrambe entro 45° dalla direzione d'arrivo e a meno di 20° l'una dall'altra, fino a 35° se
+    l'altra strada è di poco meno importante di quella del percorso (a Pianazzi Bivio la provinciale piega di 4° e la
+    comunale prosegue a 28°: 32° fra le due). Una stradina di paese che si stacca di 30° da una provinciale invece non
+    lascia dubbi e annunciarla sarebbe solo rumore.
+    """
+    out = []
+    for e, nxt in zip(edges, edges[1:]):
+        if not isinstance(e.get("end_heading"), (int, float)) or not isinstance(nxt.get("begin_heading"), (int, float)):
+            continue
+        turn = _angle(e["end_heading"], nxt["begin_heading"])
+        if abs(turn) > 45:
+            continue  # è già una svolta vera
+        sides = set()
+        for x in (e.get("end_node") or {}).get("intersecting_edges") or []:
+            if (x.get("use") not in _FORK_USES or x.get("road_class") == "service_other"
+                    or x.get("driveability") not in ("forward", "both")
+                    or not isinstance(x.get("begin_heading"), (int, float))):
+                continue
+            other = _angle(e["end_heading"], x["begin_heading"])
+            similar = _ROAD_RANK.get(x.get("road_class"), 0) >= _ROAD_RANK.get(nxt.get("road_class"), 0) - 1
+            if abs(other) <= 45 and 3 <= abs(other - turn) <= (35 if similar else 20):
+                sides.add("right" if other > turn else "left")
+        if len(sides) == 1:  # con strade simili da entrambi i lati (tridente) l'indicazione confonderebbe
+            out.append((offset + e.get("end_shape_index", 0), 24 if "right" in sides else 23,
+                        ", ".join(nxt.get("names") or [])))
+    return out
+
+
+def _add_forks(route: dict, forks: list[tuple[int, int, str]], language: str) -> None:
+    """Aggiunge le indicazioni "Al bivio tieni la sinistra/destra" dividendo la manovra in cui cade il bivio."""
+    sh = route["shape"]
+    cum = [0.0]
+    for a, b in zip(sh, sh[1:]):
+        cum.append(cum[-1] + _dist_m(a[0], a[1], b[0], b[1]))
+    left, right, onto = _FORK_TEXT.get(language, _FORK_TEXT["it"])
+    mans = route["maneuvers"]
+    added = False
+    for idx, kind, street in forks:
+        if idx <= 0 or idx >= len(sh) - 1:
+            continue
+        for i, m in enumerate(mans):
+            if not m["begin"] < idx < m["end"]:
+                continue
+            # vicino a una manovra di Valhalla l'indicazione c'è già (o si sovrapporrebbe)
+            if cum[idx] - cum[m["begin"]] < 40 or cum[m["end"]] - cum[idx] < 40:
+                break
+            text = left if kind == 24 else right
+            part = (cum[m["end"]] - cum[idx]) / max(1.0, cum[m["end"]] - cum[m["begin"]])
+            new = {**m, "text": text + (onto.format(street) if street else "") + ".", "verbal": text + ".",
+                   "alert": text + ".", "type": kind, "exit": None, "begin": idx,
+                   "time": m["time"] * part, "length_km": round(m["length_km"] * part, 3),
+                   "street": street or m["street"]}
+            new.pop("lanes", None)
+            m["end"] = idx
+            m["time"] -= new["time"]
+            m["length_km"] = round(m["length_km"] - new["length_km"], 3)
+            mans.insert(i + 1, new)
+            added = True
+            break
+    if added:
+        # gli indici delle manovre sono cambiati: tratte a pagamento da rifare
+        route["toll_segments"] = _toll_segments(mans, sh)
+        route["toll_km"] = round(sum(s["length_km"] for s in route["toll_segments"]), 1)
 
 
 def _osrm_lanes(intersections: list[dict]) -> list[dict] | None:
