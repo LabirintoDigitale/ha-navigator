@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.28.20";
+const PANEL_VERSION = "1.28.21";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2407,7 +2407,7 @@ const STYLE = `
     gap: 2px; background: rgba(0, 0, 0, .6); color: #fff; padding: 8px 18px; border-radius: 18px; font: 600 16px sans-serif; white-space: nowrap; }
   .tf-label small { font-weight: 400; font-size: 13px; opacity: .85; }
   /* tasti della musica in grande sotto l'animazione: pausa/play, stop, successivo (gli stessi della finestra musica) */
-  .tf-btns { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); display: flex; gap: 22px; pointer-events: auto; }
+  .tf-btns { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); display: flex; gap: 22px; pointer-events: auto; }
   .tunfx:has(.tf-btns:not(:empty)) .tf-label { top: 6%; } /* con i tasti sotto, la scritta va in alto */
   .tf-btns:empty { display: none; }
   .tf-btns button { width: clamp(60px, 16vmin, 88px); height: clamp(60px, 16vmin, 88px); border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(0,0,0,.55);
@@ -3025,6 +3025,7 @@ class NavigatorPanel extends HTMLElement {
     try {
       this._info = await this._hass.callWS({ type: "navigator/info" });
       this._dlogSetup(!!this._info.debug_log);
+      this._dl(`versioni: pannello ${PANEL_VERSION} · integrazione ${this._info.version || "?"} · app NaviHA ${(navigator.userAgent.match(/NaviHA\/([\w.]+)/) || [])[1] || "—"}`);
       this._settingsPull();
       this._gatesLoad(); // linee "automatizza al passaggio"
       if (this._info.version !== PANEL_VERSION) {
@@ -5519,6 +5520,16 @@ class NavigatorPanel extends HTMLElement {
     const left = idle ? Math.max(0, t.len - (t.speed * (Date.now() - t.t0)) / 1000) : Math.max(0, t.end - (this._nav.snap?.along ?? t.start));
     this.$("tunrem").textContent = v > 0.5 ? `uscita tra circa ${fmtDist(left)}` : `galleria di ${fmtDist(t.end - t.start)}`;
     this._tunnelBtns();
+    if (this._tfBtnLogT !== t) { // una riga per galleria: quanti tasti della musica ci sono e, se nessuno, perché
+      this._tfBtnLogT = t;
+      const n = this.$("tfbtns")?.childElementCount || 0;
+      let why = "";
+      if (!n) {
+        const all = [...this.shadowRoot.querySelectorAll(".addwin .abar button, .addwin .abl button")].filter((b) => /media_(play|pause|stop|next_track)/.test(b.dataset.svc || ""));
+        why = !all.length ? "finestra musica non aperta" : all.every((b) => b.hidden) ? "tasti della finestra musica nascosti" : "?";
+      }
+      this._dl?.(`galleria: tasti musica ${n}${why ? ` (${why})` : ""}`);
+    }
   }
 
   // tasti della musica in grande nella galleria: copie dei tasti ⏯ ⏹ ⏭ della finestra musica (premono quelli veri)
@@ -6250,7 +6261,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   _pitch3d() {
-    return Math.max(0, Math.min(80, Number(this._settings.pitch3d) || 60));
+    return Math.max(0, Math.min(this._pitchMax(), Number(this._settings.pitch3d) || 60));
   }
 
   // ▲ più dall'alto (0° = vista da sopra), ▼ più bassa fino a 80°, quasi come una telecamera sul cruscotto
@@ -6259,7 +6270,11 @@ class NavigatorPanel extends HTMLElement {
     const g = this._g3;
     if (!g) return;
     const cur = this._nav?.follow && this._isGuida() ? this._pitch3d() : Math.round(g.getPitch());
-    const next = Math.max(0, Math.min(80, Math.round((cur + delta) / 5) * 5));
+    const pmax = this._pitchMax();
+    const next = Math.max(0, Math.min(pmax, Math.round((cur + delta) / 5) * 5));
+    const lim = next === Math.min(cur, pmax) && Math.min(cur, pmax) === (delta > 0 ? pmax : 0);
+    this._dl?.(`tasto ${delta > 0 ? "▼" : "▲"}: inclinazione ${cur}° → ${next}°${lim ? ` · SENZA EFFETTO (già al limite di ${delta > 0 ? `${pmax}°${pmax < 80 ? " per il dettaglio del rilievo" : ""}` : "0°"})` : ""}`);
+    if (lim) this._tickNo();
     this._settings.pitch3d = next;
     this._saveSettings();
     if (this._nav?.fix && this._nav.follow) this._sync3d();
@@ -6447,7 +6462,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); this._lodApply(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -6580,11 +6595,27 @@ class NavigatorPanel extends HTMLElement {
   // impostazioni della vista 3D: rilievo ed edifici
   // livello di dettaglio del rilievo (1-10) di questo schermo: uno per l'auto e uno per telefono/browser
   _terrLevel() {
-    const v = Math.round(+(this._isCarScreen() ? this._settings.terrDetailCar : this._settings.terrDetail) || 10);
+    // uno solo per telefono e auto (in Android Auto le impostazioni non si aprono: si sceglie dal telefono)
+    const v = Math.round(+this._settings.terrDetail || 10);
     return Math.max(1, Math.min(10, v));
   }
 
   _terrDetail() { return TERRAIN_DETAIL[this._terrLevel()]; }
+
+  // dettaglio della parte lontana della vista inclinata (tutte le sorgenti): a 10 come MapLibre di serie (9,3 livelli di
+  // zoom sullo schermo), a 1 solo 3 livelli: lontano riquadri molto meno dettagliati, quindi molti meno da disegnare
+  _lodApply() {
+    const g = this._g3;
+    if (!g?.setSourceTileLodParams) return;
+    const k = (this._terrLevel() - 1) / 9;
+    try { g.setSourceTileLodParams(3 + k * 6.314, 1.5 + k * 1.5); } catch (e) { /* stile in rifacimento */ }
+  }
+
+  // inclinazione massima: col rilievo acceso dipende dal dettaglio (1 → 55°, 10 → 80°): più la vista è orizzontale,
+  // più lontano si disegna; senza rilievo sempre 80°
+  _pitchMax() {
+    return this._g3?.getTerrain?.() ? Math.round(55 + ((this._terrLevel() - 1) * 25) / 9) : 80;
+  }
 
   // cambiato il dettaglio: le quote (rilievo e ombreggiatura) si rifanno con la nuova risoluzione, senza ricreare la mappa
   _demApply() {
@@ -6604,6 +6635,7 @@ class NavigatorPanel extends HTMLElement {
       if (hsLayer) g.addLayer(hsLayer, before);
       if (this._terrOn()) g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
       this._carveApplied = -1; this._carveSync(); // strada scavata sulla sorgente nuova
+      this._lodApply();
       this._dl?.(`rilievo: dettaglio ${this._terrLevel()} (quote fino allo zoom ${mz}, riquadri ${ts})`);
     } catch (e) { this._dl?.(`rilievo: dettaglio non applicato (${e.message || e})`); }
   }
@@ -7201,6 +7233,7 @@ class NavigatorPanel extends HTMLElement {
   _desertVeil() {
     const g = this._g3;
     if (!g) return;
+    setTimeout(() => this._lodApply(), 0); // anche le sorgenti aggiunte qui (crateri) col dettaglio lontano scelto
     try { g.setSky(this._skySpec()); } catch (e) { /* cielo non supportato */ } // Marte e Luna hanno il loro cielo
     for (const id of ["moon", "moongray", "desert"]) if (g.getLayer(id)) g.removeLayer(id); // si rimettono ogni volta (foto ricreata)
     const gr = GROUNDS[this._layer];
@@ -9080,6 +9113,7 @@ class NavigatorPanel extends HTMLElement {
       const cam = this._clearCamera({ keepSide: guida, center: [pos.lon, pos.lat], zoom: z,
         bearing: guida && nav.dir != null ? nav.dir : g.getBearing(), pitch: guida ? this._pitch3d() : g.getPitch(),
         padding: pad || none });
+      this._lastCam = { zoom: cam.zoom, pitch: cam.pitch ?? g.getPitch(), want: z, wantPitch: guida ? this._pitch3d() : null }; // (per i tasti + − ▲ ▼)
       // salto grande (uscita da una galleria con la stima rimasta indietro, GPS ritrovato lontano): si va subito lì.
       // Con easeTo MapLibre terrebbe la quota del punto di partenza per tutta l'animazione e la vista finiva sotto terra.
       let far = false;
@@ -10763,6 +10797,26 @@ class NavigatorPanel extends HTMLElement {
     } catch (e) { /* audio non disponibile */ }
   }
 
+  // tasto premuto ma senza effetto (al limite o bloccato): due toni bassi, diversi dal "tic", da capire senza guardare
+  _tickNo() {
+    try {
+      if (!this._ac) this._unlockAudio(); else if (this._ac.state !== "running") this._ac.resume?.();
+      const ac = this._ac;
+      if (!ac) return;
+      const t0 = ac.currentTime;
+      for (const [dt, f] of [[0, 330], [0.16, 220]]) {
+        const o = ac.createOscillator(), gn = ac.createGain();
+        o.type = "triangle";
+        o.frequency.setValueAtTime(f, t0 + dt);
+        gn.gain.setValueAtTime(0.0001, t0 + dt);
+        gn.gain.exponentialRampToValueAtTime(0.22, t0 + dt + 0.01);
+        gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.13);
+        o.connect(gn).connect(ac.destination);
+        o.start(t0 + dt); o.stop(t0 + dt + 0.15);
+      }
+    } catch (e) { /* audio non disponibile */ }
+  }
+
   _beep() {
     try {
       this._unlockAudio();
@@ -10903,9 +10957,10 @@ class NavigatorPanel extends HTMLElement {
       <div class="grp"><h3>Vista 3D</h3>
         <div class="note">Tasto <b>3D</b> sulla mappa e nella barra della guida: mappa inclinata con il rilievo del terreno. Usa la grafica del
           telefono e scarica anche le quote del terreno: consuma più batteria e dati della mappa piatta.</div>
-        <label class="line"><span>Dettaglio del rilievo${this._isCarScreen() ? " (schermo dell'auto)" : ""}<div class="note">10 montagne
-          dettagliate; più basso montagne più morbide ma mappa molto più fluida in movimento (il rilievo è la parte più pesante)</div></span>
-          <select data-s="${this._isCarScreen() ? "terrDetailCar" : "terrDetail"}">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) =>
+        <label class="line"><span>Dettaglio del rilievo<div class="note">Vale per telefono e auto. 10 montagne dettagliate e vista
+          fino all'orizzonte; più basso: montagne più morbide, meno dettaglio lontano e inclinazione massima più bassa col rilievo
+          acceso (da 80° a 55°), mappa molto più fluida in movimento</div></span>
+          <select data-s="terrDetail">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((v) =>
             `<option value="${v}" ${this._terrLevel() === v ? "selected" : ""}>${v}${v === 10 ? " (massimo)" : v === 1 ? " (minimo)" : ""}</option>`).join("")}</select></label>
         <label class="line"><span>Ombreggiatura del rilievo${this._isCarScreen() ? " (schermo dell'auto)" : ""}<div class="note">Le ombre sui
           versanti delle montagne. Spenta il rilievo resta, ma la mappa 3D è più leggera (le quote non vengono elaborate una seconda volta)</div></span>
@@ -11046,7 +11101,7 @@ class NavigatorPanel extends HTMLElement {
       this._saveSettings();
       if (k === "voiceStyle") { this._unlockAudio(); this._speak(PHRASES[s.lang].test, true, true); }
       if (k === "terrainEx" || k === "bldStyle") this._apply3dSettings();
-      if (k === "terrDetail" || k === "terrDetailCar") this._demApply();
+      if (k === "terrDetail") { this._demApply(); this._sync3d?.(); }
       if (k === "bldDist") this._bldDistSync(true);
       if (k === "carScale") { this._czLast = null; this._applyCarScale(); }
       if (k === "nightMode") { delete s.nightOverride; this._saveSettings(); this._applyNight(); this._syncNightBtn(); }
@@ -11627,9 +11682,18 @@ class NavigatorPanel extends HTMLElement {
   // zoom con i tasti −/+ del comando a croce: in 3D (vista che segue) cambia la distanza memorizzata, altrimenti lo zoom
   _zoomStep(d) {
     if (this._3d && this._nav?.follow && this._isGuida()) {
-      this._setZoom3dOff(this._zoom3dOff() + d * 0.5);
+      const off0 = this._zoom3dOff(), z0 = this._lastCam?.zoom;
+      this._setZoom3dOff(off0 + d * 0.5);
+      const off1 = this._zoom3dOff();
       this._g3key = null;
       this._sync3d();
+      const z1 = this._lastCam?.zoom;
+      const moved = z0 == null || z1 == null || (d < 0 ? z1 < z0 - 0.05 : z1 > z0 + 0.05);
+      const why = off1 === off0 ? `distanza già al ${d < 0 ? "massimo" : "minimo"}`
+        : !moved ? "il controllo che evita le montagne l'ha annullato" : "";
+      this._dl?.(`tasto ${d < 0 ? "−" : "+"}: distanza ${off0} → ${off1} · zoom ${z0?.toFixed?.(2) ?? "?"} → ${z1?.toFixed?.(2) ?? "?"}`
+        + `${why ? ` · SENZA EFFETTO (${why})` : ""} · rete ${navigator.onLine === false ? "assente" : "presente"}`);
+      if (why) this._tickNo();
       return;
     }
     if (this._3d && this._g3) { if (d > 0) this._g3.zoomIn(); else this._g3.zoomOut(); this._afterZoom(); return; }
