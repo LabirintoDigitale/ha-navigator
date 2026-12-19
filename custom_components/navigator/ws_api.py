@@ -1167,26 +1167,19 @@ async def ws_playlists(hass: HomeAssistant, connection: websocket_api.ActiveConn
 # telefono il file originale intero, la stessa cartella va collegata anche in Home Assistant come archiviazione di
 # rete "Media" (/media/<nome>). Questo comando lo fa dal pannello, chiedendolo al Supervisor (solo Home Assistant OS
 # o Supervised: nelle installazioni Docker/Core il Supervisor non c'è).
-async def _supervisor(hass: HomeAssistant, method: str, path: str, payload: dict | None = None) -> Any:
-    import os
+def _supervisor_client(hass: HomeAssistant):
+    """Client del Supervisor dato dall'integrazione Supervisor di Home Assistant (aiohasupervisor).
 
-    import aiohttp
-
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-    host, token = os.environ.get("SUPERVISOR"), os.environ.get("SUPERVISOR_TOKEN")
-    if not host or not token:
+    Prima si chiamava http://supervisor con SUPERVISOR_TOKEN preso dall'ambiente: Home Assistant lo segnala come uso
+    deprecato ("Deprecated use of the Supervisor API token", smette di funzionare con la 2027.6) e va fatto così.
+    """
+    if "hassio" not in hass.config.components:
         raise NavigatorError("questa installazione di Home Assistant non ha il Supervisor: collega la cartella a mano")
     try:
-        resp = await async_get_clientsession(hass).request(
-            method, f"http://{host}{path}", json=payload, headers={"Authorization": f"Bearer {token}"},
-            timeout=aiohttp.ClientTimeout(total=60))
-        data = await resp.json(content_type=None)
-    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-        raise NavigatorError(f"Supervisor non raggiungibile: {err}") from err
-    if not isinstance(data, dict) or data.get("result") != "ok":
-        raise NavigatorError((data or {}).get("message") or f"il Supervisor ha risposto {resp.status}")
-    return data.get("data")
+        from homeassistant.components.hassio import get_supervisor_client
+    except ImportError:  # versioni in cui sta solo nel modulo handler
+        from homeassistant.components.hassio.handler import get_supervisor_client
+    return get_supervisor_client(hass)
 
 
 @websocket_api.websocket_command({
@@ -1207,17 +1200,29 @@ async def ws_music_folder(hass: HomeAssistant, connection: websocket_api.ActiveC
             share = msg["share"].strip().strip("/\\")
             if not server or not share:
                 raise NavigatorError("servono il server e la cartella condivisa (come in Music Assistant)")
-            body = {"name": msg["name"], "usage": "media", "type": "cifs", "server": server, "share": share}
-            if msg["username"]:
-                body["username"] = msg["username"]
-                body["password"] = msg["password"]
-            await _supervisor(hass, "post", "/mounts", body)
+            from aiohasupervisor.models.mounts import CIFSMountRequest, MountUsage
+
+            req = CIFSMountRequest(share=share, usage=MountUsage.MEDIA, server=server,
+                                   username=msg["username"] or None, password=(msg["password"] or None) if msg["username"] else None)
+            try:
+                await _supervisor_client(hass).mounts.create_mount(msg["name"], req)
+            except NavigatorError:
+                raise
+            except Exception as err:  # noqa: BLE001 - errore del Supervisor (nome già usato, server non raggiungibile…)
+                raise NavigatorError(f"il Supervisor non ha collegato la cartella: {err}") from err
             players = getattr(_data(hass), "players", None)
             if players is not None:
                 players._bases_c = None  # la nuova cartella va cercata subito, non fra 10 minuti
-        data = await _supervisor(hass, "get", "/mounts")
-        mounts = [{"name": m.get("name"), "server": m.get("server"), "share": m.get("share"), "state": m.get("state")}
-                  for m in (data or {}).get("mounts") or [] if m.get("usage") == "media"]
+        try:
+            info = await _supervisor_client(hass).mounts.info()
+        except NavigatorError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise NavigatorError(f"Supervisor non raggiungibile: {err}") from err
+        val = lambda v: getattr(v, "value", v)  # noqa: E731 - enum → testo
+        mounts = [{"name": m.name, "server": getattr(m, "server", ""), "share": getattr(m, "share", ""),
+                   "state": val(getattr(m, "state", None))}
+                  for m in info.mounts or [] if val(getattr(m, "usage", None)) == "media"]
         return {"mounts": mounts}
 
     await _run(connection, msg["id"], go())
