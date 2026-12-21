@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.29.2";
+const PANEL_VERSION = "1.29.3";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6664,8 +6664,16 @@ class NavigatorPanel extends HTMLElement {
     });
     // quando le quote del terreno sono arrivate si ricontrolla: se la telecamera è finita sotto una collina ci si allontana
     // (solo misura, nessun movimento se è tutto a posto: così "idle" non si ripete all'infinito)
-    g.on("idle", () => {
+    // Al più ogni 2 s: ogni controllo legge molte quote del terreno. Un "idle" che arriva prima non si perde: il controllo
+    // si rimanda a quando sono passati i 2 s (uno solo in attesa).
+    const idleCheck = () => {
       if (!this._3d || this._g3 !== g) return;
+      const tIdle = performance.now(), wait = 2000 - (tIdle - (this._g3idleT || -1e9));
+      if (wait > 0) {
+        if (!this._g3idleLater) this._g3idleLater = setTimeout(() => { this._g3idleLater = null; idleCheck(); }, Math.ceil(wait) + 20);
+        return;
+      }
+      this._g3idleT = tIdle;
       // in guida l'inclinazione è stata ridotta (da MapLibre, con le quote ancora in arrivo): si riallinea, al massimo ogni 3 s
       const nav = this._nav;
       // (si confronta con l'inclinazione possibile lì, non con quella scelta: nelle valli strette è più bassa apposta)
@@ -6684,7 +6692,8 @@ class NavigatorPanel extends HTMLElement {
         const cam = this._clearCamera({ center: g.getCenter(), zoom: g.getZoom(), bearing: g.getBearing(), pitch: g.getPitch(), padding: g.getPadding() });
         if (cam.zoom < g.getZoom() - 0.05) g.easeTo({ ...cam, duration: 500 });
       } catch (e) { this._recover3d(e); }
-    });
+    };
+    g.on("idle", idleCheck);
     // fonti delle mappe: chiuse (tasto ⓘ), altrimenti in guida coprono il fondo della mappa
     const shut = () => el.querySelectorAll(".maplibregl-compact-show").forEach((x) => x.classList.remove("maplibregl-compact-show"));
     g.once("load", shut);
@@ -6703,13 +6712,16 @@ class NavigatorPanel extends HTMLElement {
 
   _terrDetail() { return TERRAIN_DETAIL[this._terrLevel()]; }
 
-  // dettaglio della parte lontana della vista inclinata (tutte le sorgenti): a 10 come MapLibre di serie (9,3 livelli di
-  // zoom sullo schermo), a 1 solo 3 livelli: lontano riquadri molto meno dettagliati, quindi molti meno da disegnare
+  // dettaglio della parte lontana della vista inclinata (tutte le sorgenti, anche col rilievo spento): a 10 come MapLibre
+  // di serie (9,3 livelli di zoom sullo schermo, rapporto 3), a 1 fino a 12 livelli e rapporto 6. ATTENZIONE al verso:
+  // più livelli sullo schermo = verso l'orizzonte riquadri più grossolani = meno riquadri. Prima (1.28.21) a 1 erano 3
+  // livelli: l'orizzonte restava dettagliato come il vicino e a 80° i riquadri passavano da ~20 a 116-204 (prova con la
+  // stessa MapLibre su 1358×514); ora a 1 sono ~15-19
   _lodApply() {
     const g = this._g3;
     if (!g?.setSourceTileLodParams) return;
-    const k = (this._terrLevel() - 1) / 9;
-    try { g.setSourceTileLodParams(3 + k * 6.314, 1.5 + k * 1.5); } catch (e) { /* stile in rifacimento */ }
+    const k = (this._terrLevel() - 1) / 9; // 0 = livello 1, 1 = livello 10
+    try { g.setSourceTileLodParams(12 - k * 2.686, 6 - k * 3); } catch (e) { /* stile in rifacimento */ }
   }
 
   // inclinazione massima: col rilievo acceso dipende dal dettaglio (1 → 55°, 10 → 80°): più la vista è orizzontale,
@@ -9029,11 +9041,25 @@ class NavigatorPanel extends HTMLElement {
     let z = opts.zoom;
     let pitch = opts.pitch ?? g.getPitch();
     let bearing = baseBearing;
+    // In guida (keepSide) il controllo completo si fa al più una volta al secondo: nel frattempo, se il mezzo si è mosso
+    // di poco e zoom e inclinazione chiesti sono gli stessi, si riusa la correzione trovata (giro, inclinazione, zoom).
+    // Prima si rifaceva a ogni chiamata, decine o centinaia di quote lette ogni volta: col rilievo la vista andava a 1-2 fps.
+    const C = this._clrCache;
+    const now = performance.now();
+    const oc = Array.isArray(opts.center) ? opts.center : null;
+    if (opts.keepSide && C && oc && now - C.t < 1000 && Math.abs(C.z - z) < 0.05 && Math.abs(C.p - pitch) < 0.5
+      && distM([C.lat, C.lon], [oc[1], oc[0]]) < 40) {
+      const out = { ...opts, zoom: z + C.dz, pitch: C.pitch, bearing: baseBearing + C.rot };
+      delete out.keepSide;
+      return out;
+    }
+    let budget = 40; // prove (copie della telecamera) al più per chiamata: finite, si resta con la migliore trovata
     try {
       const center = ml.LngLat.convert(opts.center);
       let elev = null;
       try { elev = g.queryTerrainElevation(center); } catch (e) { /* quota del centro non pronta */ }
       const clr = (p, zz, br) => {
+        if (budget-- <= 0) return null;
         const tr = g.transform.clone();
         if (opts.padding) tr.setPadding(opts.padding);
         tr.setBearing(br);
@@ -9085,6 +9111,10 @@ class NavigatorPanel extends HTMLElement {
       pitch = opts.pitch ?? g.getPitch();
       bearing = baseBearing;
     }
+    if (opts.keepSide && oc) {
+      this._clrCache = { t: now, lat: oc[1], lon: oc[0], z: opts.zoom, p: opts.pitch ?? g.getPitch(), dz: z - opts.zoom, pitch,
+        rot: bearing - baseBearing };
+    }
     const out = { ...opts, zoom: z, pitch, bearing };
     delete out.keepSide;
     return out;
@@ -9117,7 +9147,7 @@ class NavigatorPanel extends HTMLElement {
     const cv = g.getCanvas();
     const w = cv.clientWidth;
     const h = cv.clientHeight;
-    for (let t = 0.25; t <= 1.001; t += 0.075) {
+    for (let t = 0.25; t <= 1.001; t += 0.125) {
       const ll = [cam.lng + (c.lng - cam.lng) * t, cam.lat + (c.lat - cam.lat) * t];
       try {
         const px = tr.locationToScreenPoint(NAVML.LngLat.convert(ll));
