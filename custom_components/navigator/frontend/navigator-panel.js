@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.29.4";
+const PANEL_VERSION = "1.29.5";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -6589,7 +6589,7 @@ class NavigatorPanel extends HTMLElement {
     this._g3markers = []; this._g3markKeys = null; this._g3lineSig = null; // vista 3D nuova: tutto da rifare
     // pronta appena c'è lo stile, senza aspettare i primi riquadri (con rete lenta il "load" arriva tardi)
     this._carveApplied = null; // mappa 3D nuova: la strada scavata va rimessa
-    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); this._lodApply(); });
+    this._g3ready = new Promise((ok) => { g.once("style.load", ok); g.once("load", ok); }).then(() => { this._g3ok = true; try { this._desertVeil(); } catch (e) { /* stile non pronto */ } this._carveSync(); this._radarSync(); this._smokeSync(); this._lodApply(); this._terrLight(); });
     g.on("error", (e) => console.debug("Navigator 3D:", e?.error?.message || e)); // riquadri mancanti: la vista va avanti
     // inquadratura 3D ricordata (fuori dalla guida): centro, zoom, inclinazione e rotazione, ripresa alla riapertura
     g.on("moveend", () => {
@@ -6750,6 +6750,47 @@ class NavigatorPanel extends HTMLElement {
     try { g.setSourceTileLodParams(12 - k * 2.686, 6 - k * 3); } catch (e) { /* stile in rifacimento */ }
   }
 
+  // Rilievo più leggero per la scheda grafica. MapLibre, per ogni pezzo di rilievo in vista, ridisegna in un'immagine
+  // tutti gli strati appoggiati al suolo (foto, colore del suolo, crateri, percorso, strade davanti) e la stende su una
+  // griglia: di serie l'immagine è grande il doppio del pezzo (qualityFactor 2; il pezzo è già il doppio del riquadro
+  // delle quote: col dettaglio 1-2, riquadri da 512, immagini da 2048×2048, fino a 30 in memoria) e la griglia ha 128×128
+  // quadrati (~33.000 triangoli a pezzo, 17-30 pezzi in vista).
+  // Qui: immagine grande quanto il pezzo (un quarto dei pixel da disegnare) e, col dettaglio fino a 5 (quote già
+  // morbide), griglia 64×64 (un quarto dei triangoli). Sono impostazioni interne della MapLibre copiata nel pannello
+  // (5.24): ogni setTerrain crea un rilievo nuovo con quelle di serie, quindi si riapplica dopo ogni setTerrain.
+  _terrLight() {
+    const g = this._g3, t = g?.terrain, p = g?.painter;
+    if (!t || !p) return;
+    const qf = 1, mesh = this._terrLevel() <= 5 ? 64 : 128, sig = `${qf}/${mesh}`;
+    if (t._navLight === sig) return;
+    try {
+      if (typeof t.qualityFactor !== "number" || typeof t.meshSize !== "number") return; // versione diversa della libreria
+      if (t.meshSize !== mesh) {
+        for (const k of Object.keys(t._meshCache || {})) { // griglie già pronte: si rifanno con la nuova grandezza
+          const m = t._meshCache[k];
+          try { m?.vertexBuffer?.destroy?.(); m?.indexBuffer?.destroy?.(); m?.segments?.destroy?.(); } catch (e) { /* già liberata */ }
+        }
+        t._meshCache = {};
+        t.meshSize = mesh;
+      }
+      if (t.qualityFactor !== qf) {
+        t.qualityFactor = qf;
+        // le immagini dei pezzi stanno in una riserva creata con la grandezza vecchia: se ne fa una nuova e i pezzi già
+        // disegnati si ridisegnano (i loro riferimenti puntavano alla riserva vecchia)
+        const R = p.renderToTexture;
+        if (R && R.terrain === t && typeof R.constructor === "function") {
+          const R2 = new R.constructor(p, t);
+          try { R.destruct?.(); } catch (e) { /* già liberata */ }
+          p.renderToTexture = R2;
+          for (const tile of Object.values(t.tileManager?._tiles || {})) { tile.rtt = []; tile.rttFingerprint = {}; }
+        }
+      }
+      t._navLight = sig;
+      g.triggerRepaint();
+      this._dl?.(`rilievo leggero: immagini ${t.tileManager?.tileSize * qf}px, griglia ${mesh}`);
+    } catch (e) { this._dl?.(`rilievo leggero non applicato (${e.message || e})`); }
+  }
+
   // inclinazione massima: col rilievo acceso dipende dal dettaglio (1 → 55°, 10 → 80°): più la vista è orizzontale,
   // più lontano si disegna; senza rilievo sempre 80°
   _pitchMax() {
@@ -6773,6 +6814,7 @@ class NavigatorPanel extends HTMLElement {
       g.addSource("hs", { type: "raster-dem", tiles: [NAVML?.addProtocol ? DEM_URL.replace(/^https:\/\//, "navc://") : DEM_URL], tileSize: ts, maxzoom: mz, encoding: "terrarium" });
       if (hsLayer) g.addLayer(hsLayer, before);
       if (this._terrOn()) g.setTerrain(ter || { source: "dem", exaggeration: +this._settings.terrainEx || 1.5 });
+      this._terrLight();
       this._carveApplied = -1; this._carveSync(); // strada scavata sulla sorgente nuova
       this._lodApply();
       this._dl?.(`rilievo: dettaglio ${this._terrLevel()} (quote fino allo zoom ${mz}, riquadri ${ts})`);
@@ -6807,6 +6849,7 @@ class NavigatorPanel extends HTMLElement {
     const ex = +this._settings.terrainEx || 1.5;
     if (!this._terrOn()) { if (g.getTerrain()) g.setTerrain(null); }
     else if (g.getTerrain()?.exaggeration !== ex) g.setTerrain({ source: "dem", exaggeration: ex });
+    this._terrLight();
     try { if (g.getLayer("hs")) { const v = this._terrOn() && this._hsOn() ? "visible" : "none"; if ((g.getLayoutProperty("hs", "visibility") || "visible") !== v) g.setLayoutProperty("hs", "visibility", v); } } catch (e) { /* stile in rifacimento */ }
     const want = this._settings.b3d !== false;
     if (!g.getSource("ofm")) {
@@ -7913,12 +7956,21 @@ class NavigatorPanel extends HTMLElement {
           const mcv = g3.getCanvas(), w = mcv.clientWidth, h = mcv.clientHeight, pr = self._isCarScreen() ? 1 : Math.min(2, window.devicePixelRatio || 1);
           if (self._pl3Size !== `${w}x${h}x${pr}`) { self._pl3Size = `${w}x${h}x${pr}`; r.setPixelRatio(pr); r.setSize(w, h, false); }
         }
-        r.clear();
-        if (self._settings.names3d === false || !self._pl3.size) return;
-        if (g3.getPitch() < 10) return; // proprio dall'alto le scritte in piedi non si leggono: restano le etichette della mappa
+        if (self._settings.names3d === false || !self._pl3.size || g3.getPitch() < 10) { // dall'alto le scritte in piedi
+          if (self._pl3Sig !== "") { r.clear(); self._pl3Sig = ""; } // non si leggono: restano le etichette della mappa
+          return;
+        }
         const mtx = Array.isArray(args) ? args : (args?.defaultProjectionData?.mainMatrix || args?.modelViewProjectionMatrix);
         const baseArr = tr.mercatorMatrix ? Array.from(tr.mercatorMatrix) : mtx && Array.from(mtx);
-        if (!baseArr) return;
+        if (!baseArr) { r.clear(); self._pl3Sig = null; return; }
+        // Vista ferma (stessa telecamera, stessi paesi, stessa tela): la tela dei nomi tiene il disegno di prima e non si
+        // rifà niente; la mappa si ridisegna spesso anche da ferma (radar, fumo, nuvole). Almeno una volta al secondo
+        // si rifà comunque (quote del terreno arrivate nel frattempo).
+        const nowR = performance.now();
+        const sig = `${baseArr.join(",")}|${self._pl3.size}|${self._pl3Size}`;
+        if (sig === self._pl3Sig && nowR - (self._pl3SigT || 0) < 1000) return;
+        self._pl3Sig = sig; self._pl3SigT = nowR;
+        r.clear();
         let cam;
         try { cam = ml.MercatorCoordinate.fromLngLat(tr.getCameraLngLat(), tr.getCameraAltitude()); } catch (e) { return; }
         const list = [];
@@ -7947,7 +7999,12 @@ class NavigatorPanel extends HTMLElement {
           const { p, d, dx, dy } = it;
           let elev = 0;
           try {
-            const q = g3.terrain ? g3.queryTerrainElevation([p.lon, p.lat]) : null;
+            // quota del paese letta al più ogni 2 s (non cambia: cambia solo se arrivano quote più precise o cambia il rilievo)
+            let q = null;
+            if (g3.terrain) {
+              if (p._elTer === g3.terrain && nowR - (p._elT || 0) < 2000) q = p._elQ;
+              else { q = g3.queryTerrainElevation([p.lon, p.lat]); p._elQ = q; p._elT = nowR; p._elTer = g3.terrain; }
+            }
             if (q != null && Number.isFinite(q) && Number.isFinite(tr.elevation)) elev = q - tr.elevation;
           } catch (e) { elev = 0; }
           const g0 = ml.MercatorCoordinate.fromLngLat([p.lon, p.lat], elev);
