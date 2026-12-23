@@ -434,6 +434,8 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   diventa un casuale su tutto l'archivio gestito da NaviHA, 3 brani alla volta senza ripetere quelli già sentiti. Mentre
   suona un brano l'app scarica in anticipo i 2 successivi; senza
   copertura dati la finestra della musica lascia solo ▶/⏸ (il brano già scaricato continua).
+  Con la finestra chiusa e la musica che suona, fuori dalla guida i tasti ⏸ ⏹ ⏭ stanno sotto i km/h e spariscono quando la
+  musica si ferma (in pausa restano 2 minuti, per riprendere); in guida ricompare invece la finestra, insieme alla barra in basso.
 - **Automatizza al passaggio**: tieni premuto sulla mappa → **⚡ Automatizza al passaggio**, poi tocca verso dove vai
   passando di lì (es. dal punto davanti al cancello, verso il cancello): compare la linea di passaggio con la freccia in quel
   verso. Nella finestra scegli la larghezza della linea (15 m all'inizio), il nome e cosa fare. Quando ci passi sopra nel verso della

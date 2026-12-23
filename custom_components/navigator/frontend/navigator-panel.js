@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.29.5";
+const PANEL_VERSION = "1.30.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2062,6 +2062,19 @@ const STYLE = `
     50% { background: #7a1212; box-shadow: 0 0 14px 4px rgba(211,47,47,.45); } }
   .spdbox.big { height: 110px; padding: 6px 14px 8px; border-radius: 18px; }
   .spdbox.big .u { font-size: 20px; }
+  /* tasti della musica sotto i km/h (finestra Musica nascosta, fuori dalla guida): dentro il riquadro, così lo seguono */
+  .musbar { position: absolute; left: 0; top: calc(100% + 6px); display: flex; gap: 6px; cursor: default; }
+  .musbar.up { top: auto; bottom: calc(100% + 6px); } /* riquadro in fondo allo schermo: tasti sopra */
+  .musbar.rt { left: auto; right: 0; }
+  .musbar[hidden] { display: none; }
+  .musbar button { width: 46px; height: 46px; padding: 0; border: none; border-radius: 12px; background: rgba(32,33,36,.85); color: #fff;
+    box-shadow: 0 1px 5px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .musbar button:active { background: #1a73e8; }
+  .musbar button svg { width: 28px; height: 28px; display: block; }
+  .spdbox.big .musbar { gap: 10px; top: calc(100% + 10px); }
+  .spdbox.big .musbar.up { top: auto; bottom: calc(100% + 10px); }
+  .spdbox.big .musbar button { width: 76px; height: 76px; border-radius: 16px; }
+  .spdbox.big .musbar button svg { width: 46px; height: 46px; }
   /* tasti all'arrivo: quadrati scuri come il riquadro velocità, icona grande e nome sotto; spostabili */
   .arrsq { position: absolute; z-index: 1006; width: 78px; height: 78px; padding: 4px; border: none; border-radius: 14px;
     background: rgba(32,33,36,.88); color: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.4); display: flex; flex-direction: column;
@@ -2755,7 +2768,7 @@ class NavigatorPanel extends HTMLElement {
             <div class="tf-label"><span>🚇 In galleria</span><small id="tunrem"></small></div><div class="tf-btns" id="tfbtns"></div></div>
           <div id="arrbox"></div>
           <div class="spdbox" id="spdbox" hidden title="Velocità (tieni premuto per spostarlo)"><span class="lim" id="spdlim" hidden></span><div class="v" id="spdv"></div><span class="ucol"><span class="bat" id="spdbat" hidden title="Batteria del telefono"></span><span class="u">km/h</span></span><span class="spdside"><span class="net" id="spdnet" title="Connessione dati e Home Assistant"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1.6"/></svg></span>
-            <span class="gps" id="gpscar" hidden title="GPS dell'auto (Android Auto)">🚗<b>GPS</b></span><span class="gps" id="gpsphone" title="GPS del telefono">📱<b>GPS</b></span></span></div>
+            <span class="gps" id="gpscar" hidden title="GPS dell'auto (Android Auto)">🚗<b>GPS</b></span><span class="gps" id="gpsphone" title="GPS del telefono">📱<b>GPS</b></span></span><div class="musbar" id="musbar" hidden></div></div>
           <div class="pitchctl" id="pitchctl" hidden>
             <button class="up" data-p="-15" title="Più dall'alto"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
             <button class="left" data-z="-1" title="Riduci">−</button>
@@ -2972,6 +2985,8 @@ class NavigatorPanel extends HTMLElement {
     $("pitchctl").querySelectorAll("[data-z]").forEach((b) => b.addEventListener("click", () => { if (tapOk()) this._zoomStep(+b.dataset.z); }));
     this._bindFloatDrag("pitchctl");
     this._bindFloatDrag("spdbox");
+    // tasti della musica sotto i km/h: non aprono il menu e non trascinano il riquadro
+    for (const ev of ["pointerdown", "click"]) $("musbar").addEventListener(ev, (e) => e.stopPropagation());
     // tocco sul riquadro della velocità: elenco degli add-on che non sono sulla mappa, per farli comparire
     $("spdbox").addEventListener("click", () => { if (tapOk()) this._addonMenu(); });
     $("spdbox").style.cursor = "pointer";
@@ -10429,6 +10444,7 @@ class NavigatorPanel extends HTMLElement {
     const was = !!wrap?.classList.contains("autohid");
     wrap?.classList.remove("autohid");
     if (this._dockIdxBack != null) { this._dockIdx = this._dockIdxBack; this._dockIdxBack = null; }
+    if (was && this._nav && this._isGuida() && this._musReopen()) this._renderAddons(); // era chiusa: torna con la barra
     // in guida, con la musica che suona: ricompare sempre la sua finestra, nel blocco attaccato alla barra (se era stata
     // staccata torna nel blocco)
     const mu = was && this._nav && this._isGuida() ? [...wrap.querySelectorAll(".addwin")].find((w) => w._media && w._playing) : null;
@@ -10673,7 +10689,7 @@ class NavigatorPanel extends HTMLElement {
         ph.title = idle ? "GPS del telefono in pausa: si usa quello dell'auto" : "GPS del telefono";
       }
     };
-    this._netT = setInterval(() => { upd(); gps(); this._applyBright(); }, 1500);
+    this._netT = setInterval(() => { upd(); gps(); this._applyBright(); this._musBar(); }, 1500);
     upd(); gps();
   }
 
@@ -13343,14 +13359,20 @@ class NavigatorPanel extends HTMLElement {
     if (!wrap) return;
     this._closedSet();
     const view = this._3d ? "3d" : "2d";
+    const guida0 = this._addonGuida;
     this._addonGuida = !!(this._nav && this._isGuida());
+    // guida appena partita: con la musica che suona la sua finestra, se era chiusa, compare con la barra in basso; finita
+    // la guida torna chiusa
+    if (!this._addonGuida) this._musTemp = null;
+    else if (!guida0) this._musReopen();
+    const closed = (a) => this._addonClosed.has(a.id) && !this._musTemp?.has(a.id);
     // la finestra Telefono esiste solo nell'app NaviHA (Android): nel browser non compare proprio
     const noPhone = (a) => a.window?.kind === "phone" && !this._phoneOk();
-    const want = (this._addons || []).filter((a) => a.enabled && a.window.views.includes(view) && !this._addonClosed.has(a.id)
+    const want = (this._addons || []).filter((a) => a.enabled && a.window.views.includes(view) && !closed(a)
       && this._addonHere(a) && !noPhone(a));
     // registro (debug): perché un add-on c'è o non c'è
     const why = (this._addons || []).map((a) => `${a.id}: ${!a.enabled ? "spento" : !a.window.views.includes(view) ? `non previsto in ${view}`
-      : this._addonClosed.has(a.id) ? "chiuso col tocco" : noPhone(a) ? "solo nell'app NaviHA" : !this._addonHere(a) ? `solo ${a.where === "guida" ? "in guida" : "in pianificazione"}` : "mostrato"}`).join(" · ");
+      : closed(a) ? "chiuso col tocco" : noPhone(a) ? "solo nell'app NaviHA" : !this._addonHere(a) ? `solo ${a.where === "guida" ? "in guida" : "in pianificazione"}` : "mostrato"}`).join(" · ");
     if (why !== this._whyLast) { this._whyLast = why; this._alog(`finestre (${view}, ${this._addonGuida ? "guida" : "pianificazione"}): ${why || "nessun add-on"}`); }
     const ids = new Set(want.map((a) => `addon-${a.id}`));
     wrap.querySelectorAll(".addwin").forEach((el) => {
@@ -13365,6 +13387,11 @@ class NavigatorPanel extends HTMLElement {
       el = document.createElement("div");
       el.className = "addwin"; el.id = id; el._sig = sig;
       el._media = (w.buttons || []).some((x) => /^media_player\./.test(x?.service || "")); // finestra di un lettore musicale
+      if (el._media) { // riaperta: ricorda le radio in ciclo e l'ultima scelta (servono anche ai tasti sotto i km/h)
+        const old = (this._musEl ||= {})[a.id];
+        if (old) { el._cyc = old._cyc; el._last = old._last; }
+        this._musEl[a.id] = el;
+      }
       el.title = `${a.name} (tieni premuto per spostarla)`;
       el.style.top = `${120 + i * 30}px`;
       if (w.kind === "phone") { this._phoneWin(a, el); this._addonMount(wrap, el, a, id, () => {}); return; }
@@ -13543,9 +13570,87 @@ class NavigatorPanel extends HTMLElement {
       }
       this._addonMount(wrap, el, a, id, load);
     });
+    if (this._musTemp?.size) { // finestra della musica appena riaperta in guida: nel blocco si vede lei
+      const free = this._addonFree();
+      const ws = [...wrap.querySelectorAll(".addwin")].filter((w) => !free.has(w.id.slice(6)));
+      const k = ws.findIndex((w) => this._musTemp.has(w.id.slice(6)) && !w._musShown);
+      if (k >= 0) { ws[k]._musShown = true; this._dockIdx = k; }
+    }
     this._syncDock();
     if (this._nav) this._placePitchCtl();
     this._addonBackground();
+    this._musBar();
+  }
+
+  // ---------------------------------------------------------------- musica con la finestra nascosta
+  // lettore di un add-on musicale: stato vero (quello dell'app, se è il lettore di questo telefono); null se non è musica
+  _musState(a) {
+    const u = a.window?.image || "";
+    if (!u.startsWith("entity:") || !(a.window.buttons || []).some((b) => /^media_player\./.test(b?.service || ""))) return null;
+    const eid = this._addonFill(u.slice(7), this._addonVarsA(a));
+    const st = this._maNavi(eid) || this._hass?.states?.[eid];
+    try {
+      const id = st?.attributes?.naviha_id;
+      if (id && id === window.NaviHAApp?.playerId?.() && this._appPlayer?.state) return this._appPlayer.state;
+    } catch (e) { /* app vecchia */ }
+    return st?.state || "";
+  }
+
+  // in guida: finestre della musica chiuse da riaprire insieme alla barra in basso, se la musica suona (solo per adesso:
+  // finita la guida, o toccandole, tornano chiuse). true se ce n'è una nuova
+  _musReopen() {
+    let add = false;
+    for (const a of this._addons || []) {
+      if (!a.enabled || !this._closedSet().has(a.id) || this._musTemp?.has(a.id)) continue;
+      if (!["playing", "buffering"].includes(this._musState(a))) continue;
+      (this._musTemp ||= new Set()).add(a.id); add = true;
+    }
+    return add;
+  }
+
+  // fuori dalla guida, con la musica che suona e la sua finestra nascosta: pausa, stop e successivo sotto i km/h. Fermata
+  // la musica spariscono; in pausa restano 2 minuti con ▶, per riprendere da lì (lo stop li toglie subito)
+  _musBar() {
+    const bar = this.$?.("musbar"), box = this.$?.("spdbox"), wrap = this.$?.("mapwrap");
+    if (!bar || !box || !wrap) return;
+    const now = Date.now(), M = (this._musSeen ||= {});
+    let a = null, playing = false;
+    if (!this._nav) for (const x of this._addons || []) {
+      if (!x.enabled) continue;
+      const st = this._musState(x);
+      if (st == null) continue;
+      const m = (M[x.id] ||= { play: 0, stop: 0 });
+      if (this.$(`addon-${x.id}`)) { m.play = 0; continue; } // finestra visibile: ha già i suoi tasti
+      const on = ["playing", "buffering"].includes(st);
+      if (on && now - m.stop < 4000) continue; // stop appena premuto: il lettore ci mette un attimo
+      if (on) m.play = now;
+      // fra un brano e l'altro il lettore può risultare fermo per un attimo
+      if (on || now - m.play < (st === "paused" ? 120000 : 3000)) { a = x; playing = on || st !== "paused"; break; }
+    }
+    if (!a) { bar.hidden = true; bar.dataset.sig = ""; return; }
+    // senza rete solo ⏸/▶, come nella finestra della musica
+    const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
+    const find = (re) => (a.window.buttons || []).findIndex((b) => re.test(b?.service || ""));
+    const want = [["pp", find(/\.media_play(_pause)?$/), playing ? "pause" : "play", playing ? "Pausa" : "Play"]];
+    if (!offline) want.push(["stop", find(/\.media_stop$/), "stop", "Stop"], ["next", find(/\.media_next_track$/), "next", "Successivo"]);
+    const btns = want.filter((w) => w[1] >= 0);
+    const sig = `${a.id}|${btns.map((w) => w[2]).join(",")}`;
+    if (bar.dataset.sig !== sig) {
+      bar.dataset.sig = sig;
+      bar.innerHTML = btns.map(([k, i, ic, t]) => `<button data-k="${k}" data-b="${i}" title="${t}" aria-label="${t}">${ADDON_ICONS(ic)}</button>`).join("");
+      bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+        const m = M[a.id];
+        if (b.dataset.k === "stop") { m.play = 0; m.stop = Date.now(); } else m.stop = 0;
+        this._addonButton(a, this._musEl?.[a.id] || {}, a.window.buttons[+b.dataset.b]);
+        this._musBar();
+      }));
+    }
+    bar.hidden = !btns.length;
+    // riquadro spostato in fondo o a destra: i tasti dal lato dove c'è posto
+    if (box.hidden || bar.hidden) return;
+    const sc = this._floatScale("spdbox");
+    bar.classList.toggle("up", box.offsetTop + (box.offsetHeight + bar.offsetHeight + 12) * sc > wrap.clientHeight);
+    bar.classList.toggle("rt", box.offsetLeft + bar.offsetWidth * sc > wrap.clientWidth - 4);
   }
 
   // tocchi della finestra di un add-on (chiusura, spostamento) e aggiunta alla mappa: uguale per ogni tipo di finestra
@@ -14440,7 +14545,7 @@ class NavigatorPanel extends HTMLElement {
     this._closedSet();
     const view = this._3d ? "3d" : "2d";
     const list = (this._addons || []).filter((a) => a.window.views.includes(view) && this._addonHere(a)
-      && (!a.enabled || this._addonClosed.has(a.id)));
+      && (!a.enabled || this._addonClosed.has(a.id)) && !this._musTemp?.has(a.id));
     menu = document.createElement("div");
     menu.id = "addmenu"; menu.className = "addmenu";
     const guida = !!(this._nav && this._isGuida());
@@ -15715,6 +15820,7 @@ class NavigatorPanel extends HTMLElement {
       try { this._randTick(); } catch (e) { /* niente */ }
       this._coverPrefetch();
       this.$?.("mapwrap")?.querySelectorAll(".addwin").forEach((el) => el._entityTick?.());
+      this._musBar();
     }, 400);
   }
 
@@ -15735,10 +15841,12 @@ class NavigatorPanel extends HTMLElement {
     }
     // "close": si chiude fino al prossimo avvio (o a "Mostra di nuovo" nelle impostazioni)
     this._addonClosed.add(a.id);
+    this._musTemp?.delete(a.id);
     this._addonSetFree(a.id, false);
     clearInterval(el._timer);
     el.remove();
     this._syncDock(); // ultimo add-on chiuso in guida: barra e croce tornano separate
+    this._musBar(); // musica che suona: i suoi tasti passano sotto i km/h
     if (this._nav) this._placePitchCtl();
   }
 
