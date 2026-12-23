@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.29.3";
+const PANEL_VERSION = "1.29.4";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -4972,20 +4972,43 @@ class NavigatorPanel extends HTMLElement {
     return rt;
   }
 
-  // punto del percorso più vicino alla posizione: prima vicino all'ultimo, poi su tutto il percorso
-  _snap(rt, pos, from) {
+  // punto del percorso più vicino alla posizione: prima vicino all'ultimo, poi su tutto il percorso.
+  // Quando più tratti del percorso passano sulla stessa strada (andata e ritorno dopo un'inversione, tornanti vicini) si
+  // sceglie fra quelli quasi alla stessa distanza (entro 15 m dal più vicino): con la direzione di marcia nota (hd, gradi)
+  // quelli nel tuo verso, e fra questi il più vicino, lungo il percorso, al punto di prima. Prima vinceva il tratto più
+  // vicino di pochi centimetri: si saltava sul ritorno, il mezzo si girava e sembrava andare in retromarcia, e il
+  // "contromano" scattava e si spegneva di continuo senza mai ricalcolare.
+  _snap(rt, pos, from, hd = null) {
     const sh = rt.shape;
-    const best = { dist: Infinity, idx: 0, t: 0 };
+    const c = rt._cum;
+    let min = Infinity;
+    let segs = [];
     const scan = (a, b) => {
       for (let i = Math.max(0, a); i < Math.min(sh.length - 1, b); i++) {
         const r = segDist(pos, sh[i], sh[i + 1]);
-        if (r.dist < best.dist) Object.assign(best, r, { idx: i });
+        if (r.dist < min) min = r.dist;
+        segs.push({ dist: r.dist, t: r.t, idx: i });
       }
     };
     scan(from - 30, from + 1500);
-    if (best.dist > 60) scan(0, sh.length);
+    if (min > 60) { min = Infinity; segs = []; scan(0, sh.length); }
+    const best = { dist: Infinity, idx: 0, t: 0 };
+    // candidati: i minimi locali della distanza (uno per ogni passaggio del percorso vicino a te, non i tratti accanto
+    // dello stesso passaggio) quasi alla stessa distanza del più vicino
+    let pool = segs.filter((k, n) => k.dist <= min + 15 && (n === 0 || segs[n - 1].dist >= k.dist)
+      && (n === segs.length - 1 || segs[n + 1].dist > k.dist));
+    if (pool.length > 1 && Number.isFinite(hd)) {
+      const same = pool.filter((k) => Math.abs(((((bearing(sh[k.idx], sh[k.idx + 1]) - hd) % 360) + 540) % 360) - 180) < 90);
+      if (same.length) pool = same;
+    }
+    if (pool.length) {
+      const ref = c ? c[Math.max(0, Math.min(from, c.length - 1))] : 0;
+      const at = (k) => (c ? c[k.idx] + k.t * ((c[k.idx + 1] ?? c[k.idx]) - c[k.idx]) : k.idx);
+      // il più vicino lungo il percorso al punto di prima (un po' di preferenza per i tratti davanti)
+      const score = (k) => { const d = at(k) - ref; return d >= 0 ? d : -d * 2; };
+      Object.assign(best, pool.reduce((a, k) => (score(k) < score(a) ? k : a)));
+    }
     if (sh.length === 1) best.dist = distM([pos.lat, pos.lon], sh[0]);
-    const c = rt._cum;
     best.along = c[best.idx] + best.t * ((c[best.idx + 1] ?? c[best.idx]) - c[best.idx]);
     return best;
   }
@@ -5019,7 +5042,10 @@ class NavigatorPanel extends HTMLElement {
     this._tripPoint(fix);
 
     const rt = this._geom(this._result.routes[this._sel]);
-    const snap = this._snap(rt, fix, nav.idx);
+    // direzione di marcia (solo in movimento): sceglie il tratto giusto dove andata e ritorno passano sulla stessa strada
+    const hdSnap = (nav.speed || 0) > 2.5
+      ? (fix.heading != null && !Number.isNaN(fix.heading) && (fix.speed || 0) > 2 ? fix.heading : nav.heading) : null;
+    const snap = this._snap(rt, fix, nav.idx, hdSnap);
     const slow = this._mode === "piedi" || this._mode === "bici";
     // tolleranza: strada + imprecisione del GPS
     const limit = (slow ? 30 : 45) + Math.min(fix.acc || 0, 80);
