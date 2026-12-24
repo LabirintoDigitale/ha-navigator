@@ -232,6 +232,10 @@ Con un percorso calcolato premi **▶ Parti** (sulla mappa o nella sezione *Navi
 **ruota con la direzione di marcia** (avanti è sempre in alto, la destra è la destra del veicolo). Il veicolo, visto dall'alto,
 cambia col mezzo scelto (fuoristrada, moto, bicicletta o persona a piedi) e sta nel terzo basso dello schermo per vedere la strada davanti.
 
+**Tenendo premuto ▶ Parti** (mezzo secondo) compaiono tre tasti: **🏠 Naviga verso casa**, **★ Naviga verso…** (l'elenco dei
+preferiti, a caratteri grandi: si scorre col dito e toccandone uno la guida parte subito) e **✕ Annulla**. Sullo schermo di
+Android Auto il tocco prolungato non arriva all'app: lì vale solo il tocco breve.
+
 La **barra in basso** contiene tempo, km e orario di arrivo e, sotto, **◎** (centra sulla tua posizione), **🔎** (nelle
 vicinanze), **3D** e **■ Ferma**, che chiude la navigazione e torna alla vista normale. Il **tipo di mappa** (stradale,
 topografica, scura, satellite, escursionistica, Luna, Marte, deserto) si cambia dal menu dei km/h. La mappa si può anche trascinare col mouse o con un dito e ingrandire con due dita:

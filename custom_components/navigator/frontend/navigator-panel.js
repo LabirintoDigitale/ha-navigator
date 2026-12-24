@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.30.1";
+const PANEL_VERSION = "1.31.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1694,7 +1694,8 @@ const STYLE = `
   /* ▶ Parti: grande in basso al centro, il tasto principale */
   .partibig { position: absolute; z-index: 1000; left: 50%; transform: translateX(-50%); bottom: calc(24px + var(--nvb, 0px));
     border: none; border-radius: 16px; padding: 0 34px; height: 54px; font-size: 19px; font-weight: 700; white-space: nowrap;
-    background: #0b6e3a; color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.45); cursor: pointer; }
+    background: #0b6e3a; color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.45); cursor: pointer;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .partibig[hidden] { display: none; }
   .main.guida .partibig { display: none; }
   :host(.carscr) .partibig { height: 64px; font-size: 24px; padding: 0 44px; }
@@ -1782,7 +1783,7 @@ const STYLE = `
     .navbot select { flex: 1; min-width: 0; max-width: none; }
   }
   /* "Dove vai?": partito senza percorso, mete probabili (preferiti, viaggi in archivio) */
-  .adpop { position: absolute; z-index: 1003; left: 10px; right: 10px; top: 10px; max-width: 420px; margin: 0 auto;
+  .adpop { position: absolute; z-index: 1003; left: 10px; right: 10px; top: 10px; max-width: 520px; margin: 0 auto;
     background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 12px;
     box-shadow: 0 4px 18px rgba(0,0,0,.4); padding: 8px 10px; }
   .adpop[hidden] { display: none; }
@@ -1802,29 +1803,43 @@ const STYLE = `
   .revoff .go.pw { background: #c62828; display: flex; align-items: center; gap: 10px; }
   .revoff .go.pw svg { width: 30px; height: 30px; }
   .revoff .cd { color: #fff; font: 600 12px sans-serif; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 8px; }
-  /* schermo dell'auto: più grande, da toccare col dito */
+  /* elenchi delle mete (preferiti, mete probabili, tappa intermedia): nomi grandi, da leggere al volo; se non ci stanno
+     si scorrono col dito, e toccando una voce si parte */
+  .adpop:not([hidden]) { display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100% - 20px); }
+  .adpop .adh { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; flex: none; }
+  .adpop .adh span { flex: 1; }
+  .adpop .adh button { border: none; background: var(--secondary-background-color, #eee); color: var(--primary-text-color, #212121); width: 48px; height: 44px;
+    border-radius: 10px; font-size: 20px; padding: 0; flex: none; cursor: pointer; }
+  .adpop .adl { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-top: 6px; touch-action: pan-y; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; }
+  .adpop .adi { display: flex; align-items: center; gap: 12px; padding: 13px 8px; min-height: 34px; cursor: pointer; font-size: 24px; }
+  .adpop .adi + .adi { border-top: 1px solid var(--divider-color, #e0e0e0); }
+  .adpop .adi:active { background: rgba(3,169,244,.18); }
+  .adpop .adi.sel { background: rgba(3,169,244,.15); outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 8px; }
+  .adpop .adi .nm { flex: 1; min-width: 0; font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .adpop .adi small { color: var(--secondary-text-color, #727272); white-space: nowrap; font-size: 16px; }
+  .adpop .adno { padding: 16px 8px; font-size: 18px; line-height: 1.35; }
+  /* schermo dell'auto e riquadri al centro */
   .adpop.big { max-width: 560px; top: 50%; transform: translateY(-50%); padding: 12px 14px; }
   .adpop.big .adh { font-size: 22px; }
   .adpop.big .adh button { width: 60px; height: 52px; font-size: 24px; }
-  .adpop.big .adl { max-height: 300px; }
-  .adpop.big .adi { font-size: 20px; padding: 12px 10px; }
   .adpop.big .adi .vs { width: 44px; height: 44px; flex: none; }
   .adpop.big .adi .vs svg { width: 44px; height: 44px; }
   /* schermo dell'auto: a tutta altezza (dentro i margini di Android Auto), elenco che riempie lo spazio */
-  .adpop.tall { top: calc(10px + var(--nvt, 0px)); bottom: calc(10px + var(--nvb, 0px)); transform: none; max-width: 640px;
-    display: flex; flex-direction: column; }
-  .adpop.tall .adl { flex: 1; min-height: 0; max-height: none; }
-  .adpop.tall .adi { font-size: 24px; padding: 16px 12px; }
-  .adpop.tall .adi small { font-size: 17px; }
-  .adpop .adh { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 15px; }
-  .adpop .adh span { flex: 1; }
-  .adpop .adh button { border: none; background: var(--secondary-background-color, #eee); color: var(--primary-text-color, #212121); width: 36px; height: 32px;
-    border-radius: 8px; font-size: 16px; padding: 0; }
-  .adpop .adl { max-height: 168px; overflow-y: auto; margin-top: 6px; scroll-behavior: smooth; }
-  .adpop .adi { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 8px; cursor: pointer; font-size: 14px; }
-  .adpop .adi.sel { background: rgba(3,169,244,.15); outline: 2px solid var(--primary-color); }
-  .adpop .adi .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .adpop .adi small { color: var(--secondary-text-color, #727272); white-space: nowrap; }
+  .adpop.tall { top: calc(10px + var(--nvt, 0px)); bottom: calc(10px + var(--nvb, 0px)); transform: none; max-width: 640px; max-height: none; }
+  .adpop.tall .adl { flex: 1; }
+  .adpop.tall .adi { font-size: 28px; padding: 16px 12px; }
+  .adpop.tall .adi small { font-size: 19px; }
+  /* "Naviga verso": al centro di tutto lo schermo (sul telefono la mappa è solo metà pagina) */
+  .adpop.topop { position: fixed; z-index: 2000; max-height: calc(100vh - 90px); max-height: calc(100dvh - 90px); }
+  /* ▶ Parti tenuto premuto: tre tasti uguali, sopra il tasto */
+  .gomenu { position: absolute; z-index: 1004; left: 50%; transform: translateX(-50%); bottom: calc(90px + var(--nvb, 0px));
+    width: min(330px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 10px; }
+  .gomenu[hidden] { display: none; }
+  .gomenu button { width: 100%; height: 62px; border: none; border-radius: 16px; padding: 0 12px; color: #fff; background: #1a73e8;
+    font: 700 21px sans-serif; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.45); cursor: pointer; }
+  .gomenu button.no { background: #c62828; }
   .navpop { position: absolute; z-index: 1002; left: 50%; top: 38%; transform: translate(-50%, -50%); min-width: 230px; max-width: 85%;
     background: rgba(33,33,33,.94); color: #fff; padding: 16px 20px; border-radius: 14px; text-align: center; font-size: 16px;
     box-shadow: 0 4px 18px rgba(0,0,0,.4); }
@@ -2828,6 +2843,8 @@ class NavigatorPanel extends HTMLElement {
             </div>
           </div>
           <button id="modebtn" class="mode go partibig" hidden>▶ Parti</button>
+          <div class="gomenu" id="gomenu" hidden></div>
+          <div class="adpop big topop" id="topop" hidden></div>
         </div>
       </div>`;
     const $ = (id) => root.getElementById(id);
@@ -3032,7 +3049,7 @@ class NavigatorPanel extends HTMLElement {
       if (!this._nav) { this._locate(true); return; }
       this._recenter(); // in navigazione: torna a seguire la posizione
     });
-    $("modebtn").addEventListener("click", () => this._toggleView());
+    this._bindGoBtn($("modebtn"));
     $("settingsbtn").addEventListener("click", () => this._openSettings());
     try { window.speechSynthesis?.addEventListener?.("voiceschanged", () => { if (!this.$("setwrap").hidden) this._openSettings(); }); } catch (e) { /* nessuna voce */ }
     $("fit").addEventListener("click", () => this._fit());
@@ -3391,7 +3408,7 @@ class NavigatorPanel extends HTMLElement {
   // Senza percorso impostato, dopo 400 m dalla posizione di partenza compare un riquadro con le mete probabili:
   // preferiti, destinazioni recenti e arrivi dei viaggi in archivio verso cui ti stai davvero avvicinando (confronto con
   // la posizione di ~1,5 km fa). Le mete che la strada smette di avvicinare spariscono; senza mete il riquadro si nasconde.
-  // Frecce su/giù per scegliere, tocco o "Vai" per partire, ✕ per chiuderlo fino alla prossima sosta.
+  // Si scorre col dito, un tocco sulla meta e si parte, ✕ per chiuderlo fino alla prossima sosta.
 
   // GPS di questo dispositivo anche senza guida (solo sul telefono: NaviHA o app Companion), per accorgersi della partenza
   _idleWatchSync() {
@@ -3655,39 +3672,110 @@ class NavigatorPanel extends HTMLElement {
     const el = this.$("adpop");
     if (!el) return;
     const ad = this._ad;
+    // elenco appena toccato o in scorrimento: non si ridisegna sotto il dito a ogni posizione
+    if (!el.hidden && Date.now() - (ad.touchAt || 0) < 8000) return;
     if (!list.length) { el.hidden = true; return; }
-    // la meta scelta con le frecce resta scelta finché c'è
-    const keep = ad.selKey && list.findIndex((x) => `${x.lat},${x.lon}` === ad.selKey);
-    ad.sel = keep >= 0 ? keep : 0;
-    ad.list = list;
-    const draw = () => {
-      el.innerHTML = `<div class="adh">📍 <span>Seleziona destinazione</span>
-          <button data-ad="up" title="Su">▲</button><button data-ad="down" title="Giù">▼</button><button data-ad="x" title="Chiudi">✕</button></div>
-        <div class="adl">${ad.list.map((x, i) => `<div class="adi${i === ad.sel ? " sel" : ""}" data-i="${i}"><span>${esc(x.ico)}</span>
-          <span class="nm">${esc(x.name)}</span><small>${esc(x.kind)} · ${fmtKm(x.d / 1000)}</small></div>`).join("")}</div>`;
-      el.querySelector('[data-ad="x"]').onclick = () => { ad.closed = true; el.hidden = true; };
-      el.querySelector('[data-ad="up"]').onclick = () => move(-1);
-      el.querySelector('[data-ad="down"]').onclick = () => move(1);
-      el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => this._autoDestGo(ad.list[+it.dataset.i]); });
-      el.querySelector(".adi.sel")?.scrollIntoView({ block: "nearest" });
-    };
-    // sparisce da solo dopo 20 s (come ✕: fino alla prossima sosta); toccando ▲▼ il tempo riparte
+    // sparisce da solo dopo 20 s (come ✕: fino alla prossima sosta); toccando o scorrendo l'elenco il tempo riparte
     const arm = () => {
       clearTimeout(ad.hideT);
       ad.hideT = setTimeout(() => { if (this._ad === ad) { ad.closed = true; el.hidden = true; } }, 20000);
     };
-    const move = (d) => {
-      ad.sel = (ad.sel + d + ad.list.length) % ad.list.length;
-      ad.selKey = `${ad.list[ad.sel].lat},${ad.list[ad.sel].lon}`;
-      draw();
-      arm();
-    };
-    draw();
+    const top = el.hidden ? 0 : el.querySelector(".adl")?.scrollTop || 0;
+    el.innerHTML = `<div class="adh">📍 <span>Seleziona destinazione</span><button data-ad="x" title="Chiudi">✕</button></div>
+      <div class="adl">${this._destRows(list)}</div>`;
+    el.querySelector('[data-ad="x"]').onclick = () => { ad.closed = true; el.hidden = true; };
+    el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => this._autoDestGo(list[+it.dataset.i]); });
+    el.onpointerdown = el.onwheel = () => { ad.touchAt = Date.now(); arm(); };
     // schermo dell'auto: a tutta altezza, voci grandi da toccare col dito
     const car = this._isCarScreen();
     el.classList.toggle("big", car); el.classList.toggle("tall", car);
     if (el.hidden || !ad.hideT) arm();
     el.hidden = false;
+    el.querySelector(".adl").scrollTop = top;
+  }
+
+  // voci di un elenco di mete: solo icona, nome (grande) e distanza
+  _destRows(list) {
+    return list.map((x, i) => `<div class="adi" data-i="${i}"><span>${esc(x.ico || x.icon || "★")}</span>
+      <span class="nm">${esc(x.name)}</span>${x.d != null ? `<small>${fmtKm(x.d / 1000)}</small>` : ""}</div>`).join("");
+  }
+
+  // ----------------------------------------------------------------- ▶ Parti tenuto premuto
+
+  // tocco breve: parte la guida del percorso; tenuto premuto (circa mezzo secondo): Naviga verso casa / Naviga verso / Annulla
+  _bindGoBtn(b) {
+    let t = null, start = null, held = false;
+    const cancel = () => { clearTimeout(t); t = null; };
+    b.addEventListener("pointerdown", (e) => {
+      cancel();
+      held = false;
+      if (e.button > 0) return;
+      start = { x: e.clientX, y: e.clientY };
+      t = setTimeout(() => {
+        t = null;
+        held = true; // il clic che arriva al rilascio non deve far partire la guida
+        try { window.navigator.vibrate?.(25); } catch (err) { /* niente vibrazione */ }
+        this._goMenu();
+      }, 550);
+    });
+    b.addEventListener("pointermove", (e) => { if (t && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 20) cancel(); });
+    for (const k of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(k, cancel);
+    b.addEventListener("contextmenu", (e) => e.preventDefault()); // tocco lungo del telefono: niente menu di sistema
+    b.addEventListener("click", () => {
+      if (held) { held = false; return; }
+      this._toggleView();
+    });
+  }
+
+  _goMenu() {
+    const el = this.$("gomenu");
+    if (!el || this._nav) return;
+    this._revoffHide(); // "Naviga inverso" partirebbe da solo mentre si sceglie
+    this._autoDestHide();
+    el.innerHTML = `<button data-g="home">🏠 Naviga verso casa</button><button data-g="to">★ Naviga verso…</button>
+      <button data-g="x" class="no">✕ Annulla</button>`;
+    el.querySelector('[data-g="home"]').onclick = () => this._goTo(this._homePoint());
+    el.querySelector('[data-g="to"]').onclick = () => this._goList();
+    el.querySelector('[data-g="x"]').onclick = () => this._goHide();
+    el.hidden = false;
+  }
+
+  // "Naviga verso": l'elenco dei preferiti; toccandone uno la guida parte
+  _goList() {
+    this._goHide();
+    const el = this.$("topop");
+    const me = this._me;
+    const list = (this._info?.favorites || []).filter((f) => f.lat != null && f.lon != null)
+      .map((f) => ({ ...f, d: me ? distM([me.lat, me.lon], [f.lat, f.lon]) : null }));
+    el.innerHTML = `<div class="adh">★ <span>Naviga verso</span><button data-g="x" title="Annulla">✕</button></div>
+      <div class="adl">${list.length ? this._destRows(list)
+        : `<div class="adno">Nessun preferito: cerca un luogo o tieni premuto sulla mappa e tocca ★.</div>`}</div>`;
+    el.querySelector('[data-g="x"]').onclick = () => this._goHide();
+    el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => this._goTo(list[+it.dataset.i]); });
+    el.hidden = false;
+    el.querySelector(".adl").scrollTop = 0;
+  }
+
+  _goHide() {
+    for (const id of ["gomenu", "topop"]) { const el = this.$(id); if (el) el.hidden = true; }
+  }
+
+  // da dove sei alla meta scelta: percorso e guida subito, con la stessa fonte della posizione del tasto Parti
+  async _goTo(p) {
+    this._goHide();
+    if (this._nav) return;
+    if (this._me && distM([this._me.lat, this._me.lon], [p.lat, p.lon]) < 50) { this._msg(`Sei già qui: ${p.name}`); return; }
+    this._unlockAudio(); // il tocco è adesso: dopo il calcolo il browser potrebbe non far più suonare la voce
+    const pt = { name: p.name, address: p.address || "", lat: p.lat, lon: p.lon };
+    this._points = [this._mePoint(), pt];
+    this._itinOn = false;
+    this._excluded = []; this._blocked = [];
+    this._afterPointsChange(false);
+    this._msg(`Calcolo il percorso verso ${p.name}…`);
+    await this._compute(true);
+    if (this._nav || this._points[this._points.length - 1] !== pt) return; // nel frattempo è stato scelto altro
+    if (this._result) this._startNav(this._meSource() || "gps");
+    else this._msg(this._error || "Percorso non trovato");
   }
 
   // meta scelta: partenza da qui, percorso e guida subito (stai già guidando)
@@ -4867,6 +4955,7 @@ class NavigatorPanel extends HTMLElement {
         points: this._points.filter(Boolean).map((p) => ({ name: p.name || "", address: p.address || "", lat: p.lat, lon: p.lon })) }));
     } catch (e) { /* storage non disponibile */ }
     this._revoffHide();
+    this._goHide();
     this._nav = { source, follow: true, idx: 0, passed: 0, offSince: null, offCount: 0, rerouting: false, lastReroute: 0,
       lastKey: null, fix: null, arrived: false, view: "guida", dir: null };
     this._idleWatchSync(); // in guida il GPS lo segue la guida
@@ -6054,8 +6143,7 @@ class NavigatorPanel extends HTMLElement {
     const dest = ahead[ahead.length - 1];
     let left = 10;
     el.innerHTML = `<div class="adh">➕ <span>Aggiungo una tappa intermedia?</span><button data-ta="x" title="No, ricalcola">✕</button></div>
-      <div class="adl">${list.map((x, i) => `<div class="adi" data-i="${i}"><span>${esc(x.icon || "★")}</span>
-        <span class="nm">${esc(x.name)}</span><small>${fmtKm(x.d / 1000)}</small></div>`).join("")}</div>
+      <div class="adl">${this._destRows(list)}</div>
       <div class="tacd">Altrimenti ricalcolo verso ${esc(dest?.name || "la meta")} fra <b>${left}</b> s</div>`;
     el.classList.toggle("tall", false);
     el.hidden = false;
@@ -6077,6 +6165,7 @@ class NavigatorPanel extends HTMLElement {
       if (b) b.textContent = String(left);
       if (left <= 0) done(null);
     }, 1000);
+    el.onpointerdown = el.onwheel = () => { left = 10; }; // si sta scorrendo l'elenco: il tempo riparte
     el.querySelector('[data-ta="x"]').onclick = () => done(null);
     el.querySelectorAll(".adi").forEach((it) => { it.onclick = () => done(list[+it.dataset.i]); });
   }
@@ -13759,8 +13848,8 @@ class NavigatorPanel extends HTMLElement {
     const A = window.NaviHAApp;
     if (typeof A?.setDragOrigin !== "function") return;
     const root = this.shadowRoot;
-    // il più in alto fra quelli aperti: elenco di un add-on, menu dei km/h, pannello delle destinazioni
-    const cand = [root.querySelector("#aqueue .aql"), root.querySelector("#alpfull .all"), this.$?.("addmenu"),
+    // il più in alto fra quelli aperti: elenco delle mete, elenco di un add-on, menu dei km/h, pannello delle destinazioni
+    const cand = [...["topop", "tapop", "adpop", "vehpop"].map((id) => root.querySelector(`#${id} .adl`)), root.querySelector("#aqueue .aql"), root.querySelector("#alpfull .all"), this.$?.("addmenu"),
       this.classList.contains("sideopen") ? root.querySelector(".main .side") : null].find((x) => x && x.offsetParent !== null);
     let fx = -1, fy = -1;
     if (cand) {
