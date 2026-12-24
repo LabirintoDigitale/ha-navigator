@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.30.0";
+const PANEL_VERSION = "1.30.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -364,6 +364,29 @@ function loadMaplibre() {
             return { data: await blob.arrayBuffer() };
           });
         } catch (e) { /* senza protocolli: Luna senza crateri in 3D */ }
+        // Segnaposto (svolte, punti, meteo, targa…) col rilievo acceso: per sapere se ognuno è nascosto da una montagna
+        // MapLibre legge un pixel dalla scheda grafica (readPixels sulla profondità), e lo fa per OGNI segnaposto a ogni
+        // spostamento; in guida la telecamera si sposta a ogni fotogramma (e ogni jumpTo fa anche "moveend", che salta
+        // la sua pausa di 100 ms). Ogni lettura ferma il telefono finché la scheda grafica non ha finito tutto il disegno:
+        // con ~60 segnaposto in guida la vista andava a 1 fps (24/12). Qui si fa come senza rilievo: nascosto solo oltre
+        // l'orizzonte, altrimenti visibile anche dietro una montagna.
+        try {
+          const MP = NAVML.Marker?.prototype;
+          if (MP && typeof MP._updateOpacity === "function" && !MP._navNoDepth) {
+            MP._navNoDepth = true;
+            MP._updateOpacity = function () {
+              const m = this._map;
+              if (!m || !this._element) return;
+              let occl = false;
+              try { occl = !!m.transform.isLocationOccluded(this._lngLat); } catch (e) { occl = false; }
+              const op = occl ? this._opacityWhenCovered : this._opacity;
+              if (op != null && this._element.style.opacity !== op) {
+                this._element.style.opacity = op;
+                this._element.classList.toggle("maplibregl-marker-covered", occl);
+              }
+            };
+          }
+        } catch (e) { /* versione diversa della libreria: resta il controllo di MapLibre */ }
         ok(NAVML);
       };
       sc.onerror = () => { maplibreLoading = null; ko(new Error("libreria 3D non caricata")); };
