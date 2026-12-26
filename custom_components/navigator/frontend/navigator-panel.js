@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.32.2";
+const PANEL_VERSION = "1.33.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2087,6 +2087,12 @@ const STYLE = `
   .gomenu button { width: 100%; height: 62px; border: none; border-radius: 16px; padding: 0 12px; color: #fff; background: #1a73e8;
     font: 700 21px sans-serif; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.45); cursor: pointer; }
   .gomenu button.no { background: #c62828; }
+  .gomenu button.it { background: #0b6e3a; }
+  :host(.carscr) .gomenu { bottom: calc(100px + var(--nvb, 0px)); }
+  @media (max-height: 520px) { /* schermo dell'auto basso: quattro tasti su due colonne */
+    :host(.carscr) .gomenu { display: grid; grid-template-columns: 1fr 1fr; width: min(680px, calc(100% - 24px)); }
+    :host(.carscr) .gomenu[hidden] { display: none; }
+  }
   .navpop { position: absolute; z-index: 1002; left: 50%; top: 38%; transform: translate(-50%, -50%); min-width: 230px; max-width: 85%;
     background: rgba(33,33,33,.94); color: #fff; padding: 16px 20px; border-radius: 14px; text-align: center; font-size: 16px;
     box-shadow: 0 4px 18px rgba(0,0,0,.4); }
@@ -3956,7 +3962,8 @@ class NavigatorPanel extends HTMLElement {
 
   // ----------------------------------------------------------------- ▶ Parti tenuto premuto
 
-  // tocco breve: parte la guida del percorso; tenuto premuto (circa mezzo secondo): Naviga verso casa / Naviga verso / Annulla
+  // sullo schermo dell'auto il tocco prolungato non arriva all'app: lì il tocco breve apre l'elenco (con in cima Itinerario)
+  // altrove, tocco breve: parte la guida del percorso; tenuto premuto (circa mezzo secondo): Naviga verso casa / Naviga verso / Annulla
   _bindGoBtn(b) {
     let t = null, start = null, held = false;
     const cancel = () => { clearTimeout(t); t = null; };
@@ -3977,7 +3984,8 @@ class NavigatorPanel extends HTMLElement {
     b.addEventListener("contextmenu", (e) => e.preventDefault()); // tocco lungo del telefono: niente menu di sistema
     b.addEventListener("click", () => {
       if (held) { held = false; return; }
-      this._toggleView();
+      if (!this._isCarScreen() || this._nav) { this._toggleView(); return; }
+      if (this.$("gomenu").hidden) this._goMenu(); else this._goHide(); // secondo tocco: si chiude
     });
   }
 
@@ -3986,8 +3994,10 @@ class NavigatorPanel extends HTMLElement {
     if (!el || this._nav) return;
     this._revoffHide(); // "Naviga inverso" partirebbe da solo mentre si sceglie
     this._autoDestHide();
-    el.innerHTML = `<button data-g="home">🏠 Naviga verso casa</button><button data-g="to">★ Naviga verso…</button>
+    const car = this._isCarScreen();
+    el.innerHTML = `${car ? `<button data-g="it" class="it">▶ Itinerario</button>` : ""}<button data-g="home">🏠 Naviga verso casa</button><button data-g="to">★ Naviga verso…</button>
       <button data-g="x" class="no">✕ Annulla</button>`;
+    if (car) el.querySelector('[data-g="it"]').onclick = () => { this._goHide(); this._toggleView(); }; // il percorso già pronto
     el.querySelector('[data-g="home"]').onclick = () => this._goTo(this._homePoint());
     el.querySelector('[data-g="to"]').onclick = () => this._goList();
     el.querySelector('[data-g="x"]').onclick = () => this._goHide();
@@ -12786,7 +12796,7 @@ class NavigatorPanel extends HTMLElement {
     this._excluded = []; this._blocked = [];
     this._saveState();
     this._renderPoints();
-    setTimeout(() => this._msg(`Viaggio da riprendere verso ${r.points[r.points.length - 1].name || "la destinazione"}: premi Parti`), 1500);
+    setTimeout(() => this._msg(`Viaggio da riprendere verso ${r.points[r.points.length - 1].name || "la destinazione"}: premi Parti${this._isCarScreen() ? " e poi Itinerario" : ""}`), 1500);
     this._dl?.("viaggio ripreso dopo una tappa");
     return true;
   }

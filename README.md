@@ -238,7 +238,8 @@ cambia col mezzo scelto (fuoristrada, moto, bicicletta o persona a piedi) e sta 
 
 **Tenendo premuto ▶ Parti** (mezzo secondo) compaiono tre tasti: **🏠 Naviga verso casa**, **★ Naviga verso…** (l'elenco dei
 preferiti, a caratteri grandi: si scorre col dito e toccandone uno la guida parte subito) e **✕ Annulla**. Sullo schermo di
-Android Auto il tocco prolungato non arriva all'app: lì vale solo il tocco breve.
+Android Auto il tocco prolungato non arriva all'app: lì basta un **tocco su ▶ Parti** per aprire l'elenco, che ha in cima
+**▶ Itinerario** per avviare la guida del percorso già pronto.
 
 La **barra in basso** contiene tempo, km e orario di arrivo e, sotto, **◎** (centra sulla tua posizione), **🔎** (nelle
 vicinanze), **3D** e **■ Ferma**, che chiude la navigazione e torna alla vista normale. Il **tipo di mappa** (stradale,
