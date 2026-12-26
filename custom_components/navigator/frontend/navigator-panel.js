@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.32.0";
+const PANEL_VERSION = "1.32.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5199,7 +5199,8 @@ class NavigatorPanel extends HTMLElement {
     this._freeSet?.clear(); this._pinSet?.clear(); // guida nuova: add-on di nuovo raggruppati nel blocco
     // guida in corso, ricordata (e rinfrescata ogni 30 s): se l'app si chiude o l'auto si scollega senza Ferma, alla
     // riapertura la guida riparte da sola verso la stessa meta
-    const navOn = () => { try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ at: Date.now(), source, car: !!this._isCarScreen?.() })); } catch (e) { /* niente */ } };
+    const navOn = () => { try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ at: Date.now(), source, car: !!this._isCarScreen?.(),
+      left: this._points.length - 1 - (this._nav?.passed || 0) })); } catch (e) { /* niente */ } };
     navOn();
     clearInterval(this._navOnT);
     this._navOnT = setInterval(() => { if (this._nav) navOn(); }, 30000);
@@ -12174,6 +12175,20 @@ class NavigatorPanel extends HTMLElement {
     else if (want.length > 80) setTimeout(() => this._junctionPrefetch(tries, gen), 3000);
   }
 
+  // tempo (s) e strada (m) che mancano, sempre dal punto del percorso più vicino a dove sei: anche fuori percorso, anche
+  // contromano e anche appena ripresa la guida, prima della prima posizione. Prima in quei casi valeva il percorso intero:
+  // riaprendo l'app a metà strada l'arrivo era calcolato come se si partisse dall'inizio.
+  _remain(rt) {
+    const nav = this._nav, ms = rt.maneuvers, total = rt._cum[rt._cum.length - 1];
+    const sn = nav?.fix ? nav.snap : this._me?.src === "gps" ? this._snap(rt, this._me, 0) : null;
+    if (!sn || !ms.length) return { time: rt.summary.time, m: total };
+    let k = 0;
+    while (k < ms.length - 1 && ms[k + 1].begin <= sn.idx) k++;
+    const cur = ms[k], len = rt._cum[cur.end] - rt._cum[cur.begin];
+    return { m: Math.max(0, total - sn.along), time: (len > 0 ? cur.time * Math.min(1, Math.max(0, rt._cum[cur.end] - sn.along) / len) : 0)
+      + ms.slice(k + 1).reduce((a, m) => a + m.time, 0) };
+  }
+
   _renderNav() {
     const nav = this._nav;
     if (!nav) return;
@@ -12233,14 +12248,7 @@ class NavigatorPanel extends HTMLElement {
         <span class="cbar"><i style="width:${pct.toFixed(0)}%"></i></span></div>`);
     }
     // tempo e distanza rimanenti
-    let remTime = rt.summary.time;
-    let remM = total;
-    if (nav.fix && nav.snap && nav.offSince == null) {
-      remM = Math.max(0, total - along);
-      const cur = ms[k];
-      const len = rt._cum[cur.end] - rt._cum[cur.begin];
-      remTime = (len > 0 ? cur.time * Math.max(0, rt._cum[cur.end] - along) / len : 0) + ms.slice(k + 1).reduce((a, m) => a + m.time, 0);
-    }
+    const { time: remTime, m: remM } = this._remain(rt);
     if (!bot.querySelector(".info")) this._buildNavBar();
     this._liveSend(remTime, remM);
     this._arrivalButtons();
@@ -12683,11 +12691,25 @@ class NavigatorPanel extends HTMLElement {
     // solo sullo stesso schermo (auto o telefono) dove andava la guida: l'altro non la fa partire due volte
     if (!r?.at || Date.now() - r.at > 20 * 60e3 || pts.length < 2 || !!r.car !== !!this._isCarScreen?.()) return false;
     this._dl(`guida rimasta in corso ${Math.round((Date.now() - r.at) / 1000)} s fa: riparte da sola`);
+    // tappe già raggiunte: non ci si torna
+    if (r.left >= 1 && r.left < this._points.length - 1) {
+      this._points = [this._points[0], ...this._points.slice(-r.left)];
+      this._saveState();
+      this._renderPoints();
+    }
     const t0 = Date.now();
+    // posizione di Home Assistant al posto del GPS solo se è di adesso: una vecchia è quella della partenza
+    const fresh = () => {
+      const u = this._me && this._me.src !== "gps" ? Date.parse(this._srcState(this._me.src)?.last_updated) : NaN;
+      return Date.now() - u < 120000;
+    };
     const go = async () => {
       if (this._nav) return;
-      // si aspetta la posizione del GPS (al più 20 s; poi va bene anche quella di Home Assistant)
-      if ((r.source === "gps" || !r.source ? this._me?.src !== "gps" : !this._me) && Date.now() - t0 < 20000) { setTimeout(go, 1000); return; }
+      // si aspetta la posizione del GPS: dopo 20 s va bene anche una fresca di Home Assistant, dopo 3 minuti si parte comunque
+      const wait = Date.now() - t0;
+      if ((r.source === "gps" || !r.source ? this._me?.src !== "gps" : !this._me) && wait < 180000 && !(wait > 20000 && fresh())) {
+        setTimeout(go, 1000); return;
+      }
       if (this._me) this._points[0] = this._mePoint();
       await this._compute(true);
       if (!this._result && this._hass?.connection?.connected === false) { // senza rete né percorso salvato: resta da riprendere
