@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.32.1";
+const PANEL_VERSION = "1.32.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -5397,6 +5397,14 @@ class NavigatorPanel extends HTMLElement {
     return best;
   }
 
+  // da dove arriva la posizione adesso (registro dettagliato): finché il GPS dell'auto manda, l'app ignora quello del
+  // telefono (stessi 3 s di GeoBridge); "" = nessuna posizione da più di 5 s
+  _gpsFrom() {
+    const nh = window.__navihaGps, now = Date.now();
+    if (!nh) return now - (this._fixAt || 0) < 5000 ? "browser" : "";
+    return now - nh.car < 3000 ? "auto" : now - nh.phone < 5000 ? "telefono" : now - nh.car < 5000 ? "auto" : "";
+  }
+
   _onFix(fix) {
     // barriere geografiche per prime, prima di guida, 3D e tutto il resto: anche con la pagina sotto sforzo scattano subito
     if (!fix.est) this._gateCheck(fix.lat, fix.lon, fix.acc || 0);
@@ -5406,6 +5414,7 @@ class NavigatorPanel extends HTMLElement {
     if (this._dlOn && now - (this._dlFixAt || 0) > 10000) { // GPS nel registro dettagliato: una riga ogni 10 s
       this._dlFixAt = now;
       this._dl(`gps: ${(+fix.lat).toFixed(5)},${(+fix.lon).toFixed(5)} ±${Math.round(fix.acc ?? fix.accuracy ?? -1)}m `
+        + `da ${nav.source === "gps" ? this._gpsFrom() || "?" : "Home Assistant"} `
         + `${fix.speed != null ? Math.round(fix.speed * 3.6) : "?"}km/h dir ${nav.dir != null ? Math.round(nav.dir) : "?"} `
         + `· segue ${!!nav.follow} · ${this._3d ? "3D" : "2D"} zoom ${this._map?.getZoom?.()?.toFixed?.(1)}`
         + ` · ritardo ${nav.lagMs != null ? Math.round(nav.lagMs) + "ms" : "?"} · anticipo ${this._predLead().toFixed(1)}s`);
@@ -11045,6 +11054,14 @@ class NavigatorPanel extends HTMLElement {
     // fonti del GPS: dall'app NaviHA (auto e telefono) o, nel browser, dalle posizioni ricevute
     const gps = () => {
       const now = Date.now();
+      if (this._dlOn) { // registro dettagliato: una riga quando cambia la fonte della posizione, anche senza guida
+        const from = this._gpsFrom();
+        if (from !== this._gpsWas && (from || this._gpsWas)) {
+          const nome = { auto: "GPS dell'auto", telefono: "GPS del telefono", browser: "GPS del browser" };
+          this._dl(`fonte della posizione: ${nome[from] || "nessuna"}${this._gpsWas ? ` (prima: ${nome[this._gpsWas]})` : ""}`);
+          this._gpsWas = from;
+        }
+      }
       const nh = window.__navihaGps;
       const phoneAt = nh ? nh.phone : this._fixAt || 0;
       let carOn = false;

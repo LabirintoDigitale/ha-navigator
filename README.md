@@ -471,7 +471,7 @@ della posizione, i tasti, gli elenchi e gli esempi pronti.
   colonna **filtro** che dice se il punto è mostrato sulla mappa o scartato come lettura sbagliata del GPS.
 - **Registro dettagliato (debug)**: per capire un problema senza toccare niente mentre guidi. Si accende da *Impostazioni →
   Dispositivi e servizi → Navigator → Configura → Registro dettagliato* (solo amministratori). Acceso, Home Assistant salva
-  tutto quello che fanno pannello, app NaviHA, guida (GPS ogni 10 s, voce, ricalcoli, posizione del mezzo), lettore musicale e
+  tutto quello che fanno pannello, app NaviHA, guida (GPS ogni 10 s con la fonte: auto o telefono, voce, ricalcoli, posizione del mezzo), lettore musicale e
   add-on in `/config/navigator_logs/` (un file al giorno, tenuti 4 giorni); si scaricano anche da *⚙ → Add-on → 🧾 Registro
   dettagliato*. Registra **solo mentre l'app NaviHA è aperta** (dal browser o con l'app chiusa niente), così lo switch può
   restare acceso. **Spento non salva e non manda niente**, nemmeno dall'app. Dopo averlo acceso o spento riapri il pannello.
