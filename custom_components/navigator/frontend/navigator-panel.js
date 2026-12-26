@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.31.0";
+const PANEL_VERSION = "1.32.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -189,6 +189,253 @@ function cachedTileLayer(url, opts) {
     });
   }
   return new CachedTiles(url, opts);
+}
+
+// ----------------------------------------------------------------- copia per l'app NaviHA (avvio senza collegamento)
+// L'app NaviHA può aprire il pannello anche quando Home Assistant non risponde (vedi offline.js): qui si salvano sul
+// telefono, man mano che arrivano, le risposte che servono per partire (preferiti, garage, add-on, impostazioni…), gli
+// ultimi percorsi calcolati e gli autovelox incontrati. Col collegamento assente le stesse domande hanno la risposta
+// salvata. Solo nell'app: nel browser non si salva niente.
+const OFF_ON = /NaviHA\//i.test(window.navigator.userAgent || "");
+const OFF_READ = new Set(["navigator/info", "navigator/trips", "navigator/gates", "navigator/addons", "navigator/settings", "navigator/garage", "navigator/layout"]);
+const OFF_ROUTES = 12;  // percorsi tenuti (al massimo 3 verso la stessa meta)
+const OFF_NEAR = 500;   // m: quanto si può essere lontani da un percorso salvato per usarlo
+let offDbP = null;
+function offDb() {
+  offDbP ??= new Promise((ok, ko) => {
+    const r = indexedDB.open("navigator-offline", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("k");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ko(r.error);
+  }).catch(() => null);
+  return offDbP;
+}
+// una operazione sul database: f riceve l'archivio e restituisce la richiesta di cui serve il risultato
+async function offTx(mode, f) {
+  const db = await offDb();
+  if (!db) return null;
+  return new Promise((ok) => {
+    try {
+      const tx = db.transaction("k", mode), q = f(tx.objectStore("k"));
+      tx.oncomplete = () => ok(q?.result ?? null);
+      tx.onerror = tx.onabort = () => ok(null); // memoria piena o database occupato: si va avanti senza
+    } catch (e) { ok(null); }
+  });
+}
+const offGet = (k) => offTx("readonly", (st) => st.get(k));
+const offPut = (k, v) => offTx("readwrite", (st) => st.put(v, k));
+
+// domanda di sola lettura da ricordare (con altri campi sono modifiche: mai)
+function offKey(msg) {
+  if (!OFF_READ.has(msg.type)) return null;
+  const more = Object.keys(msg).filter((k) => k !== "type");
+  if (!more.length) return msg.type;
+  return msg.type === "navigator/layout" && more.length === 1 && more[0] === "profile" ? `${msg.type}:${msg.profile}` : null;
+}
+
+// dati di un altro utente (cambio di accesso nell'app): via tutto
+async function offUser(id) {
+  if (!OFF_ON || !id) return;
+  const old = await offGet("user");
+  if (old === id) return;
+  if (old) await offTx("readwrite", (st) => st.clear());
+  await offPut("user", id);
+}
+
+async function offRouteSave(msg, text) {
+  const pts = msg.points, dest = pts[pts.length - 1], id = `route:${Date.now()}`;
+  const near = (m) => m.mode === msg.mode && distM(m.dest, [dest.lat, dest.lon]) < 80;
+  const list = (await offGet("routes")) || [];
+  let same = 0;
+  const keep = [{ id, at: Date.now(), mode: msg.mode, dest: [dest.lat, dest.lon], from: [pts[0].lat, pts[0].lon] }, ...list.filter((m) => !near(m) || ++same < 3)].slice(0, OFF_ROUTES);
+  await offTx("readwrite", (st) => {
+    st.put(text, id);
+    for (const m of list) if (!keep.some((k) => k.id === m.id)) st.delete(m.id);
+    return st.put(keep, "routes");
+  });
+}
+
+// percorso salvato che va bene per questa richiesta: stesso mezzo, stessa meta, stesse tappe ancora da fare, e che passa
+// da dove sei. Si restituisce solo il pezzo da qui in poi, come se fosse stato calcolato adesso.
+async function offRoute(msg) {
+  const pts = msg.points, dest = pts[pts.length - 1];
+  let best = null;
+  for (const m of (await offGet("routes")) || []) {
+    if (m.mode !== msg.mode || distM(m.dest, [dest.lat, dest.lon]) > 80) continue;
+    const text = await offGet(m.id);
+    if (!text) continue;
+    for (const rt of JSON.parse(text).routes) {
+      const c = offCut(rt, pts);
+      if (c && c.dist < OFF_NEAR && (!best || c.dist < best.c.dist - 20)) best = { rt, c, at: m.at };
+    }
+  }
+  if (!best) return null;
+  const when = new Date(best.at).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
+  return { engine: "valhalla", auto_excluded: [], routes: [offTrim(best.rt, best.c, msg.language)],
+    warnings: [`Senza collegamento a Home Assistant: percorso salvato il ${when}. Fuori da questa strada non posso ricalcolarlo finché non torna la rete.`] };
+}
+
+// punto del percorso più vicino alla partenza, nel tratto che ha davanti le stesse tappe della richiesta
+function offCut(rt, pts) {
+  const sh = rt.shape, legs = Math.max(1, rt.legs?.length || 1), drop = legs - (pts.length - 1);
+  if (drop < 0 || sh.length < 2) return null;
+  const starts = [];
+  for (const m of rt.maneuvers) if (starts[m.leg] == null) starts[m.leg] = m.begin;
+  for (let k = 1; k < pts.length - 1; k++) {
+    const p = sh[starts[drop + k]];
+    if (!p || distM(p, [pts[k].lat, pts[k].lon]) > 150) return null;
+  }
+  const out = { dist: Infinity, idx: 0, t: 0, drop };
+  for (let i = starts[drop] ?? 0; i < Math.min(sh.length - 1, starts[drop + 1] ?? Infinity); i++) {
+    const s = segDist(pts[0], sh[i], sh[i + 1]);
+    if (s.dist < out.dist) Object.assign(out, { dist: s.dist, idx: i, t: s.t });
+  }
+  return out;
+}
+
+const OFF_GO = { it: ["Prosegui", "su"], en: ["Continue", "on"], de: ["Weiter", "auf"], fr: ["Continuez", "sur"], es: ["Continúa", "por"] };
+function offTrim(rt, { idx, t, drop }, lang) {
+  if (!idx && t < 0.01) return rt;
+  const a = rt.shape[idx], b = rt.shape[idx + 1];
+  const shape = [[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ...rt.shape.slice(idx + 1)];
+  const at = (i) => Math.max(0, i - idx);
+  const len = (i, j) => { let d = 0; for (let k = i; k < j; k++) d += distM(rt.shape[k], rt.shape[k + 1]); return d; };
+  let gone = 0;
+  const maneuvers = [];
+  rt.maneuvers.forEach((m, k) => {
+    const last = k === rt.maneuvers.length - 1;
+    if (m.leg < drop || (m.end <= idx && !last)) { gone++; return; }
+    const n = { ...m, begin: at(m.begin), end: at(m.end), leg: m.leg - drop };
+    if (m.begin < idx || (m.begin === idx && t > 0)) { // manovra già cominciata: ne resta un pezzo
+      const f = Math.min(1, len(at(m.end) ? idx : m.end, m.end) / Math.max(1, len(m.begin, m.end)));
+      n.time = m.time * f; n.length_km = m.length_km * f;
+      if (m.begin < idx) { // la svolta è già alle spalle: si prosegue
+        const go = OFF_GO[lang] || OFF_GO.it;
+        Object.assign(n, { type: 8, text: m.street ? `${go[0]} ${go[1]} ${m.street}` : go[0], verbal: "", alert: "", exit: null, lanes: null });
+      }
+    }
+    maneuvers.push(n);
+  });
+  const legs = rt.legs.slice(drop).map((l) => ({ ...l }));
+  const sum = (list, k) => list.reduce((x, m) => x + (m[k] || 0), 0);
+  const first = maneuvers.filter((m) => m.leg === 0);
+  Object.assign(legs[0], { time: sum(first, "time"), length_km: sum(first, "length_km") });
+  const toll = rt.toll_segments.filter((s) => s.end > idx).map((s) => ({ ...s, begin: at(s.begin), end: at(s.end),
+    first: Math.max(0, s.first - gone), last: Math.max(0, s.last - gone) }));
+  const { elev, ...rest } = rt; // il dislivello era di tutto il percorso
+  return { ...rest, shape, maneuvers, legs, toll_segments: toll, toll_km: Math.round(sum(toll, "length_km") * 10) / 10,
+    speed_limits: (rt.speed_limits || []).filter((l) => l[1] > idx).map(([x, y, v]) => [at(x), at(y), v]),
+    summary: { ...rt.summary, time: sum(legs, "time"), length_km: sum(legs, "length_km"), has_toll: toll.length > 0 } };
+}
+
+const offIsCams = (msg) => msg.type === "navigator/nearby" && msg.category === "cameras" && Array.isArray(msg.line);
+
+async function offCamsSave(items) {
+  if (!items?.length) return;
+  const fresh = new Set(items.map((c) => c.id));
+  await offPut("cams", [...items, ...((await offGet("cams")) || []).filter((c) => !fresh.has(c.id))].slice(0, 3000));
+}
+
+async function offCams(msg) {
+  const line = msg.line, all = await offGet("cams");
+  if (!all) return null;
+  let s = 90, n = -90, w = 180, e = -180;
+  for (const [la, lo] of line) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+  const items = all.filter((c) => c.lat > s - 0.001 && c.lat < n + 0.001 && c.lon > w - 0.001 && c.lon < e + 0.001
+    && line.some((p, i) => i > 0 && segDist(c, line[i - 1], p).dist <= (msg.radius || 35)));
+  return { items };
+}
+
+// viaggi finiti senza collegamento: partono al primo momento buono
+let offMail = true;
+async function offFlush(hass) {
+  offMail = false;
+  const db = await offDb();
+  if (!db) return;
+  const list = await new Promise((ok) => {
+    const out = [], tx = db.transaction("k", "readwrite");
+    tx.objectStore("k").openCursor(IDBKeyRange.bound("out:", "out;")).onsuccess = (e) => {
+      const c = e.target.result;
+      if (c) { out.push([c.key, c.value]); c.delete(); c.continue(); }
+    };
+    tx.oncomplete = () => ok(out);
+    tx.onerror = tx.onabort = () => ok([]);
+  });
+  for (const [k, m] of list) {
+    try { await hass.callWS(m); }
+    catch (e) { if (offDown(hass, e)) { await offPut(k, m); offMail = true; } } // rifiutato da Home Assistant: si lascia perdere
+  }
+}
+
+// collegamento assente (o caduto durante la domanda: codice 3 di home-assistant-js-websocket)
+const offDown = (hass, err) => hass.connection?.connected === false || err?.code === 3;
+
+// risposta salvata, se c'è (undefined = non c'è)
+async function offAnswer(msg) {
+  const key = offKey(msg);
+  if (key) { const v = await offGet(key); return v ? JSON.parse(v) : undefined; }
+  if (msg.type === "navigator/route") return (await offRoute(msg)) || undefined;
+  if (offIsCams(msg)) return (await offCams(msg)) || undefined;
+  if (msg.type === "navigator/trip_save") { offMail = true; await offPut(`out:${Date.now()}`, msg); return {}; }
+  return undefined;
+}
+
+async function offCall(hass, msg) {
+  if (offDown(hass)) {
+    const v = await offAnswer(msg);
+    if (v !== undefined) return v;
+    if (msg.type === "navigator/route" && window.__navihaOffline) {
+      throw new Error("Senza collegamento a Home Assistant e nessun percorso salvato da qui a questa destinazione: lo calcolo appena torna la rete");
+    }
+    return hass.callWS(msg);
+  }
+  let r;
+  try { r = await hass.callWS(msg); } catch (err) {
+    if (offDown(hass, err)) { const v = await offAnswer(msg); if (v !== undefined) return v; }
+    throw err;
+  }
+  const key = offKey(msg);
+  if (key) offPut(key, JSON.stringify(r));
+  else if (msg.type === "navigator/route" && r?.routes?.length) offRouteSave(msg, JSON.stringify({ routes: r.routes }));
+  else if (offIsCams(msg)) offCamsSave(r?.items);
+  if (offMail) offFlush(hass);
+  return r;
+}
+
+// l'oggetto hass con le domande che passano di qui
+function offHass(hass) {
+  if (!OFF_ON || !hass?.callWS) return hass;
+  return Object.create(hass, { callWS: { value: (msg) => offCall(hass, msg) } });
+}
+
+// colori del tema usati dal pannello
+const OFF_CSS = ["--primary-color", "--primary-text-color", "--secondary-text-color", "--text-primary-color", "--primary-background-color",
+  "--secondary-background-color", "--card-background-color", "--divider-color", "--error-color", "--app-header-background-color",
+  "--app-header-text-color"];
+
+// il resto di Home Assistant che serve al pannello per partire: utente, casa, tema e stati (posizioni intere, delle
+// altre entità solo il nome: accese o spente non si può sapere)
+async function offSnap(panel) {
+  const h = panel._hass;
+  if (!OFF_ON || window.__navihaOffline || !h?.states || h.connection?.connected === false) return;
+  const states = {};
+  for (const [id, s] of Object.entries(h.states)) {
+    if (/^(person|device_tracker|zone)\./.test(id)) { states[id] = s; continue; }
+    if (id === "sun.sun") continue; // vecchio farebbe notte di giorno
+    const { friendly_name, icon, device_class, unit_of_measurement } = s.attributes || {};
+    states[id] = { entity_id: id, state: "unavailable", attributes: { friendly_name, icon, device_class, unit_of_measurement },
+      last_changed: s.last_changed, last_updated: s.last_updated };
+  }
+  const cs = getComputedStyle(panel), css = {};
+  for (const k of OFF_CSS) css[k] = cs.getPropertyValue(k).trim();
+  const c = h.config || {};
+  try {
+    await offPut("hass", JSON.parse(JSON.stringify({ at: Date.now(), states, css, dark: !!h.themes?.darkMode, language: h.language, locale: h.locale,
+      user: { id: h.user?.id, name: h.user?.name, is_admin: !!h.user?.is_admin },
+      services: { notify: h.services?.notify || {} },
+      config: { latitude: c.latitude, longitude: c.longitude, location_name: c.location_name, time_zone: c.time_zone,
+        unit_system: c.unit_system, country: c.country, components: c.components } })));
+  } catch (e) { /* la prossima volta */ }
 }
 
 // indirizzo dei riquadri di OpenFreeMap (cambia a ogni aggiornamento dei dati): dalla rete, ricordato sul telefono per
@@ -2633,8 +2880,10 @@ class NavigatorPanel extends HTMLElement {
 
   set hass(hass) {
     const first = !this._hass;
-    this._hass = hass;
     if (this._menuBtn) this._menuBtn.hass = hass;
+    if (first && !window.__navihaOffline) offUser(hass?.user?.id);
+    hass = offHass(hass); // app NaviHA: risposte ricordate per quando manca il collegamento
+    this._hass = hass;
     if (this._nav && this._nav.source !== "gps") this._entityFix();
     if (this._addons?.length) this._addonHass();
     const sun = hass.states?.["sun.sun"]?.state;
@@ -3088,7 +3337,7 @@ class NavigatorPanel extends HTMLElement {
       this._dl(`versioni: pannello ${PANEL_VERSION} · integrazione ${this._info.version || "?"} · app NaviHA ${(navigator.userAgent.match(/NaviHA\/([\w.]+)/) || [])[1] || "—"}`);
       this._settingsPull();
       this._gatesLoad(); // linee "automatizza al passaggio"
-      if (this._info.version !== PANEL_VERSION) {
+      if (this._info.version !== PANEL_VERSION && !window.__navihaOffline) { // (dalla copia dell'app: ci pensa l'app)
         // il pannello caricato è più vecchio del backend: la pagina (o la WebView dell'app) ha in cache il file vecchio.
         // Si ricarica una volta sola per ogni versione del backend, così riprende il pannello aggiornato senza intervento.
         let tried = null;
@@ -3107,9 +3356,10 @@ class NavigatorPanel extends HTMLElement {
         try { sessionStorage.removeItem("navigator-reload"); } catch (e) { /* storage non disponibile */ }
       }
     } catch (err) {
-      $("verwarn").innerHTML = `<div class="verwarn">Navigator non risponde: ${esc(err.message || err)}. Riavvia Home Assistant dopo l'installazione.</div>`;
+      if (!window.__navihaOffline) $("verwarn").innerHTML = `<div class="verwarn">Navigator non risponde: ${esc(err.message || err)}. Riavvia Home Assistant dopo l'installazione.</div>`;
       this._info = { favorites: [], recent: [], entities: [], home: { lat: home[0], lon: home[1], name: "Casa" } };
     }
+    this._offStart();
     if (!this._points[0]) this._points[0] = this._mePoint();
     this._resumeTrip(); // fermati a una tappa e app chiusa: si riparte da qui verso le tappe rimaste
     this._renderPoints();
@@ -3173,7 +3423,11 @@ class NavigatorPanel extends HTMLElement {
 
   _msg(text) {
     this._dl(`avviso: ${text}`);
-    if (this._hass?.connection && this._hass.connection.connected === false) return; // Home Assistant si sta riavviando: niente avvisi
+    // Home Assistant si sta riavviando: niente avvisi (dalla copia dell'app invece servono, ma non due volte lo stesso)
+    if (this._hass?.connection && this._hass.connection.connected === false) {
+      if (!window.__navihaOffline || (this._msgLast === text && Date.now() - this._msgAt < 15000)) return;
+      this._msgLast = text; this._msgAt = Date.now();
+    }
     const t = document.createElement("div");
     t.textContent = text;
     Object.assign(t.style, { position: "fixed", bottom: "20px", left: "50%", transform: "translateX(-50%)", zIndex: 2000,
@@ -4959,6 +5213,8 @@ class NavigatorPanel extends HTMLElement {
     this._nav = { source, follow: true, idx: 0, passed: 0, offSince: null, offCount: 0, rerouting: false, lastReroute: 0,
       lastKey: null, fix: null, arrived: false, view: "guida", dir: null };
     this._idleWatchSync(); // in guida il GPS lo segue la guida
+    const offPts = this._points.filter(Boolean), offMode = this._mode, offNav = this._nav;
+    setTimeout(() => { if (this._nav === offNav) this._offReturn(offPts, offMode); }, 20000);
     this._autoDestHide();
     this._tripBegin();
     this.$("ctltr").hidden = true;
@@ -12434,12 +12690,51 @@ class NavigatorPanel extends HTMLElement {
       if ((r.source === "gps" || !r.source ? this._me?.src !== "gps" : !this._me) && Date.now() - t0 < 20000) { setTimeout(go, 1000); return; }
       if (this._me) this._points[0] = this._mePoint();
       await this._compute(true);
+      if (!this._result && this._hass?.connection?.connected === false) { // senza rete né percorso salvato: resta da riprendere
+        try { localStorage.setItem(`${STORE_KEY}-navon`, JSON.stringify({ ...r, at: Date.now() })); } catch (e) { /* niente */ }
+      }
       if (!this._result || this._nav) return;
       this._msg("↻ Guida ripresa verso " + (this._points[this._points.length - 1]?.name || "la destinazione"));
       this._startNav(r.source || "gps");
     };
     setTimeout(go, 500);
     return true;
+  }
+
+  // ----------------------------------------------------------------- app NaviHA: pronti a partire senza collegamento
+
+  _offStart() {
+    if (!OFF_ON || this._offT) return;
+    setTimeout(() => offSnap(this), 10000);
+    this._offT = setInterval(() => offSnap(this), 5 * 60e3);
+  }
+
+  // partenza con la rete: si calcola e si salva subito anche il ritorno (e da lì a casa, se la partenza era altrove). Chi
+  // chiude l'app dove il telefono non prende, alla ripartenza ha già la strada
+  async _offReturn(pts, mode) {
+    if (!OFF_ON || !this._nav || this._hass?.connection?.connected === false || window.navigator.onLine === false) return;
+    const ll = (p) => [p.lat, p.lon], home = this._info?.home;
+    const from = pts[0], dest = pts[pts.length - 1];
+    const want = [];
+    if (distM(ll(from), ll(dest)) > 1000) want.push([...pts].reverse());
+    if (home?.lat != null && distM(ll(home), ll(from)) > 2000 && distM(ll(home), ll(dest)) > 1000) want.push([dest, home]);
+    const have = ((await offGet("routes")) || []).filter((m) => m.mode === mode && Date.now() - m.at < 7 * 86400e3);
+    for (const list of want) {
+      const a = ll(list[0]), b = ll(list[list.length - 1]);
+      if (list.length === 2 && have.some((m) => distM(m.dest, b) < 80 && distM(m.from, a) < 300)) continue; // c'è già
+      try {
+        await this._hass.callWS({ type: "navigator/route", points: list.map((p) => ({ lat: p.lat, lon: p.lon })), mode,
+          avoid_tolls: this._avoid.tolls, avoid_highways: this._avoid.highways, avoid_ferries: this._avoid.ferries,
+          alternatives: false, language: this._settings.lang });
+        this._dl("ritorno salvato per quando manca la rete");
+      } catch (e) { /* non calcolabile adesso: niente */ }
+      await new Promise((ok) => setTimeout(ok, 5000)); // con calma: i server dei percorsi sono gratuiti
+    }
+  }
+
+  // proposta o finestra aperta: l'app aspetta a tornare alla pagina normale di Home Assistant (vedi offline.js)
+  _offBusy() {
+    return ["revoff", "tapop", "vehpop", "topop", "gomenu", "setwrap", "gatewrap"].some((id) => this.$?.(id) && !this.$(id).hidden);
   }
 
   // riaperta l'app dopo essersi fermati a una tappa: il percorso da qui alle tappe rimaste è già pronto (si preme Parti)
@@ -13154,7 +13449,7 @@ class NavigatorPanel extends HTMLElement {
   }
 
   async _musicAutoStart() {
-    if (this._musAutoDone || this._settings.musicAuto === false) return;
+    if (this._musAutoDone || this._settings.musicAuto === false || window.__navihaOffline) return;
     const A = window.NaviHAApp;
     if (!A || typeof A.playerId !== "function" || document.visibilityState !== "visible") return;
     this._musAutoDone = true;
@@ -16493,6 +16788,7 @@ class NavigatorPanel extends HTMLElement {
     if (!el) return;
     clearTimeout(this._poiStatT);
     clearInterval(this._poiTick);
+    if (state === "error" && this._hass?.connection?.connected === false) { el.hidden = true; return; } // senza collegamento: si sa già
     if (state === "loading") { // i secondi che passano: si vede che sta lavorando
       this._poiTick = setInterval(() => {
         const sp = el.querySelector("span");

@@ -159,6 +159,10 @@ schermo e senza la barra di Home Assistant, così lo usi come un vero navigatore
 - Si apre **direttamente su Navigator** e usa il **GPS del telefono** anche quando Home Assistant è in `http://` in rete locale
   (dove il browser non darebbe la posizione), con le **indicazioni a voce** di Android.
 - Funziona anche in **Android Auto**: la stessa guida passa sullo schermo dell'auto.
+- **Parte anche senza collegamento**: la prima volta che si collega l'app tiene sul telefono una copia del pannello, dei
+  preferiti, delle impostazioni e degli ultimi percorsi (e, avviando la guida, anche del ritorno). Se la riapri dove non
+  prende, si avvia lo stesso e la guida riparte sul percorso salvato; quando torna la rete si collega da sola e aggiorna i
+  file cambiati. Senza rete non si possono cercare indirizzi né calcolare strade nuove. Servono NaviHA 1.9 e Navigator 1.32.
 - **Lettore musicale**: ogni telefono con NaviHA diventa un lettore di Home Assistant (`media_player`, "NaviHA <telefono>").
   Music Assistant ci manda la musica come a qualsiasi altro lettore (in Music Assistant: *Impostazioni → Provider dei lettori →
   Home Assistant*, poi scegli il lettore NaviHA); il flusso passa da Home Assistant, quindi suona anche fuori casa, e dal

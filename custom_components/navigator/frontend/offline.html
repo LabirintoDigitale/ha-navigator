@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Navigator senza Home Assistant: pagina che l'app NaviHA apre dalla sua copia quando il server non risponde.
+     © 2026 LabirintoDigitale — Licenza PolyForm Strict 1.0.0 (file LICENSE). -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Navigator</title>
+<style>
+  /* colori del tema di Home Assistant: questi sono quelli di base, poi offline.js mette gli ultimi visti */
+  html { --primary-color: #03a9f4; --primary-text-color: #212121; --secondary-text-color: #727272; --text-primary-color: #fff;
+    --primary-background-color: #fafafa; --secondary-background-color: #e5e5e5; --card-background-color: #fff;
+    --divider-color: rgba(0,0,0,.12); --error-color: #db4437; --app-header-background-color: #03a9f4;
+    --app-header-text-color: #fff; --header-height: 56px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--primary-background-color);
+    font-family: Roboto, Noto, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
+  #stato { position: fixed; z-index: 2500; left: 50%; bottom: calc(76px + var(--nvb, 0px)); transform: translateX(-50%); pointer-events: none;
+    background: rgba(32,33,36,.92); color: #fff; font-size: 15px; padding: 9px 16px; border-radius: 18px; max-width: 86vw;
+    text-align: center; box-shadow: 0 1px 5px rgba(0,0,0,.4); transition: opacity .5s; }
+</style>
+</head>
+<body>
+<script type="module" src="./offline.js"></script>
+</body>
+</html>

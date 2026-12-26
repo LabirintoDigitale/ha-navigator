@@ -1,0 +1,13 @@
+{
+  "files": [
+    "offline.html",
+    "offline.js",
+    "navigator-panel.js",
+    "icon.png",
+    "leaflet/leaflet-src.esm.js",
+    "leaflet/leaflet.css",
+    "maplibre/maplibre-gl.js",
+    "maplibre/maplibre-gl.css",
+    "three/three.module.min.js"
+  ]
+}
