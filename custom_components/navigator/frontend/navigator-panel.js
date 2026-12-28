@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.33.0";
+const PANEL_VERSION = "1.33.1";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -7164,6 +7164,7 @@ class NavigatorPanel extends HTMLElement {
   _terrLight() {
     const g = this._g3, t = g?.terrain, p = g?.painter;
     if (!t || !p) return;
+    this._terrZoomFast(t);
     const qf = 1, mesh = this._terrLevel() <= 5 ? 64 : 128, sig = `${qf}/${mesh}`;
     if (t._navLight === sig) return;
     try {
@@ -7192,6 +7193,34 @@ class NavigatorPanel extends HTMLElement {
       g.triggerRepaint();
       this._dl?.(`rilievo leggero: immagini ${t.tileManager?.tileSize * qf}px, griglia ${mesh}`);
     } catch (e) { this._dl?.(`rilievo leggero non applicato (${e.message || e})`); }
+  }
+
+  // Quota del terreno più veloce. In MapLibre (5.24) ogni richiesta di quota di un punto (ogni segnaposto a ogni
+  // spostamento della vista, la targa, i nomi dei paesi, queryTerrainElevation della telecamera…) rifà da capo l'elenco
+  // dei riquadri in vista (coveringTiles) solo per sapere a che livello di dettaglio leggere la quota: in guida, con la
+  // vista spostata a ogni fotogramma, decine di volte a fotogramma. Prova nel browser con le quote vere (28/12):
+  // spostamento della vista da 0,4 a 3,2 ms col rilievo, quasi tutto lì. Qui quel livello si ricorda per 250 ms finché
+  // zoom e inclinazione non cambiano di molto (la quota letta è la stessa: i riquadri delle quote arrivano al più allo
+  // zoom 10-15, la vista sta a 16-19). Si cambia la classe del rilievo una volta sola, per tutti i rilievi futuri.
+  _terrZoomFast(t) {
+    try {
+      const TP = Object.getPrototypeOf(t);
+      if (!TP || TP._navZoomFast || typeof TP.getElevationForLngLat !== "function" || typeof TP.getElevationForLngLatZoom !== "function") return;
+      TP._navZoomFast = true;
+      const orig = TP.getElevationForLngLat, byZoom = TP.getElevationForLngLatZoom;
+      TP.getElevationForLngLat = function (ll, tr) {
+        const c = this._navZc, now = performance.now();
+        if (c && tr && now - c.t < 250 && Math.abs(c.zoom - tr.zoom) < 0.5 && Math.abs(c.pitch - tr.pitch) < 5) return byZoom.call(this, ll, c.z);
+        // calcolo vero (una volta ogni 250 ms): si annota il livello che MapLibre sceglie
+        let z = null;
+        this.getElevationForLngLatZoom = function (ll2, zz) { z = zz; return byZoom.call(this, ll2, zz); };
+        let r;
+        try { r = orig.call(this, ll, tr); } finally { delete this.getElevationForLngLatZoom; }
+        this._navZc = z != null && tr ? { t: now, zoom: tr.zoom, pitch: tr.pitch, z } : null;
+        return r;
+      };
+      this._dl?.("rilievo: quota dei punti con livello ricordato (250 ms)");
+    } catch (e) { this._dl?.(`rilievo: quota veloce non applicata (${e.message || e})`); }
   }
 
   // inclinazione massima: col rilievo acceso dipende dal dettaglio (1 → 55°, 10 → 80°): più la vista è orizzontale,
