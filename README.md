@@ -381,7 +381,9 @@ In guida, entrando in una galleria riconosciuta:
 - al posto della mappa compare l'**animazione di un tunnel** stilizzato che scorre (più veloce quando vai più forte), con
   *"In galleria · uscita tra circa …"*; si può disattivare in ⚙ → *Animazione in galleria*;
 - il GPS di solito si perde o ti mette sulla strada sopra la collina: Navigator **stima la posizione** facendola avanzare sul
-  percorso alla velocità che avevi all'ingresso, ignora le posizioni sbagliate e **non ricalcola**;
+  percorso, ignora le posizioni sbagliate e **non ricalcola**. Parte dalla velocità d'ingresso e in pochi secondi passa
+  all'andatura prevista: la media dei tuoi ultimi 5 passaggi in quella galleria e in quel verso (misurata all'uscita e
+  ricordata sul dispositivo, dai 200 m in su) o, la prima volta, quella ricavata da andatura recente, limite e percorso;
 - quando il GPS ti ritrova all'uscita si torna alla posizione vera.
 
 Le gallerie trovate restano note anche tornando alla mappa piatta.
