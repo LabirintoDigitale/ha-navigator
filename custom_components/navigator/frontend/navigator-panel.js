@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.34.1";
+const PANEL_VERSION = "1.34.2";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -1368,6 +1368,8 @@ const TF_KINDS = { pipistrelli: ["🦇 Pipistrelli", "_tfBats"], polizia: ["🚓
   zucca: ["🎃 Zucca", "_tfPumpkin"], fantasma: ["👻 Fantasma", "_tfGhost"] };
 // rallentamento dei "visitatori" della galleria (pipistrelli, Babbo Natale, zucche, fantasmi)
 const TF_SLOW = 2.5;
+// pausa (ms) tra la fine di un'animazione della galleria e l'inizio della successiva
+const TF_GAP_MIN = 12000, TF_GAP_MAX = 20000;
 // tasti all'arrivo senza navigazione: compaiono dopo essere stati oltre questa distanza da Casa (metri)
 const ARR_ARM_M = 100;
 const TF_SANTA = `<svg viewBox="0 0 160 120"><defs> <radialGradient id="tfsn"><stop offset="0" stop-color="#fff"/><stop offset=".3" stop-color="#ff3030"/><stop offset="1" stop-color="#ff3030" stop-opacity="0"/></radialGradient> <linearGradient id="tfss" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#8e1414"/></linearGradient> <linearGradient id="tfsc" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e53935"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs> <path d="M98 22c10-4 22 2 22 14 0 9-8 14-18 13-8-1-12-7-11-14 0-6 3-11 7-13z" fill="#8d6e3f" stroke="#5d4527" stroke-width="1.2"/> <path d="M100 20l4-6 4 6" fill="#8d6e3f" stroke="#5d4527"/> <rect x="104" y="30" width="9" height="8" fill="#1e88e5"/><rect x="108" y="29" width="1.6" height="10" fill="#ffd54f"/> <path d="M58 36c0-10 10-16 22-16s22 6 22 16v14H58z" fill="url(#tfsc)"/> <rect x="58" y="44" width="44" height="5" fill="#222"/><rect x="76" y="43" width="8" height="7" rx="1" fill="#ffca28" stroke="#8a6d00" stroke-width=".8"/> <g class="wave"><path d="M60 30c-8 2-12-4-14-10" stroke="#d32f2f" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="45" cy="17" r="4.5" fill="#fff"/></g> <circle cx="80" cy="16" r="9" fill="#f6c9a8"/> <path d="M70 17c0 11 4 17 10 17s10-6 10-17c-3 3-6 4-10 4s-7-1-10-4z" fill="#fff"/> <path d="M74 22c2 1.5 4 1.5 6 0 2 1.5 4 1.5 6 0" stroke="#eee" stroke-width="2.4" fill="none" stroke-linecap="round"/> <circle cx="76.5" cy="14.5" r="1.1" fill="#222"/><circle cx="83.5" cy="14.5" r="1.1" fill="#222"/><circle cx="80" cy="18" r="1.6" fill="#f19b8a"/> <path d="M70 11c2-9 10-13 18-10l8 12z" fill="#d32f2f"/><rect x="69" y="8.5" width="22" height="4" rx="2" fill="#fff"/><circle cx="96.5" cy="13.5" r="3" fill="#fff"/> <path d="M44 48h72c3 0 5 2 4 5l-6 18c-1 3-3 4-6 4H52c-3 0-5-1-6-4l-6-18c-1-3 1-5 4-5z" fill="url(#tfss)" stroke="#5e0b0b" stroke-width="1.3"/> <path d="M50 56c10 6 50 6 60 0" stroke="#ffcf3f" stroke-width="2.2" fill="none"/><circle cx="80" cy="62" r="3" fill="#ffcf3f"/> <path d="M48 76c-4 4-6 8-2 10h68c4-2 2-6-2-10" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/> <path d="M44 86c-6 0-8-5-4-7" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M116 86c6 0 8-5 4-7" stroke="#ffcf3f" stroke-width="2.6" fill="none" stroke-linecap="round"/> <path d="M56 60L30 78M104 60l26 18" stroke="#6d4520" stroke-width="1.4"/><path d="M56 60L30 78M104 60l26 18" stroke="#ffcf3f" stroke-width=".6" stroke-dasharray="1.5 3"/> <g><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1.1"><ellipse cx="30" cy="96" rx="13" ry="16"/><path d="M22 84c0-8 3-12 8-12s8 4 8 12z"/><ellipse cx="30" cy="74" rx="8" ry="9"/></g> <path d="M22 112v6M38 112v6" stroke="#4e2f14" stroke-width="3" stroke-linecap="round"/> <g stroke="#6d4520" stroke-width="2" fill="none" stroke-linecap="round"><path d="M25 67l-6-12m3 6l-7-2m4-4l-2-6M35 67l6-12m-3 6l7-2m-4-4l2-6"/></g> <ellipse cx="22" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(-25 22 70)"/><ellipse cx="38" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(25 38 70)"/> <circle cx="27" cy="72" r="1.3" fill="#111"/><circle cx="33" cy="72" r="1.3" fill="#111"/><ellipse cx="30" cy="80" rx="4.5" ry="3.5" fill="#d7b58a"/> <circle class="rnose" cx="30" cy="79" r="9" fill="url(#tfsn)"/><circle cx="30" cy="79" r="2.8" fill="#ff1f1f"/> <path d="M18 88c4 3 20 3 24 0" stroke="#c62828" stroke-width="3" fill="none"/><circle cx="30" cy="91" r="2" fill="#ffcf3f"/></g> <g><g fill="#8d5a30" stroke="#4e2f14" stroke-width="1.1"><ellipse cx="130" cy="96" rx="13" ry="16"/><path d="M122 84c0-8 3-12 8-12s8 4 8 12z"/><ellipse cx="130" cy="74" rx="8" ry="9"/></g> <path d="M122 112v6M138 112v6" stroke="#4e2f14" stroke-width="3" stroke-linecap="round"/> <g stroke="#6d4520" stroke-width="2" fill="none" stroke-linecap="round"><path d="M125 67l-6-12m3 6l-7-2m4-4l-2-6M135 67l6-12m-3 6l7-2m-4-4l2-6"/></g> <ellipse cx="122" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(-25 122 70)"/><ellipse cx="138" cy="70" rx="3.5" ry="2" fill="#8d5a30" transform="rotate(25 138 70)"/> <circle cx="127" cy="72" r="1.3" fill="#111"/><circle cx="133" cy="72" r="1.3" fill="#111"/><ellipse cx="130" cy="80" rx="4.5" ry="3.5" fill="#d7b58a"/><circle cx="130" cy="79" r="2.4" fill="#3b2412"/> <path d="M118 88c4 3 20 3 24 0" stroke="#c62828" stroke-width="3" fill="none"/><circle cx="130" cy="91" r="2" fill="#ffcf3f"/></g> <g fill="#fff6c2"><circle cx="66" cy="96" r="1.2"/><circle cx="94" cy="100" r="1"/><circle cx="80" cy="106" r="1.4"/><circle cx="58" cy="108" r=".9"/><circle cx="102" cy="110" r="1.1"/></g> </svg>`;
@@ -6217,7 +6219,7 @@ class NavigatorPanel extends HTMLElement {
   _tunnelVisitors(on) {
     this._tunnelDraw(on);
     if (!on) {
-      clearTimeout(this._tunVisT); clearTimeout(this._tunVehT);
+      clearTimeout(this._tunVisT);
       cancelAnimationFrame(this._tfRaf); this._tfRaf = 0; this._tfList = []; this._tfPart = [];
       this._tunVisOn = false;
       const box = this.$("tfvis");
@@ -6227,39 +6229,31 @@ class NavigatorPanel extends HTMLElement {
     if (this._tunVisOn) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     this._tunVisOn = true;
-    // debug con un visitatore scelto: uno alla volta, il prossimo parte dal fondo quando il precedente è sparito
-    if (this._tfOnly && TF_KINDS[this._tfOnly]) {
-      const one = () => {
+    // una sola animazione alla volta: la pausa parte solo quando la precedente è sparita del tutto (stormo intero e scie
+    // comprese). Si alternano visitatori (pipistrelli, Babbo Natale, zucche, fantasmi) e mezzi (Polizia, trattore, barca;
+    // su Marte, Luna e Deserto solo il loro). Dal debug con un visitatore scelto: sempre quello, quasi senza pausa.
+    const only = this._tfOnly && TF_KINDS[this._tfOnly]?.[1];
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const visitor = () => {
+      const season = tunnelSeason(), r = Math.random();
+      if (season === "natale" && r < 0.4) return "_tfSanta";
+      if (season === "halloween" && r < 0.45) return Math.random() < 0.55 ? "_tfPumpkin" : "_tfGhost";
+      return "_tfBats";
+    };
+    const vehicle = () => pick({ marte: ["_tfRover"], luna: ["_tfLrv"], deserto: ["_tfRider"] }[this._layer] || ["_tfPolice", "_tfTractor", "_tfBoat"]);
+    const gap = () => (only ? 400 : this._tfFast ? 2500 + Math.random() * 2000 : TF_GAP_MIN + Math.random() * (TF_GAP_MAX - TF_GAP_MIN));
+    let turn = 0;
+    const next = () => {
+      if (!this._tunVisOn) return;
+      this[only || (turn++ % 2 ? vehicle() : visitor())]();
+      const wait = () => {
         if (!this._tunVisOn) return;
-        this[TF_KINDS[this._tfOnly][1]]();
-        const wait = () => {
-          if (!this._tunVisOn) return;
-          this._tunVisT = setTimeout((this._tfList || []).length ? wait : one, (this._tfList || []).length ? 250 : 400);
-        };
-        this._tunVisT = setTimeout(wait, 500);
+        const busy = this._tfList?.length || this._tfPart?.length;
+        this._tunVisT = setTimeout(busy ? wait : next, busy ? 250 : gap());
       };
-      this._tunVisT = setTimeout(one, 1200);
-      return;
-    }
-    const spawn = () => {
-      if (!this._tunVisOn) return;
-      const season = tunnelSeason();
-      const r = Math.random();
-      if (season === "natale" && r < 0.4) this._tfSanta();
-      else if (season === "halloween" && r < 0.45) { if (Math.random() < 0.55) this._tfPumpkin(); else this._tfGhost(); }
-      else this._tfBats();
-      this._tunVisT = setTimeout(spawn, this._tfFast ? 2500 + Math.random() * 2000 : 8000 + Math.random() * 12000);
+      this._tunVisT = setTimeout(wait, 500);
     };
-    this._tunVisT = setTimeout(spawn, this._tfFast ? 1200 : 5000 + Math.random() * 4000); // "dopo un po'" (in prova subito)
-    // mezzi (Polizia, trattore, barca; su Marte, Luna e Deserto solo il loro): uno solo alla volta, il successivo 20-40 secondi dopo che il precedente è passato
-    const veh = () => {
-      if (!this._tunVisOn) return;
-      const pool = { marte: ["_tfRover"], luna: ["_tfLrv"], deserto: ["_tfRider"] }[this._layer] || ["_tfPolice", "_tfTractor", "_tfBoat"];
-      this[pool[Math.floor(Math.random() * pool.length)]](() => {
-        if (this._tunVisOn) this._tunVehT = setTimeout(veh, 20000 + Math.random() * 20000);
-      });
-    };
-    this._tunVehT = setTimeout(veh, 20000 + Math.random() * 20000);
+    this._tunVisT = setTimeout(next, only || this._tfFast ? 1200 : 5000 + Math.random() * 4000); // "dopo un po'" (in prova subito)
   }
 
   // un visitatore si avvicina a velocità costante; sullo schermo, come in prospettiva vera, dimensione e distanza dal
@@ -6273,7 +6267,7 @@ class NavigatorPanel extends HTMLElement {
     el.innerHTML = svg;
     box.appendChild(el);
     // TF_SLOW: i visitatori vengono incontro con calma (prima sfrecciavano e quasi non si vedevano)
-    (this._tfList ||= []).push({ el, onEnd: o.onEnd, fx: o.fx, fxT: 0, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
+    (this._tfList ||= []).push({ el, fx: o.fx, fxT: 0, dx: o.dx, dy: o.dy, s1: o.s1, dur: o.dur * 1000 * TF_SLOW, t0: performance.now() + delay * TF_SLOW, z0: o.z0 || 30 });
     if (this._tfRaf) return;
     const step = (now) => {
       this._tfRaf = 0;
@@ -6282,7 +6276,7 @@ class NavigatorPanel extends HTMLElement {
         const v = list[i];
         const t = (now - v.t0) / v.dur;
         if (t < 0) continue;
-        if (t >= 1 || !v.el.isConnected) { v.el.remove(); list.splice(i, 1); v.onEnd?.(); continue; }
+        if (t >= 1 || !v.el.isConnected) { v.el.remove(); list.splice(i, 1); continue; }
         // grandezza: da lontano (1/z0) fino a "addosso" (1), crescendo in modo graduale per tutto il tragitto
         // (la prospettiva vera, 1/distanza, li teneva minuscoli e poi li ingrandiva di colpo negli ultimi istanti)
         const k0 = 1 / v.z0;
@@ -6376,22 +6370,22 @@ class NavigatorPanel extends HTMLElement {
   // mezzi sulla corsia opposta con le ruote sulla strada: il pavimento della galleria è 25,74 vmin sotto il punto di
   // fuga alla scala degli archi (come yb in _tunnelDraw); il centro del disegno sta sopra di metà altezza meno lo spazio
   // vuoto sotto le ruote. Tutto cresce insieme (posizione e grandezza × k), quindi restano appoggiati per tutto il tragitto.
-  _tfGround(cls, svg, h, bottom, s1, dur, z0, onEnd, fx) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
-    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0, onEnd, fx });
+  _tfGround(cls, svg, h, bottom, s1, dur, z0, fx) { // h: altezza del riquadro (vmin); bottom: dove finiscono le ruote (0..1)
+    this._tfSpawn(svg, cls, { dx: -20, dy: 25.74 - (bottom - 0.5) * h * s1, s1, dur, z0, fx });
   }
   // Polizia: fumo chiaro dallo scappamento dietro (in basso a destra); trattore: sbuffi scuri dal tubo in cima, che salgono
-  _tfPolice(onEnd) { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34, onEnd,
+  _tfPolice() { this._tfGround("tf-pol", TF_POLICE, 11, 76 / 96, 2.3, 2.6, 34,
     { kind: "smoke", every: 45, w: 16, h: 11, at: [[0.3, 0.27]], life: 1000, r: 3, rise: -4, spread: 6, jit: 1 }); } // veloce
-  _tfTractor(onEnd) { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30, onEnd,
+  _tfTractor() { this._tfGround("tf-trac", TF_TRACTOR, 11, 104 / 110, 2.4, 6.5, 30,
     { kind: "dark", every: 110, w: 14, h: 11, at: [[94 / 140 - 0.5, -0.49]], life: 2000, r: 2.6, rise: -12, spread: 5, jit: 0.4 }); } // lento
   // mezzi delle mappe per gioco, con la loro polvere: rossa su Marte, grigia e lenta sulla Luna, sabbia dagli zoccoli
-  _tfRover(onEnd) { this._tfGround("tf-rover", TF_ROVER, 13.87, 118 / 130, 2.3, 6.5, 30, onEnd,
+  _tfRover() { this._tfGround("tf-rover", TF_ROVER, 13.87, 118 / 130, 2.3, 6.5, 30,
     { kind: "smoke", col: "190,95,55", al: 0.45, every: 70, w: 16, h: 13.87, at: [[-0.4, 0.4], [0.4, 0.4]], life: 1500, r: 2.2, rise: -5, spread: 7, jit: 1 }); }
-  _tfLrv(onEnd) { this._tfGround("tf-lrv", TF_LRV, 13.87, 122 / 130, 2.3, 5.5, 30, onEnd,
+  _tfLrv() { this._tfGround("tf-lrv", TF_LRV, 13.87, 122 / 130, 2.3, 5.5, 30,
     { kind: "smoke", col: "200,200,200", al: 0.4, every: 70, w: 16, h: 13.87, at: [[-0.38, 0.44], [0.38, 0.44]], life: 2200, r: 2, rise: -8, spread: 10, jit: 1 }); }
-  _tfRider(onEnd) { this._tfGround("tf-rider", TF_RIDER, 14, 136 / 140, 2.6, 6, 30, onEnd,
+  _tfRider() { this._tfGround("tf-rider", TF_RIDER, 14, 136 / 140, 2.6, 6, 30,
     { kind: "smoke", col: "222,184,125", al: 0.5, every: 90, w: 12, h: 14, at: [[-0.1, 0.46], [0.1, 0.46]], life: 1200, r: 1.8, rise: -4, spread: 8, jit: 0.8 }); }
-  _tfBoat(onEnd) { this._tfGround("tf-boat", TF_BOAT, 13, 0.885, 2.9, 5.5, 30, onEnd); } // la chiglia sulla strada // la chiglia nell'acqua, l'acqua sulla strada
+  _tfBoat() { this._tfGround("tf-boat", TF_BOAT, 13, 0.885, 2.9, 5.5, 30); } // la chiglia sulla strada // la chiglia nell'acqua, l'acqua sulla strada
 
   _tfPumpkin() {
     this._tfSpawn(TF_PUMPKIN, "tf-pump", { dx: -20, dy: 12, s1: 2.4, dur: 4, z0: 30 });
