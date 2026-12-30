@@ -10,7 +10,7 @@
 import * as L from "./leaflet/leaflet-src.esm.js";
 
 // deve coincidere con VERSION in const.py: se il backend ne riporta un'altra manca un riavvio
-const PANEL_VERSION = "1.33.1";
+const PANEL_VERSION = "1.34.0";
 const BUILD_SIG = "ld-c6069ccbac69"; // marcatore di origine
 
 const LEAFLET_CSS = new URL("./leaflet/leaflet.css", import.meta.url).href;
@@ -2358,6 +2358,10 @@ const STYLE = `
   .musbar.up { top: auto; bottom: calc(100% + 6px); } /* riquadro in fondo allo schermo: tasti sopra */
   .musbar.rt { left: auto; right: 0; }
   .musbar[hidden] { display: none; }
+  /* in guida, col riquadro dei km/h nascosto da solo: restano solo i tasti della musica */
+  .mapwrap.autohid .spdbox.ahsel.muson { opacity: 1 !important; background: none !important; box-shadow: none; animation: none; }
+  .mapwrap.autohid .spdbox.ahsel.muson > :not(.musbar) { visibility: hidden; }
+  .mapwrap.autohid .spdbox.ahsel.muson .musbar { pointer-events: auto; }
   .musbar button { width: 46px; height: 46px; padding: 0; border: none; border-radius: 12px; background: rgba(32,33,36,.85); color: #fff;
     box-shadow: 0 1px 5px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .musbar button:active { background: #1a73e8; }
@@ -5982,39 +5986,23 @@ class NavigatorPanel extends HTMLElement {
       const n = this.$("tfbtns")?.childElementCount || 0;
       let why = "";
       if (!n) {
-        const all = [...this.shadowRoot.querySelectorAll(".addwin .abar button, .addwin .abl button")].filter((b) => /media_(play|pause|stop|next_track)/.test(b.dataset.svc || ""));
-        why = !all.length ? "finestra musica non aperta" : all.every((b) => b.hidden) ? "tasti della finestra musica nascosti" : "?";
-      }
+        const sts = (this._addons || []).filter((a) => a.enabled).map((a) => this._musState(a)).filter((x) => x != null);
+        why = sts.length ? `lettore: ${sts.map((x) => x || "assente").join(", ")}` : "nessun add-on musicale acceso";
+      } else if (this._musOff()) why = "senza rete";
       this._dl?.(`galleria: tasti musica ${n}${why ? ` (${why})` : ""}`);
     }
   }
 
-  // tasti della musica in grande nella galleria: copie dei tasti ⏯ ⏹ ⏭ della finestra musica (premono quelli veri)
+  // tasti della musica in grande nella galleria: anche con la finestra Musica chiusa (prima erano copie dei suoi tasti e
+  // senza finestra non c'erano)
   _tunnelBtns() {
     const box = this.$("tfbtns");
     if (!box) return;
-    const KIND = { media_play: "pp", media_pause: "pp", media_play_pause: "pp", media_stop: "stop", media_next_track: "next" };
-    let want = [];
-    for (const w of this.shadowRoot.querySelectorAll(".addwin")) {
-      want = [];
-      for (const b of w.querySelectorAll(".abar button, .abl button")) {
-        const k = KIND[(b.dataset.svc || "").split(".").pop()];
-        if (!b.hidden && k && !want.some((x) => x.k === k)) want.push({ k, b });
-      }
-      if (want.length) break; // una sola finestra musica
-    }
-    const ord = { pp: 0, stop: 1, next: 2 };
-    want.sort((a, b) => ord[a.k] - ord[b.k]);
-    const sig = want.map((x) => x.k + (x.b.dataset.pp || "")).join(",");
-    this._tfBtnRefs = want.map((x) => x.b);
-    if (box.dataset.sig === sig) return;
-    box.dataset.sig = sig;
-    box.innerHTML = want.map((x, i) => `<button data-i="${i}" title="${esc(x.b.title || "")}">${x.b.innerHTML}</button>`).join("");
-    box.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this._tfBtnRefs?.[+btn.dataset.i]?.click();
-      setTimeout(() => this._tunnelBtns(), 500); // ⏯ cambia icona
-    }));
+    const cur = this._musCur() || (() => { // musica ferma ma finestra aperta: ▶ per farla partire
+      const a = (this._addons || []).find((x) => x.enabled && this.$(`addon-${x.id}`) && this._musState(x) != null);
+      return a ? { a, playing: false } : null;
+    })();
+    this._musDraw(box, cur, () => this._tunnelBtns());
   }
 
   // debug: animazione della galleria per una data scelta (stagione dei visitatori), 40 s o fino a "Ferma"
@@ -10873,6 +10861,7 @@ class NavigatorPanel extends HTMLElement {
       if (k >= 0) this._dockIdx = k;
     }
     if (this.$("addock")) this._syncDock(); // conteggio e frecce di nuovo su tutti gli add-on
+    this._musBar(); // finestra della musica di nuovo visibile: via i tasti sotto i km/h
   }
 
   _bindAutoHide() {
@@ -10883,7 +10872,7 @@ class NavigatorPanel extends HTMLElement {
       if (!this._ahCfg().on || this._editing) return;
       this._ahT = setTimeout(() => {
         // solo in navigazione: fuori dalla guida i riquadri scelti (es. la Musica) restano sempre visibili
-        if (this._ahCfg().on && !this._editing && !this._dragging && this._nav && this._isGuida()) { this._autoHideMark(); wrap.classList.add("autohid"); if (this.$("addock")) this._syncDock(); }
+        if (this._ahCfg().on && !this._editing && !this._dragging && this._nav && this._isGuida()) { this._autoHideMark(); wrap.classList.add("autohid"); if (this.$("addock")) this._syncDock(); this._musBar(); }
       }, 10000);
     };
     this._autoHideArm = arm;
@@ -11114,7 +11103,7 @@ class NavigatorPanel extends HTMLElement {
         ph.title = idle ? "GPS del telefono in pausa: si usa quello dell'auto" : "GPS del telefono";
       }
     };
-    this._netT = setInterval(() => { upd(); gps(); this._applyBright(); this._musBar(); }, 1500);
+    this._netT = setInterval(() => { upd(); gps(); this._applyBright(); this._musPing(); this._musBar(); }, 1500);
     upd(); gps();
   }
 
@@ -13927,7 +13916,7 @@ class NavigatorPanel extends HTMLElement {
           el._playing = playing; // la finestra ricompare nel blocco quando finisce il nascondi automatico
           // senza copertura dati restano solo ▶/⏸ (il brano già scaricato continua): successivo e stop nascosti, perché
           // il brano dopo non arriverebbe e lo stop farebbe perdere quello caricato
-          const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
+          const offline = this._musOff();
           el.querySelectorAll(".abar button, .abl button").forEach((btn) => {
             const bb = w.buttons?.[+btn.dataset.b];
             if (bb && /\.(media_next_track|media_stop|media_previous_track)$/.test(bb.service || "")) btn.hidden = offline;
@@ -14093,49 +14082,100 @@ class NavigatorPanel extends HTMLElement {
     return add;
   }
 
-  // fuori dalla guida, con la musica che suona e la sua finestra nascosta: pausa, stop e successivo sotto i km/h. Fermata
-  // la musica spariscono; in pausa restano 2 minuti con ▶, per riprendere da lì (lo stop li toglie subito)
-  _musBar() {
-    const bar = this.$?.("musbar"), box = this.$?.("spdbox"), wrap = this.$?.("mapwrap");
-    if (!bar || !box || !wrap) return;
+  // senza segnale? Il collegamento con Home Assistant sembra attivo anche per 20-30 s dopo che il segnale è sparito
+  // (galleria): vale anche una domanda di prova rimasta senza risposta (_musPing)
+  _musOff() {
+    return !window.navigator.onLine || this._hass?.connection?.connected === false || !!this._musLate;
+  }
+
+  // con la musica in corso, una piccola domanda a Home Assistant ogni 1,5 s: senza risposta in 2 s il segnale non c'è e
+  // "successivo" sparisce subito; torna alla prima risposta
+  _musPing() {
+    const conn = this._hass?.connection;
+    const set = (late) => {
+      if (!!this._musLate === late) return;
+      this._musLate = late;
+      this._dl?.(`musica: ${late ? "Home Assistant non risponde da 2 s, via il tasto successivo" : "Home Assistant risponde di nuovo"}`);
+      this.$?.("mapwrap")?.querySelectorAll(".addwin").forEach((el) => el._entityTick?.());
+      this._musBar();
+      if (this.$?.("tunfx")?.classList.contains("on")) this._tunnelBtns();
+    };
+    if (typeof conn?.ping !== "function" || conn.connected === false) { this._musPinging = null; set(false); return; } // scollegato: si sa già
+    if (this._musPinging && Date.now() - this._musPinging.at < 60000) return; // si aspetta ancora la risposta
+    if (document.visibilityState !== "visible"
+      || !(this._addons || []).some((a) => a.enabled && ["playing", "buffering", "paused"].includes(this._musState(a)))) { set(false); return; }
+    const p = (this._musPinging = { at: Date.now() });
+    const mine = () => this._musPinging === p;
+    // scaduti i 2 s ancora un attimo: se la pagina era solo impegnata, la risposta già arrivata passa prima
+    setTimeout(() => setTimeout(() => { if (mine()) set(true); }, 100), 2000);
+    Promise.resolve().then(() => conn.ping()).then(() => { if (mine()) { this._musPinging = null; set(false); } },
+      () => { if (mine()) this._musPinging = null; }); // caduto il collegamento: lo dice connected
+  }
+
+  // add-on musicale che suona, o messo in pausa dai tasti da meno di 2 minuti: { a, playing }; null se la musica è ferma.
+  // skip: add-on da non contare
+  _musCur(skip = null) {
     const now = Date.now(), M = (this._musSeen ||= {});
-    let a = null, playing = false;
-    if (!this._nav) for (const x of this._addons || []) {
-      if (!x.enabled) continue;
-      const st = this._musState(x);
-      if (st == null) continue;
-      const m = (M[x.id] ||= { play: 0, stop: 0 });
-      if (this.$(`addon-${x.id}`)) { m.play = 0; continue; } // finestra visibile: ha già i suoi tasti
+    for (const a of this._addons || []) {
+      if (!a.enabled) continue;
+      const st = this._musState(a);
+      if (st == null || skip?.(a)) continue;
+      const m = (M[a.id] ||= { play: 0, stop: 0 });
       const on = ["playing", "buffering"].includes(st);
       if (on && now - m.stop < 4000) continue; // stop appena premuto: il lettore ci mette un attimo
       if (on) m.play = now;
       // fra un brano e l'altro il lettore può risultare fermo per un attimo
-      if (on || now - m.play < (st === "paused" ? 120000 : 3000)) { a = x; playing = on || st !== "paused"; break; }
+      if (on || now - m.play < (st === "paused" ? 120000 : 3000)) return { a, playing: on || st !== "paused" };
     }
-    if (!a) { bar.hidden = true; bar.dataset.sig = ""; return; }
-    // senza rete solo ⏸/▶, come nella finestra della musica
-    const offline = !window.navigator.onLine || this._hass?.connection?.connected === false;
+    return null;
+  }
+
+  // disegna in box i tasti ⏯ ⏹ ⏭ dell'add-on (senza rete solo ⏯, come nella sua finestra); after: dopo un tocco
+  _musDraw(box, cur, after) {
+    if (!cur) { if (box.dataset.sig) { box.innerHTML = ""; box.dataset.sig = ""; } return 0; }
+    const { a, playing } = cur;
     const find = (re) => (a.window.buttons || []).findIndex((b) => re.test(b?.service || ""));
     const want = [["pp", find(/\.media_play(_pause)?$/), playing ? "pause" : "play", playing ? "Pausa" : "Play"]];
-    if (!offline) want.push(["stop", find(/\.media_stop$/), "stop", "Stop"], ["next", find(/\.media_next_track$/), "next", "Successivo"]);
+    if (!this._musOff()) want.push(["stop", find(/\.media_stop$/), "stop", "Stop"], ["next", find(/\.media_next_track$/), "next", "Successivo"]);
     const btns = want.filter((w) => w[1] >= 0);
     const sig = `${a.id}|${btns.map((w) => w[2]).join(",")}`;
-    if (bar.dataset.sig !== sig) {
-      bar.dataset.sig = sig;
-      bar.innerHTML = btns.map(([k, i, ic, t]) => `<button data-k="${k}" data-b="${i}" title="${t}" aria-label="${t}">${ADDON_ICONS(ic)}</button>`).join("");
-      bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
-        const m = M[a.id];
-        if (b.dataset.k === "stop") { m.play = 0; m.stop = Date.now(); } else m.stop = 0;
-        this._addonButton(a, this._musEl?.[a.id] || {}, a.window.buttons[+b.dataset.b]);
-        this._musBar();
-      }));
+    if (box.dataset.sig === sig) return btns.length;
+    box.dataset.sig = sig;
+    box.innerHTML = btns.map(([k, i, ic, t]) => `<button data-k="${k}" data-b="${i}" title="${t}" aria-label="${t}">${ADDON_ICONS(ic)}</button>`).join("");
+    box.querySelectorAll("button").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const m = ((this._musSeen ||= {})[a.id] ||= { play: 0, stop: 0 });
+      if (b.dataset.k === "stop") { m.play = 0; m.stop = Date.now(); } else m.stop = 0;
+      this._addonButton(a, this._musEl?.[a.id] || {}, a.window.buttons[+b.dataset.b]);
+      after();
+      setTimeout(after, 500); // ⏯ cambia icona
+    }));
+    return btns.length;
+  }
+
+  // con la musica che suona e la sua finestra che non si vede (chiusa, nascosta da sola o dietro un altro add-on del
+  // blocco): pausa, stop e successivo sotto i km/h, in guida e fuori. Fermata la musica spariscono; in pausa restano 2
+  // minuti con ▶, per riprendere da lì (lo stop li toglie subito)
+  _musBar() {
+    const bar = this.$?.("musbar"), box = this.$?.("spdbox"), wrap = this.$?.("mapwrap");
+    if (!bar || !box || !wrap) return;
+    const hid = wrap.classList.contains("autohid");
+    const cur = this._musCur((a) => {
+      const w = this.$(`addon-${a.id}`);
+      if (!w || w.style.display === "none" || (hid && w.closest(".ahsel"))) return false;
+      if (this._musSeen?.[a.id]) this._musSeen[a.id].play = 0;
+      return true; // finestra visibile: ha già i suoi tasti
+    });
+    const was = !bar.hidden;
+    bar.hidden = !this._musDraw(bar, cur, () => this._musBar());
+    box.classList.toggle("muson", !bar.hidden);
+    if (!bar.hidden && !box.hidden) {
+      // riquadro spostato in fondo o a destra: i tasti dal lato dove c'è posto
+      const sc = this._floatScale("spdbox");
+      bar.classList.toggle("up", box.offsetTop + (box.offsetHeight + bar.offsetHeight + 12) * sc > wrap.clientHeight);
+      bar.classList.toggle("rt", box.offsetLeft + bar.offsetWidth * sc > wrap.clientWidth - 4);
     }
-    bar.hidden = !btns.length;
-    // riquadro spostato in fondo o a destra: i tasti dal lato dove c'è posto
-    if (box.hidden || bar.hidden) return;
-    const sc = this._floatScale("spdbox");
-    bar.classList.toggle("up", box.offsetTop + (box.offsetHeight + bar.offsetHeight + 12) * sc > wrap.clientHeight);
-    bar.classList.toggle("rt", box.offsetLeft + bar.offsetWidth * sc > wrap.clientWidth - 4);
+    if (was === bar.hidden && this.$("addock")) this._syncDock(); // il blocco degli add-on lascia posto ai tasti
   }
 
   // tocchi della finestra di un add-on (chiusura, spostamento) e aggiunta alla mappa: uguale per ogni tipo di finestra
@@ -15279,7 +15319,11 @@ class NavigatorPanel extends HTMLElement {
       // sotto la barra verde e, se sta lì a sinistra, sotto il riquadro della velocità (sullo schermo dell'auto lo copriva)
       let y0 = top.offsetTop + top.offsetHeight + 8;
       const sb = this.$("spdbox");
-      if (sb && !sb.hidden && sb.offsetLeft < bot.offsetLeft + 300 && sb.offsetTop + sb.offsetHeight > y0 - 8) y0 = sb.offsetTop + sb.offsetHeight + 8;
+      if (sb && !sb.hidden && sb.offsetLeft < bot.offsetLeft + 300 && sb.offsetTop + sb.offsetHeight > y0 - 8) {
+        y0 = sb.offsetTop + sb.offsetHeight + 8;
+        const mb = this.$("musbar"); // e sotto i tasti della musica
+        if (mb && !mb.hidden && !mb.classList.contains("up")) y0 += mb.offsetTop + mb.offsetHeight - sb.offsetHeight;
+      }
       // il blocco resta sempre attaccato alla barra in basso, anche se spostata: barra nella metà bassa → il blocco sale
       // da sopra fino al fondo della barra (come prima); barra spostata in alto → il blocco scende da lei fino in fondo
       const botUp = bot.offsetTop + bot.offsetHeight / 2 < wrap.clientHeight / 2;
@@ -15878,7 +15922,10 @@ class NavigatorPanel extends HTMLElement {
       }
       this._alog(`${a.id}: tasto ${b.icon || b.label} → ${b.service} ${JSON.stringify(data)}`);
       try { await this._hass.callService(dom, svc, data); this._alog(`${a.id}: ${b.service} inviato`); }
-      catch (err) { this._alog(`${a.id}: ${b.service} ERRORE ${err.message || err.code || err}`); this._msg(`${a.name}: ${err.message || err}`); }
+      catch (err) {
+        const m = err?.message || err?.error?.message || err?.code || err?.error?.code || (typeof err === "string" ? err : "Home Assistant non risponde");
+        this._alog(`${a.id}: ${b.service} ERRORE ${m}`); this._msg(`${a.name}: ${m}`);
+      }
       finally { if (ent) setTimeout(() => this._alog(`${a.id}: ${ent} 3 s dopo: ${this._hass.states?.[ent]?.state ?? "assente"}`), 3000); }
     }
   }
@@ -16325,6 +16372,7 @@ class NavigatorPanel extends HTMLElement {
       return;
     }
     // "close": si chiude fino al prossimo avvio (o a "Mostra di nuovo" nelle impostazioni)
+    this._alog(`${a.id}: finestra chiusa col tocco`);
     this._addonClosed.add(a.id);
     this._musTemp?.delete(a.id);
     this._addonSetFree(a.id, false);
