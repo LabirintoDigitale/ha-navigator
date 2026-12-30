@@ -5445,6 +5445,12 @@ class NavigatorPanel extends HTMLElement {
     let speed = typeof fix.speed === "number" && !Number.isNaN(fix.speed) && fix.speed >= 0 ? fix.speed : null;
     if (speed == null && prev && now - prev.time > 800) speed = distM([prev.lat, prev.lon], [fix.lat, fix.lon]) / ((now - prev.time) / 1000);
     if (speed != null) nav.speed = nav.speed == null ? speed : nav.speed * 0.4 + speed * 0.6;
+    // andatura degli ultimi minuti (una velocità ogni 5 s, solo in movimento): serve alla stima nelle gallerie nuove
+    if (speed > 5 && speed < 45 && now - (nav.paceAt || 0) >= 5000) {
+      nav.paceAt = now;
+      (nav.pace ??= []).push(speed);
+      if (nav.pace.length > 60) nav.pace.shift();
+    }
     nav.fix = { ...fix, time: now };
     this._tripPoint(fix);
 
@@ -5457,6 +5463,7 @@ class NavigatorPanel extends HTMLElement {
     // tolleranza: strada + imprecisione del GPS
     const limit = (slow ? 30 : 45) + Math.min(fix.acc || 0, 80);
     nav.snap = snap;
+    if (nav.tunLearn) this._tunnelLearn(rt, snap, fix, now, limit);
     this._routeProgress();
     // contromano sul percorso: la posizione resta sulla linea blu (entro la tolleranza) ma si va nel verso opposto, per
     // esempio dopo un'inversione o salendo per la strada da cui il percorso scende. Prima non contava come "fuori
@@ -5587,8 +5594,8 @@ class NavigatorPanel extends HTMLElement {
   // ----------------------------------------------------------------- gallerie
   // Riconosciute dalle strade in galleria di OpenStreetMap (mappe vettoriali OpenFreeMap, scaricate dalla vista 3D man mano
   // che la zona si carica): i tratti del percorso che le seguono diventano "in galleria". In guida, dentro la galleria,
-  // il GPS si perde o salta (spesso sulla strada sopra la collina): la posizione avanza sul percorso alla velocità
-  // d'ingresso, compare l'animazione del tunnel e non si ricalcola, finché il GPS non ritrova l'uscita.
+  // il GPS si perde o salta (spesso sulla strada sopra la collina): la posizione avanza sul percorso con una
+  // velocità stimata (vedi _tunnelEnter), compare l'animazione del tunnel e non si ricalcola, finché il GPS non ritrova l'uscita.
 
   _scheduleTunnels() {
     clearTimeout(this._tunTimer);
@@ -5849,21 +5856,91 @@ class NavigatorPanel extends HTMLElement {
 
   _tunnelEnter(rt, [a, b], along, t0 = Date.now()) {
     const nav = this._nav;
-    // velocità della stima: quella d'ingresso, ma non molto sotto quella prevista dal percorso per quel tratto.
-    // Spesso si entra rallentati (un bivio o una curva subito prima): con la sola velocità d'ingresso la stima restava
-    // indietro di oltre un chilometro in una galleria di 3 km e all'uscita la vista saltava avanti di colpo.
+    // Velocità della stima. Spesso si entra rallentati (un bivio o una curva subito prima) e poi si accelera: con la
+    // velocità d'ingresso tenuta fissa la stima restava indietro di oltre un chilometro in una galleria di 3 km.
+    // Si parte quindi da quella d'ingresso e in pochi secondi si passa all'andatura prevista per la galleria:
+    // la media dei passaggi precedenti o, se è nuova, quella ricavata da andatura recente, limite e percorso.
     const v0 = Math.max(0, nav.speed || 0);
-    const exp = this._tunnelExpSpeed(rt, a, b);
-    const v = exp ? Math.max(v0, exp * 0.85) : v0;
-    this._dl(`galleria: dentro (${Math.round(b - a)} m) · ingresso ${Math.round(v0 * 3.6)} km/h · previsti `
-      + `${exp ? Math.round(exp * 3.6) : "?"} km/h · stima a ${Math.round(v * 3.6)} km/h`);
+    const { avg, from } = this._tunnelAvg(rt, a, b, v0);
+    const len = Math.max(1, b - along);
+    const secs = len / Math.max(avg, 3);
+    const tau = Math.min(10, secs / 4); // durata dell'accelerazione (più breve nelle gallerie corte)
+    const k = tau * (1 - Math.exp(-secs / tau));
+    // andatura a regime: quella che, contando il tratto iniziale, dà proprio la media voluta su tutta la galleria
+    const vc = Math.max(avg * 0.6, Math.min(avg * 1.5, (len - v0 * k) / (secs - k)));
+    this._dl(`galleria: dentro (${Math.round(b - a)} m) · ingresso ${Math.round(v0 * 3.6)} km/h · `
+      + `stima a ${Math.round(avg * 3.6)} km/h di media (${from})`);
     // la stima parte dall'ultima posizione buona (e dal suo momento): il mezzo è già andato avanti nel frattempo.
     // Durata massima: il tempo per attraversarla con un buon margine (prima era almeno 90 s e la vista restava ferma)
-    nav.tun = { rt, start: a, end: b, along0: along, t0, since: Date.now(), speed: v,
-      maxMs: Math.max(25000, ((b - along) / Math.max(v, 3)) * 1500 + 20000) };
+    nav.tun = { rt, start: a, end: b, along0: along, t0, since: Date.now(), speed: v0, v0, vc, tau,
+      in0: (nav.fix?.acc || 99) <= 25 ? { along, t: t0 } : null, // ingresso preciso: all'uscita si misura la media vera
+      maxMs: Math.max(25000, secs * 1500 + 20000) };
     clearInterval(this._tunTick);
     this._tunTick = setInterval(() => this._tunnelStep(), 1000);
     this._tunnelStep();
+  }
+
+  // posizione (m sul percorso, senza fermarsi allo sbocco) e velocità stimate in galleria in un certo momento
+  _tunnelEst(t, now) {
+    const s = Math.max(0, (now - t.t0) / 1000);
+    const e = Math.exp(-s / t.tau);
+    return { along: t.along0 + t.vc * s - (t.vc - t.v0) * t.tau * (1 - e), v: t.vc - (t.vc - t.v0) * e };
+  }
+
+  // velocità media (m/s) prevista per attraversare la galleria, e da dove viene (per il registro)
+  _tunnelAvg(rt, a, b, v0) {
+    // galleria nuova: di solito si torna all'andatura degli ultimi minuti (tre quarti delle velocità stanno sotto)
+    const pace = [...(this._nav.pace || [])].sort((x, y) => x - y);
+    const p75 = pace.length >= 6 ? pace[Math.floor(pace.length * 0.75)] : 0;
+    const mid = this._pointAt(rt, (a + b) / 2).idx;
+    const lim = ((rt.speed_limits || []).find(([x, y]) => mid >= x && mid < y)?.[2] || 0) / 3.6;
+    let guess = Math.max(v0, this._tunnelExpSpeed(rt, a, b) * 0.85, lim ? Math.min(p75, lim) : p75);
+    // gallerie lunghe: dritte e senza incroci, ci si avvicina al limite (ma non molto oltre l'andatura tenuta finora)
+    if (b - a > 1000 && lim) guess = Math.max(guess, Math.min(lim * 0.85, guess * 1.25));
+    const median = (l) => { const o = [...l].sort((x, y) => x - y), m = o.length >> 1; return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+    const A = this._pointAt(rt, a).ll, B = this._pointAt(rt, b).ll;
+    const own = this._tunnelSeen(A, B, b - a);
+    if (own) return { avg: median(own.v), from: `passaggi precedenti: ${own.v.length}` };
+    const back = this._tunnelSeen(B, A, b - a);
+    if (back) return { avg: (median(back.v) + guess) / 2, from: "percorsa finora solo nell'altro verso" };
+    return { avg: guess, from: "prima volta" };
+  }
+
+  // gallerie già percorse su questo dispositivo: imbocco, sbocco, lunghezza e velocità medie (m/s) degli ultimi 5 passaggi
+  _tunnelStore() {
+    if (!this._tunSeen) {
+      let l = null;
+      try { l = JSON.parse(localStorage.getItem(`${STORE_KEY}-tunnels`) || "[]"); } catch (e) { /* storage non disponibile */ }
+      this._tunSeen = Array.isArray(l) ? l.filter((x) => x?.a && x.b && x.len > 0 && x.v?.length) : [];
+    }
+    return this._tunSeen;
+  }
+
+  _tunnelSeen(A, B, len) {
+    return this._tunnelStore().find((x) => Math.abs(x.len - len) <= Math.max(60, len * 0.1) && distM(x.a, A) < 150 && distM(x.b, B) < 150);
+  }
+
+  // prima posizione precisa oltre lo sbocco: si misura la media vera e la si ricorda per la prossima volta
+  _tunnelLearn(rt, snap, fix, now, limit) {
+    const nav = this._nav;
+    const t = nav.tunLearn;
+    // percorso cambiato o GPS ritrovato troppo lontano: la misura non varrebbe
+    if (t.rt !== rt || snap.along > t.end + 500 || now - t.in0.t > 1800000) { nav.tunLearn = null; return; }
+    if ((fix.acc || 99) > 25 || snap.dist > limit || snap.along < t.end - 30) return;
+    nav.tunLearn = null;
+    const v = (snap.along - t.in0.along) / Math.max(1, (now - t.in0.t) / 1000);
+    if (!(v > 3 && v < 45)) return;
+    const len = t.end - t.start;
+    const A = this._pointAt(rt, t.start).ll, B = this._pointAt(rt, t.end).ll;
+    const l = this._tunnelStore();
+    let x = this._tunnelSeen(A, B, len);
+    if (x) l.splice(l.indexOf(x), 1); // torna in fondo: le più vecchie si perdono per prime
+    else x = { a: A.map((n) => +n.toFixed(5)), b: B.map((n) => +n.toFixed(5)), len: Math.round(len), v: [] };
+    x.v = [...x.v, +v.toFixed(2)].slice(-5);
+    l.push(x);
+    if (l.length > 200) l.shift();
+    try { localStorage.setItem(`${STORE_KEY}-tunnels`, JSON.stringify(l)); } catch (e) { /* storage non disponibile */ }
+    this._dl(`galleria: media vera ${Math.round(v * 3.6)} km/h, ricordata (${x.v.length} passaggi)`);
   }
 
   // velocità prevista dal percorso (m/s) nel tratto della galleria: dalle manovre che lo coprono (tempo e lunghezza)
@@ -5885,7 +5962,7 @@ class NavigatorPanel extends HTMLElement {
   _tunnelExit() {
     const t0 = this._nav?.tun;
     if (t0) {
-      const est = Math.min(t0.end, t0.along0 + (t0.speed * (Date.now() - t0.t0)) / 1000);
+      const est = Math.min(t0.end, this._tunnelEst(t0, Date.now()).along);
       this._dl(`galleria: fuori dopo ${Math.round((Date.now() - t0.since) / 1000)} s · stima a ${Math.round(est - t0.start)} m `
         + `di ${Math.round(t0.end - t0.start)}`);
     }
@@ -5893,6 +5970,7 @@ class NavigatorPanel extends HTMLElement {
     this._tunTick = null;
     if (this._nav) {
       this._nav.tunDone = this._nav.tun?.end ?? this._nav.tunDone; // questa galleria non riparte
+      if (t0?.in0 && t0.end - t0.start >= 200) this._nav.tunLearn = t0;
       this._nav.tun = null;
       this._nav.userFrame = false; // all'uscita si ricentra sul mezzo
     }
@@ -5914,10 +5992,12 @@ class NavigatorPanel extends HTMLElement {
       this._tunnelExit();
       return false; // uscita (o stima scaduta): la posizione si usa normalmente
     }
-    const cur = t.along0 + (t.speed * (now - t.t0)) / 1000;
+    const est = this._tunnelEst(t, now);
+    const cur = est.along;
     if (snap.dist <= 20 && (fix.acc || 99) <= 25 && snap.along > cur - 30 && snap.along < t.end) {
       t.along0 = snap.along; // GPS buono dentro la galleria (gallerie corte o con ripetitori): si riparte da lì
       t.t0 = now;
+      t.v0 = fix.speed >= 0 && fix.speed != null ? fix.speed : est.v;
       this._tunnelStep();
     }
     return true;
@@ -5929,7 +6009,9 @@ class NavigatorPanel extends HTMLElement {
     if (!t) return;
     const now = Date.now();
     const rt = t.rt;
-    const along = Math.min(t.end - 1, t.along0 + (t.speed * (now - t.t0)) / 1000);
+    const est = this._tunnelEst(t, now);
+    const along = Math.min(t.end - 1, est.along);
+    t.speed = est.v;
     // arrivata all'uscita senza GPS: dopo qualche secondo si esce dalla modalità galleria (non si resta "incagliati")
     if (along >= t.end - 1) {
       t.atEnd = t.atEnd || now;
